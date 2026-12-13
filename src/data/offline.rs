@@ -27,10 +27,30 @@ pub fn album_dir(id: &str) -> PathBuf {
     root().join(id)
 }
 
+static KEY: std::sync::Mutex<Option<[u8; 32]>> = std::sync::Mutex::new(None);
+/// One look-up (and at most one new key) at a time: a save on Tokio and the list on the main
+/// thread must not each make (and store) a key, or what the first one sealed can't be opened.
+static GETTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs a keyring future to the end. Inside Tokio (saving an album) on a thread with a runtime of its
+/// own: the shared one can't be blocked on from within, and may have every worker waiting.
+fn block<T: Send + 'static>(fut: impl std::future::Future<Output = T> + Send + 'static) -> T {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::spawn(move || tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime").block_on(fut)).join().expect("keyring thread")
+    } else {
+        crate::rt::rt().block_on(fut)
+    }
+}
+
 /// The data key: 32 random bytes, created once, kept in the keyring.
 fn data_key() -> Option<[u8; 32]> {
     use std::collections::HashMap;
-    crate::rt::rt().block_on(async {
+    let _one_at_a_time = GETTING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = *KEY.lock().unwrap_or_else(|e| e.into_inner()) {
+        return Some(k);
+    }
+    let label = crate::i18n::t("ImmichCtrl offline albums");
+    let k = block(async move {
         let kr = oo7::Keyring::new().await.ok()?;
         kr.unlock().await.ok();
         let attrs = HashMap::from([("application", "com.vknxworks.ImmichCtrl"), ("kind", "data-key")]);
@@ -40,9 +60,11 @@ fn data_key() -> Option<[u8; 32]> {
         }
         let mut k = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut k);
-        kr.create_item(crate::i18n::t("ImmichCtrl offline albums"), &attrs, k.to_vec(), true).await.ok()?;
+        kr.create_item(label, &attrs, k.to_vec(), true).await.ok()?;
         Some(k)
-    })
+    })?;
+    *KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some(k);
+    Some(k)
 }
 
 fn seal(plain: &[u8]) -> Option<Vec<u8>> {
