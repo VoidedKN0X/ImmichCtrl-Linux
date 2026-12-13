@@ -11,34 +11,51 @@ Download `ImmichCtrl-Linux-<version>-aarch64-alpine.tar.gz` from the
 [latest release](https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/latest), then on the phone:
 
 ```sh
-sudo apk add gtk4.0 libadwaita libshumate gnome-keyring
+sudo apk add gtk4.0 libadwaita libshumate gnome-keyring gst-plugins-good
 tar xzf ImmichCtrl-Linux-*-aarch64-alpine.tar.gz && cd ImmichCtrl-Linux-*-aarch64-alpine
 sh install.sh
 ```
 
-## What works (0.1)
+## Features
 
-- Sign in with email and password, OAuth (through Immich's `app.immich:///oauth-callback`
-  mobile redirect, like the official app) or an API key; the login is kept in the keyring
-- **Photos**: the timeline by month, loading as you scroll, pinch for 2 to 7 photos per row,
-  "On this day" memories along the top
-- **Viewer**: swipe, pinch and double-tap zoom, videos, details (camera, place, people),
-  favourite, archive, add to album, move to trash, save the original
-- **Select** with a long press: favourite, add to album, archive, trash (restore and delete in Trash)
-- **Search**: smart search, file name, description and text in photos; people
-- **Library**: favourites, archive, trash (restore all, empty), locked folder (PIN), videos,
-  people, map (OpenStreetMap), albums (open, create)
-- **Backup**: folders you choose (Pictures and Videos by default), no duplicate uploads
-  (checksums), 1 to 4 uploads at once, skip large videos, every 15 minutes, also with the
-  window closed and after a restart (switch on the Backup page)
+Everything ImmichCtrl for Android does, on a Linux phone:
 
-## Still to come (Android parity)
+**Photos**: the timeline by day or month (opens instantly from its cache, months load as you
+scroll, a month bubble while scrolling), pinch for 2 to 7 per row, "On this day" memories played
+like stories, slideshows of any album, search or the timeline (timing, shuffle, loop), live
+updates from other devices, and this phone's photos that aren't backed up yet.
 
-Day grouping, slideshow, editing and video trim, OCR text copy and faces in the viewer,
-stacks, date and location changes, shared links, shared albums with comments, offline
-albums, duplicates, partners, places, tags, folders, free up space, album sync, app lock,
-read-only mode, admin tools, API keys and devices, notifications inbox, several accounts,
-custom headers and client certificates, settings backup, Dutch, French and German.
+**Viewer**: zoom (originals when zooming, if you like), videos, live photos, swipe; editing (crop,
+rotate, mirror; saved on the server and undoable); lossless video trimming saved to Immich or the
+phone; copy text from photos (OCR); faces, and changing who's who; stacks (browse, cover, unstack);
+change the date, time and location of one photo or many; details with a mini map and the owner;
+share at full size or smaller, without location, or as a link with expiry, password and download
+options.
+
+**Library**: favourites, people (name, hide, merge, one or several), places, map with date and
+favourite filters, videos, recently added, archive, locked folder (PIN or fingerprint), shared
+links, partners, tags, folders, on this device, trash, duplicates, offline albums (their lists
+encrypted on the phone), and albums with search, six sort orders, grid or list, sharing with
+people (editors and viewers), comments and likes.
+
+**Search**: smart search, file name, description and text in photos, with filters for people,
+place, camera, dates, type, favourites, archived and not in any album.
+
+**Backup**: the folders you choose, no duplicates, 1 to 4 at once, Wi-Fi only, charging only,
+videos only on Wi-Fi, skip large videos, only since a date, album sync, free up space, also with
+the window closed and after a restart; open or share photos with ImmichCtrl to upload them.
+
+**Privacy and control**: app lock (PIN and fingerprint through fprintd, lock-again timer),
+read-only mode, show maps switch, home network address, custom headers and client certificates,
+sign in with email and password, OAuth or an API key.
+
+**Everything else**: several servers and accounts, profile picture and password, signed-in
+devices, API keys with permissions, the notifications inbox, admin storage, users and jobs with
+hourly alerts, settings backup and restore, a warning for unsupported server versions, use without
+a server, tablet layout, light/dark/black themes, and English, Dutch, French and German.
+
+Not possible on Phosh: hiding the app in screenshots and in the app switcher (no such feature
+exists for apps there), and the Android battery-saver warning (Linux has no app battery limits).
 
 ## Build
 

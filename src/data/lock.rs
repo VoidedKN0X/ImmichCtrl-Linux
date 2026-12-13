@@ -40,7 +40,7 @@ pub fn set_pin(pin: &str) -> bool {
     block(async {
         let Ok(kr) = oo7::Keyring::new().await else { return false };
         kr.unlock().await.ok();
-        kr.create_item("ImmichCtrl app PIN", &attrs(), value.into_bytes(), true).await.is_ok()
+        kr.create_item(crate::i18n::t("ImmichCtrl app PIN"), &attrs(), value.into_bytes(), true).await.is_ok()
     })
 }
 
@@ -56,6 +56,30 @@ pub fn check_pin(pin: &str) -> bool {
     let Some((salt, h)) = stored.split_once(':') else { return false };
     let Ok(salt) = hex::decode(salt) else { return false };
     hash(&salt, pin) == h
+}
+
+fn folder_attrs() -> HashMap<&'static str, &'static str> {
+    HashMap::from([("application", "com.vknxworks.ImmichCtrl"), ("kind", "locked-folder-pin")])
+}
+
+/// The locked folder's PIN, remembered for fingerprint unlock (only after it worked once).
+pub fn remember_folder_pin(pin: &str) {
+    let pin = pin.to_string();
+    block(async move {
+        if let Ok(kr) = oo7::Keyring::new().await {
+            kr.unlock().await.ok();
+            let _ = kr.create_item("ImmichCtrl locked folder", &folder_attrs(), pin.into_bytes(), true).await;
+        }
+    });
+}
+
+pub fn folder_pin() -> Option<String> {
+    block(async {
+        let kr = oo7::Keyring::new().await.ok()?;
+        kr.unlock().await.ok();
+        let s = kr.search_items(&folder_attrs()).await.ok()?.first()?.secret().await.ok()?;
+        String::from_utf8(s.to_vec()).ok()
+    })
 }
 
 pub fn clear_pin() {

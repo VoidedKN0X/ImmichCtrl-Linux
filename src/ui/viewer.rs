@@ -60,9 +60,9 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     island.set_halign(gtk::Align::Center);
     island.set_valign(gtk::Align::End);
     let mk = |icon: &str, tip: &str| gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(["flat", "circular"]).build();
-    let share = mk("send-to-symbolic", "Save a copy");
-    let info = mk("help-about-symbolic", "Details");
-    let delete = mk(if trash { "edit-undo-symbolic" } else { "user-trash-symbolic" }, if trash { "Restore" } else { "Move to trash" });
+    let share = mk("send-to-symbolic", crate::i18n::t("Save a copy"));
+    let info = mk("help-about-symbolic", crate::i18n::t("Details"));
+    let delete = mk(if trash { "edit-undo-symbolic" } else { "user-trash-symbolic" }, if trash { crate::i18n::t("Restore") } else { crate::i18n::t("Move to trash") });
     let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").css_classes(["flat", "circular"]).build();
     island.append(&share);
     if !trash && !read_only {
@@ -142,7 +142,7 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     overlay.add_controller(keys);
 
     header.pack_end(&live);
-    let page = util::toolbar_page("Photo", &header, &overlay);
+    let page = util::toolbar_page(crate::i18n::t("Photo"), &header, &overlay);
     let actions = gio::SimpleActionGroup::new();
     for (name, what) in [
         ("album", "album"), ("archive", "archive"), ("download", "download"), ("slideshow", "slideshow"), ("ocr", "ocr"),
@@ -373,11 +373,11 @@ impl State {
         // A photo that's only on this phone: the one thing to do is back it up.
         if let Some(path) = a.local.clone() {
             let (c, w) = (self.client.clone(), self.win.clone());
-            w.toast("Uploading…");
+            w.toast(crate::i18n::t("Uploading…"));
             rt::spawn_local(async move {
                 let w2 = w.clone();
                 match rt::run(async move { crate::backup::upload_file(&c, std::path::Path::new(&path)).await }).await {
-                    Ok(()) => w2.toast("Backed up to Immich"),
+                    Ok(()) => w2.toast(crate::i18n::t("Backed up to Immich")),
                     Err(e) => w2.toast(&util::humanize(&e)),
                 }
             });
@@ -402,13 +402,13 @@ impl State {
             "stack" => {
                 match detail.and_then(|d| d.stack) {
                     Some(s) => crate::ui::viewer_extra::open_stack(&self.win, self.client.clone(), s.id),
-                    None => self.win.toast("This photo isn't in a stack"),
+                    None => self.win.toast(crate::i18n::t("This photo isn't in a stack")),
                 }
                 return;
             }
             "edit" => {
                 if !a.is_image {
-                    return self.win.toast("Videos can be trimmed, not edited");
+                    return self.win.toast(crate::i18n::t("Videos can be trimmed, not edited"));
                 }
                 let (w, h) = detail.as_ref().map(|d| {
                     let e = d.exif_info.clone().unwrap_or_default();
@@ -418,13 +418,13 @@ impl State {
             }
             "trim" => {
                 if a.is_image {
-                    return self.win.toast("Only videos can be trimmed");
+                    return self.win.toast(crate::i18n::t("Only videos can be trimmed"));
                 }
                 let secs = a.duration.as_deref().map(parse_duration).unwrap_or(0.0);
                 return crate::ui::viewer_extra::trim(&self.win, self.client.clone(), a.clone(), secs);
             }
             "delete" if crate::data::prefs::load().confirm_delete && !CONFIRMED.with(|c| c.replace(false)) => {
-                let d = adw::AlertDialog::new(Some("Move to the trash?"), Some("You can restore it from the trash."));
+                let d = adw::AlertDialog::new(Some(crate::i18n::t("Move to the trash?")), Some(crate::i18n::t("You can restore it from the trash.")));
                 d.add_responses(&[("cancel", "Cancel"), ("ok", "Move to trash")]);
                 d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
                 let st = self.clone();
@@ -473,9 +473,9 @@ impl State {
                 }
                 _ => {
                     st.win.toast(match what {
-                        "archive" => "Archived",
-                        "delete" => "Moved to the trash",
-                        _ => "Restored",
+                        "archive" => crate::i18n::t("Archived"),
+                        "delete" => crate::i18n::t("Moved to the trash"),
+                        _ => crate::i18n::t("Restored"),
                     });
                     // Take it out of the list and show the next one.
                     let i = st.index.get();
@@ -511,10 +511,10 @@ impl State {
             let name = rt::run(async move { c2.asset(&id2).await.map(|d| d.original_file_name) }).await.unwrap_or_else(|_| format!("{id}.jpg"));
             let dir = glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir);
             let dest = dir.join(&name);
-            st.win.toast(&format!("Saving {name}…"));
+            st.win.toast(&crate::i18n::f("Saving {name}…", &[("name", &name as &dyn std::fmt::Display)]));
             let d2 = dest.clone();
             match rt::run(async move { client.download(&format!("/assets/{id}/original"), &d2).await }).await {
-                Ok(()) => st.win.toast(&format!("Saved to {}", dest.display())),
+                Ok(()) => st.win.toast(&crate::i18n::f("Saved to {a0}", &[("a0", &dest.display() as &dyn std::fmt::Display)])),
                 Err(e) => st.win.toast(&util::humanize(&e)),
             }
         });
@@ -532,8 +532,8 @@ impl State {
             let page = adw::PreferencesPage::new();
             let g = adw::PreferencesGroup::new();
             let row = |t: &str, s: String| adw::ActionRow::builder().title(t).subtitle(glib::markup_escape_text(&s)).subtitle_selectable(true).build();
-            g.add(&row("Taken", util::date_label(&d.local_date_time)));
-            g.add(&row("File", d.original_file_name.clone()));
+            g.add(&row(crate::i18n::t("Taken"), util::date_label(&d.local_date_time)));
+            g.add(&row(crate::i18n::t("File"), d.original_file_name.clone()));
             if let Some(e) = &d.exif_info {
                 let mut size = String::new();
                 if let (Some(w), Some(h)) = (e.exif_image_width, e.exif_image_height) {
@@ -543,7 +543,7 @@ impl State {
                     size = if size.is_empty() { util::bytes(b) } else { format!("{size} · {}", util::bytes(b)) };
                 }
                 if !size.is_empty() {
-                    g.add(&row("Size", size));
+                    g.add(&row(crate::i18n::t("Size"), size));
                 }
                 let camera = [e.make.clone(), e.model.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
                 if !camera.is_empty() {
@@ -551,25 +551,55 @@ impl State {
                     let mut bits = vec![];
                     if let Some(f) = e.f_number { bits.push(format!("ƒ/{f}")); }
                     if let Some(t) = &e.exposure_time { bits.push(format!("{t} s")); }
-                    if let Some(fl) = e.focal_length { bits.push(format!("{fl} mm")); }
-                    if let Some(iso) = e.iso { bits.push(format!("ISO {iso}")); }
+                    if let Some(fl) = e.focal_length { bits.push(crate::i18n::f("{fl} mm", &[("fl", &fl as &dyn std::fmt::Display)])); }
+                    if let Some(iso) = e.iso { bits.push(crate::i18n::f("ISO {iso}", &[("iso", &iso as &dyn std::fmt::Display)])); }
                     if !bits.is_empty() { s = format!("{s}\n{}", bits.join(" · ")); }
-                    g.add(&row("Camera", s));
+                    g.add(&row(crate::i18n::t("Camera"), s));
                 }
                 let place = [e.city.clone(), e.state.clone(), e.country.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
                 if !place.is_empty() {
-                    g.add(&row("Place", place));
+                    g.add(&row(crate::i18n::t("Place"), place));
                 }
                 if let Some(desc) = e.description.clone().filter(|d| !d.is_empty()) {
-                    g.add(&row("Description", desc));
+                    g.add(&row(crate::i18n::t("Description"), desc));
                 }
             }
             if let Some(people) = d.people.as_ref().filter(|p| !p.is_empty()) {
-                let names: Vec<String> = people.iter().map(|p| if p.name.is_empty() { "Unnamed".into() } else { p.name.clone() }).collect();
-                g.add(&row("People", names.join(", ")));
+                let names: Vec<String> = people.iter().map(|p| if p.name.is_empty() { crate::i18n::t("Unnamed").into() } else { p.name.clone() }).collect();
+                g.add(&row(crate::i18n::t("People"), names.join(", ")));
+            }
+            if let Some(o) = &d.owner {
+                if Some(&o.id) != st.win.account().map(|a| a.user_id).as_ref() {
+                    g.add(&row(crate::i18n::t("Owner"), o.name.clone()));
+                }
             }
             page.add(&g);
-            let dialog = adw::Dialog::builder().title("Details").content_height(520).child(&{
+            // A mini map of where it was taken (when maps are on).
+            #[cfg(feature = "maps")]
+            if let (Some(lat), Some(lon), true) = (d.exif_info.as_ref().and_then(|e| e.latitude), d.exif_info.as_ref().and_then(|e| e.longitude), crate::data::prefs::load().show_maps) {
+                use shumate::prelude::*;
+                let registry = shumate::MapSourceRegistry::with_defaults();
+                if let Some(source) = registry.by_id(shumate::MAP_SOURCE_OSM_MAPNIK) {
+                    let map = shumate::SimpleMap::builder().height_request(180).show_zoom_buttons(false).build();
+                    map.set_map_source(Some(&source));
+                    if let Some(vp) = map.viewport() {
+                        vp.set_zoom_level(13.0);
+                        let layer = shumate::MarkerLayer::new(&vp);
+                        let marker = shumate::Marker::new();
+                        marker.set_child(Some(&gtk::Image::from_icon_name("mark-location-symbolic")));
+                        marker.set_location(lat, lon);
+                        layer.add_marker(&marker);
+                        map.add_overlay_layer(&layer);
+                    }
+                    if let Some(inner) = map.map() {
+                        inner.center_on(lat, lon);
+                    }
+                    let mg = adw::PreferencesGroup::new();
+                    mg.add(&map);
+                    page.add(&mg);
+                }
+            }
+            let dialog = adw::Dialog::builder().title(crate::i18n::t("Details")).content_height(520).child(&{
                 let tv = adw::ToolbarView::new();
                 tv.add_top_bar(&adw::HeaderBar::new());
                 tv.set_content(Some(&page));

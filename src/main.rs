@@ -3,6 +3,7 @@
 
 mod api;
 mod backup;
+mod i18n;
 mod data;
 mod rt;
 mod theme;
@@ -59,7 +60,7 @@ fn main() -> gtk::glib::ExitCode {
                 }).collect();
                 match w.client() {
                     Some(c) => ui::viewer::open(&w, c, assets, 0, false),
-                    None => w.toast("Sign in to upload to Immich"),
+                    None => w.toast(crate::i18n::t("Sign in to upload to Immich")),
                 }
             }
         }

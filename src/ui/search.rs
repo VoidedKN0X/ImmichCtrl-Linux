@@ -56,14 +56,14 @@ impl Filters {
         let mut v: Vec<String> = self.people.iter().map(|p| p.1.clone()).collect();
         v.extend([&self.city, &self.country, &self.make, &self.model].into_iter().flatten().cloned());
         if self.after.is_some() || self.before.is_some() {
-            v.push("Dates".into());
+            v.push(crate::i18n::t("Dates").into());
         }
         if let Some(k) = self.kind {
-            v.push(if k == "VIDEO" { "Videos".into() } else { "Photos".into() });
+            v.push(if k == "VIDEO" { crate::i18n::t("Videos").into() } else { crate::i18n::t("Photos").into() });
         }
-        if self.favourites { v.push("Favourites".into()); }
-        if self.archived { v.push("Archived".into()); }
-        if self.not_in_album { v.push("Not in an album".into()); }
+        if self.favourites { v.push(crate::i18n::t("Favourites").into()); }
+        if self.archived { v.push(crate::i18n::t("Archived").into()); }
+        if self.not_in_album { v.push(crate::i18n::t("Not in an album").into()); }
         v.join(" · ")
     }
 }
@@ -72,7 +72,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     let Some(client) = win.client() else { return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast() };
     let filters: Rc<RefCell<Filters>> = Default::default();
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    let entry = gtk::SearchEntry::builder().placeholder_text("Search your photos").hexpand(true).build();
+    let entry = gtk::SearchEntry::builder().placeholder_text(crate::i18n::t("Search your photos")).hexpand(true).build();
     let filter_btn = gtk::Button::builder().icon_name("funnel-symbolic").tooltip_text("Filters").css_classes(["flat"]).build();
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.set_margin_start(12);
@@ -80,7 +80,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     top.set_margin_top(6);
     top.append(&entry);
     top.append(&filter_btn);
-    let mode = gtk::DropDown::from_strings(&["Smart search", "File name", "Description", "Text in photo"]);
+    let mode = gtk::DropDown::from_strings(&[crate::i18n::t("Smart search"), crate::i18n::t("File name"), crate::i18n::t("Description"), crate::i18n::t("Text in photo")]);
     mode.set_margin_start(12);
     mode.set_halign(gtk::Align::Start);
     let summary = gtk::Label::builder().xalign(0.0).css_classes(["dim-label", "caption"]).margin_start(12).visible(false).build();
@@ -105,7 +105,7 @@ pub fn view(win: &Window) -> gtk::Widget {
             while let Some(c) = results.first_child() {
                 results.remove(&c);
             }
-            results.append(&util::loading_page("Searching…"));
+            results.append(&util::loading_page(crate::i18n::t("Searching…")));
             rt::spawn_local(async move {
                 let c = client.clone();
                 let res = rt::run(async move {
@@ -160,16 +160,16 @@ pub fn view(win: &Window) -> gtk::Widget {
 fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(Filters) + 'static) {
     let f = Rc::new(RefCell::new(current));
     let page = adw::PreferencesPage::new();
-    let who = adw::PreferencesGroup::builder().title("People").build();
-    let people_row = adw::ActionRow::builder().title("People").subtitle(f.borrow().people.iter().map(|p| p.1.clone()).collect::<Vec<_>>().join(", ")).activatable(true).build();
+    let who = adw::PreferencesGroup::builder().title(crate::i18n::t("People")).build();
+    let people_row = adw::ActionRow::builder().title(crate::i18n::t("People")).subtitle(f.borrow().people.iter().map(|p| p.1.clone()).collect::<Vec<_>>().join(", ")).activatable(true).build();
     who.add(&people_row);
     page.add(&who);
-    let place = adw::PreferencesGroup::builder().title("Place and camera").build();
+    let place = adw::PreferencesGroup::builder().title(crate::i18n::t("Place and camera")).build();
     let combos: Vec<(adw::ComboRow, &'static str)> = vec![
-        (adw::ComboRow::builder().title("Country").build(), "country"),
-        (adw::ComboRow::builder().title("City").build(), "city"),
-        (adw::ComboRow::builder().title("Camera make").build(), "camera-make"),
-        (adw::ComboRow::builder().title("Camera model").build(), "camera-model"),
+        (adw::ComboRow::builder().title(crate::i18n::t("Country")).build(), "country"),
+        (adw::ComboRow::builder().title(crate::i18n::t("City")).build(), "city"),
+        (adw::ComboRow::builder().title(crate::i18n::t("Camera make")).build(), "camera-make"),
+        (adw::ComboRow::builder().title(crate::i18n::t("Camera model")).build(), "camera-model"),
     ];
     for (row, kind) in &combos {
         place.add(row);
@@ -179,7 +179,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
             let c2 = c.clone();
             let Ok(mut values) = rt::run(async move { c2.suggestions(kind).await }).await else { return };
             values.sort();
-            let mut all = vec!["Any".to_string()];
+            let mut all = vec![crate::i18n::t("Any").to_string()];
             all.extend(values);
             let refs: Vec<&str> = all.iter().map(String::as_str).collect();
             row.set_model(Some(&gtk::StringList::new(&refs)));
@@ -199,13 +199,13 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
         });
     }
     page.add(&place);
-    let when = adw::PreferencesGroup::builder().title("Date and type").build();
-    let after = adw::EntryRow::builder().title("From (YYYY-MM-DD)").text(f.borrow().after.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
-    let before = adw::EntryRow::builder().title("To (YYYY-MM-DD)").text(f.borrow().before.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
-    let kind = adw::ComboRow::builder().title("Show").model(&gtk::StringList::new(&["Photos and videos", "Photos", "Videos"])).selected(match f.borrow().kind { Some("IMAGE") => 1, Some("VIDEO") => 2, _ => 0 }).build();
-    let fav = adw::SwitchRow::builder().title("Favourites only").active(f.borrow().favourites).build();
-    let arch = adw::SwitchRow::builder().title("Archived").active(f.borrow().archived).build();
-    let nia = adw::SwitchRow::builder().title("Not in any album").active(f.borrow().not_in_album).build();
+    let when = adw::PreferencesGroup::builder().title(crate::i18n::t("Date and type")).build();
+    let after = adw::EntryRow::builder().title(crate::i18n::t("From (YYYY-MM-DD)")).text(f.borrow().after.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
+    let before = adw::EntryRow::builder().title(crate::i18n::t("To (YYYY-MM-DD)")).text(f.borrow().before.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
+    let kind = adw::ComboRow::builder().title(crate::i18n::t("Show")).model(&gtk::StringList::new(&[crate::i18n::t("Photos and videos"), crate::i18n::t("Photos"), crate::i18n::t("Videos")])).selected(match f.borrow().kind { Some("IMAGE") => 1, Some("VIDEO") => 2, _ => 0 }).build();
+    let fav = adw::SwitchRow::builder().title(crate::i18n::t("Favourites only")).active(f.borrow().favourites).build();
+    let arch = adw::SwitchRow::builder().title(crate::i18n::t("Archived")).active(f.borrow().archived).build();
+    let nia = adw::SwitchRow::builder().title(crate::i18n::t("Not in any album")).active(f.borrow().not_in_album).build();
     for r in [after.upcast_ref::<gtk::Widget>(), before.upcast_ref(), kind.upcast_ref(), fav.upcast_ref(), arch.upcast_ref(), nia.upcast_ref()] {
         when.add(r);
     }
@@ -222,7 +222,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(&page));
-    let d = adw::Dialog::builder().title("Filters").content_height(640).child(&tv).build();
+    let d = adw::Dialog::builder().title(crate::i18n::t("Filters")).content_height(640).child(&tv).build();
     d.present(Some(win.widget()));
     {
         let (w, c, f, pr_outer) = (win.clone(), client.clone(), f.clone(), people_row.clone());

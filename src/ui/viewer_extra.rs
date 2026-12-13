@@ -50,7 +50,7 @@ pub fn slideshow(win: &Window, client: Client, mut assets: Vec<Asset>, start: us
     }
     let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).transition_duration(600).build();
     stack.add_css_class("viewer");
-    let page = adw::NavigationPage::builder().title("Slideshow").child(&stack).build();
+    let page = adw::NavigationPage::builder().title(crate::i18n::t("Slideshow")).child(&stack).build();
     win.push(&page);
     win.widget().fullscreen();
     let index = Rc::new(Cell::new(start.min(assets.len() - 1)));
@@ -116,7 +116,7 @@ pub fn copy_text(win: &Window, client: Client, id: String) {
     let w = win.clone();
     run(win, async move { client.ocr(&id).await }, move |mut boxes| {
         if boxes.is_empty() {
-            w.toast("No text found in this photo");
+            w.toast(crate::i18n::t("No text found in this photo"));
             return;
         }
         // Reading order: top to bottom, then left to right.
@@ -128,11 +128,11 @@ pub fn copy_text(win: &Window, client: Client, id: String) {
         let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
         col.append(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build());
         col.append(&copy);
-        let d = dialog(&w, "Text in this photo", &col, 480);
+        let d = dialog(&w, crate::i18n::t("Text in this photo"), &col, 480);
         let w2 = w.clone();
         copy.connect_clicked(move |b| {
             b.clipboard().set_text(&text);
-            w2.toast("Text copied");
+            w2.toast(crate::i18n::t("Text copied"));
             d.close();
         });
     });
@@ -147,12 +147,12 @@ pub fn faces(win: &Window, client: Client, id: String, refresh: impl Fn() + 'sta
     run(win, async move { client.faces(&id).await }, move |faces| {
         let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_bottom(12).build();
         if faces.is_empty() {
-            list.append(&adw::ActionRow::builder().title("No faces found in this photo").build());
+            list.append(&adw::ActionRow::builder().title(crate::i18n::t("No faces found in this photo")).build());
         }
-        let d = dialog(&w, "People in this photo", &gtk::ScrolledWindow::builder().child(&list).build(), 420);
+        let d = dialog(&w, crate::i18n::t("People in this photo"), &gtk::ScrolledWindow::builder().child(&list).build(), 420);
         for f in faces {
-            let name = f.person.as_ref().map(|p| if p.name.is_empty() { "Unnamed".to_string() } else { p.name.clone() }).unwrap_or_else(|| "Not recognised".into());
-            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name)).subtitle("Tap to change who this is").activatable(true).build();
+            let name = f.person.as_ref().map(|p| if p.name.is_empty() { crate::i18n::t("Unnamed").to_string() } else { p.name.clone() }).unwrap_or_else(|| crate::i18n::t("Not recognised").into());
+            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name)).subtitle(crate::i18n::t("Tap to change who this is")).activatable(true).build();
             let av = adw::Avatar::new(40, Some(&name), true);
             if let Some(p) = &f.person {
                 load_person_avatar(&c, &p.id, &av);
@@ -168,7 +168,7 @@ pub fn faces(win: &Window, client: Client, id: String, refresh: impl Fn() + 'sta
                     let refresh = refresh.clone();
                     let w3 = w2.clone();
                     run(&w2, async move { c3.reassign_face(&face, &person_id).await }, move |_| {
-                        w3.toast("Face updated");
+                        w3.toast(crate::i18n::t("Face updated"));
                         refresh();
                     });
                 });
@@ -194,9 +194,9 @@ pub fn load_person_avatar(client: &Client, person: &str, av: &adw::Avatar) {
 pub fn pick_person(win: &Window, client: Client, then: impl Fn(String) + 'static) {
     let then = Rc::new(then);
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_bottom(12).build();
-    let new_name = adw::EntryRow::builder().title("New person's name").show_apply_button(true).build();
+    let new_name = adw::EntryRow::builder().title(crate::i18n::t("New person's name")).show_apply_button(true).build();
     list.append(&new_name);
-    let d = dialog(win, "Who is this?", &gtk::ScrolledWindow::builder().child(&list).build(), 520);
+    let d = dialog(win, crate::i18n::t("Who is this?"), &gtk::ScrolledWindow::builder().child(&list).build(), 520);
     {
         let (w, c, then, d) = (win.clone(), client.clone(), then.clone(), d.clone());
         new_name.connect_apply(move |e| {
@@ -253,7 +253,7 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     col.append(&cal);
     col.append(&time);
     col.append(&save);
-    let d = dialog(win, "Date and time", &col, 520);
+    let d = dialog(win, crate::i18n::t("Date and time"), &col, 520);
     let (w, done) = (win.clone(), Rc::new(done));
     save.connect_clicked(move |_| {
         let day = cal.date();
@@ -262,7 +262,7 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
         d.close();
         let (c, ids, done, w2) = (client.clone(), ids.clone(), done.clone(), w.clone());
         run(&w, async move { c.update_assets(&ids, json!({"dateTimeOriginal": iso})).await }, move |_| {
-            w2.toast("Date changed");
+            w2.toast(crate::i18n::t("Date changed"));
             done();
         });
     });
@@ -271,8 +271,8 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
 /// Change the location of one photo or many: search a place, or type coordinates.
 pub fn change_location(win: &Window, client: Client, ids: Vec<String>, done: impl Fn() + 'static) {
     let done = Rc::new(done);
-    let search = gtk::SearchEntry::builder().placeholder_text("Search a place").build();
-    let coords = adw::EntryRow::builder().title("Or coordinates: 51.05, 3.72").show_apply_button(true).build();
+    let search = gtk::SearchEntry::builder().placeholder_text(crate::i18n::t("Search a place")).build();
+    let coords = adw::EntryRow::builder().title(crate::i18n::t("Or coordinates: 51.05, 3.72")).show_apply_button(true).build();
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
     let cl = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
     cl.append(&coords);
@@ -283,14 +283,14 @@ pub fn change_location(win: &Window, client: Client, ids: Vec<String>, done: imp
     col.append(&search);
     col.append(&cl);
     col.append(&gtk::ScrolledWindow::builder().child(&list).vexpand(true).build());
-    let d = dialog(win, "Location", &col, 560);
+    let d = dialog(win, crate::i18n::t("Location"), &col, 560);
     let set: Rc<dyn Fn(f64, f64)> = Rc::new({
         let (w, client, ids, done, d) = (win.clone(), client.clone(), ids.clone(), done.clone(), d.clone());
         move |lat: f64, lon: f64| {
             d.close();
             let (c, ids, done, w2) = (client.clone(), ids.clone(), done.clone(), w.clone());
             run(&w, async move { c.update_assets(&ids, json!({"latitude": lat, "longitude": lon})).await }, move |_| {
-                w2.toast("Location changed");
+                w2.toast(crate::i18n::t("Location changed"));
                 done();
             });
         }
@@ -303,7 +303,7 @@ pub fn change_location(win: &Window, client: Client, ids: Vec<String>, done: imp
             if parts.len() == 2 && parts[0].abs() <= 90.0 && parts[1].abs() <= 180.0 {
                 set(parts[0], parts[1]);
             } else {
-                w.toast("Type latitude, longitude");
+                w.toast(crate::i18n::t("Type latitude, longitude"));
             }
         });
     }
@@ -349,8 +349,8 @@ pub fn open_stack(win: &Window, client: Client, stack_id: String) {
                 ov.add_overlay(&gtk::Label::builder().label("Cover").halign(gtk::Align::Start).valign(gtk::Align::Start).css_classes(["cell-badge"]).build());
             }
             let menu = gio::Menu::new();
-            menu.append(Some("Open"), Some(&format!("stack.open::{}", a.id)));
-            menu.append(Some("Make cover"), Some(&format!("stack.cover::{}", a.id)));
+            menu.append(Some(crate::i18n::t("Open")), Some(&format!("stack.open::{}", a.id)));
+            menu.append(Some(crate::i18n::t("Make cover")), Some(&format!("stack.cover::{}", a.id)));
             let mb = gtk::MenuButton::builder().child(&ov).menu_model(&menu).css_classes(["flat"]).build();
             flow.append(&mb);
         }
@@ -358,7 +358,7 @@ pub fn open_stack(win: &Window, client: Client, stack_id: String) {
         let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
         col.append(&gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build());
         col.append(&unstack);
-        let d = dialog(&w, &format!("Stack of {}", stack.assets.len()), &col, 520);
+        let d = dialog(&w, &crate::i18n::f("Stack of {a0}", &[("a0", &stack.assets.len() as &dyn std::fmt::Display)]), &col, 520);
         let group = gio::SimpleActionGroup::new();
         let assets: Vec<Asset> = stack.assets.iter().map(|a| a.to_asset()).collect();
         let open = gio::SimpleAction::new("open", Some(glib::VariantTy::STRING));
@@ -378,7 +378,7 @@ pub fn open_stack(win: &Window, client: Client, stack_id: String) {
                 let id = v.and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
                 let (c, sid, d, w2) = (c.clone(), sid.clone(), d.clone(), w.clone());
                 run(&w, async move { c.set_stack_primary(&sid, &id).await }, move |_| {
-                    w2.toast("Cover changed");
+                    w2.toast(crate::i18n::t("Cover changed"));
                     d.close();
                 });
             });
@@ -390,7 +390,7 @@ pub fn open_stack(win: &Window, client: Client, stack_id: String) {
         unstack.connect_clicked(move |_| {
             let (c, sid, d, w3) = (c2.clone(), sid.clone(), d.clone(), w2.clone());
             run(&w2, async move { c.delete_stack(&sid).await }, move |_| {
-                w3.toast("Unstacked");
+                w3.toast(crate::i18n::t("Unstacked"));
                 d.close();
             });
         });
@@ -404,7 +404,7 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
     let rotation = Rc::new(Cell::new(0i32));
     let flip_x = Rc::new(Cell::new(false));
     let flip_y = Rc::new(Cell::new(false));
-    let crop = Rc::new(RefCell::new("Original".to_string()));
+    let crop = Rc::new(RefCell::new(crate::i18n::t("Original").to_string()));
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).vexpand(true).build();
     {
         let p = pic.downgrade();
@@ -418,7 +418,7 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
     let update = {
         let (status, rotation, flip_x, flip_y, crop, pic) = (status.clone(), rotation.clone(), flip_x.clone(), flip_y.clone(), crop.clone(), pic.clone());
         move || {
-            status.set_label(&format!("Crop: {} · Rotation: {}° {}{}", crop.borrow(), rotation.get(), if flip_x.get() { "· Mirrored " } else { "" }, if flip_y.get() { "· Flipped" } else { "" }));
+            status.set_label(&crate::i18n::f("Crop: {a0} · Rotation: {a1}° {a2}{a3}", &[("a0", &crop.borrow() as &dyn std::fmt::Display), ("a1", &rotation.get() as &dyn std::fmt::Display), ("a2", &if flip_x.get() { crate::i18n::t("· Mirrored ") } else { "" } as &dyn std::fmt::Display), ("a3", &if flip_y.get() { crate::i18n::t("· Flipped") } else { "" } as &dyn std::fmt::Display)]));
             // A preview of the rotation and mirroring.
             let mut t = gtk::gsk::Transform::new();
             let (w, h) = (pic.width() as f32, pic.height() as f32);
@@ -431,7 +431,7 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
     let rotate = gtk::Button::builder().icon_name("object-rotate-right-symbolic").tooltip_text("Rotate").build();
     let mirror = gtk::Button::builder().icon_name("object-flip-horizontal-symbolic").tooltip_text("Mirror").build();
     let flip = gtk::Button::builder().icon_name("object-flip-vertical-symbolic").tooltip_text("Flip").build();
-    let ratios = gtk::DropDown::from_strings(&["Original", "Square", "4:3", "3:4", "16:9", "9:16"]);
+    let ratios = gtk::DropDown::from_strings(&[crate::i18n::t("Original"), crate::i18n::t("Square"), "4:3", "3:4", "16:9", "9:16"]);
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     tools.set_halign(gtk::Align::Center);
     for b in [&rotate, &mirror, &flip] {
@@ -462,7 +462,7 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
     {
         let (c, u) = (crop.clone(), update.clone());
         ratios.connect_selected_notify(move |d| {
-            let names = ["Original", "Square", "4:3", "3:4", "16:9", "9:16"];
+            let names = [crate::i18n::t("Original"), crate::i18n::t("Square"), "4:3", "3:4", "16:9", "9:16"];
             c.replace(names[d.selected() as usize].to_string());
             u();
         });
@@ -479,13 +479,13 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
     col.append(&status);
     col.append(&tools);
     col.append(&buttons);
-    let d = dialog(win, "Edit", &col, 640);
+    let d = dialog(win, crate::i18n::t("Edit"), &col, 640);
     {
         let (w, c, id, d, done) = (win.clone(), client.clone(), asset.id.clone(), d.clone(), done.clone());
         undo.connect_clicked(move |_| {
             let (c, id, d, done, w2) = (c.clone(), id.clone(), d.clone(), done.clone(), w.clone());
             run(&w, async move { c.revert_edits(&id).await }, move |_| {
-                w2.toast("Back to the original");
+                w2.toast(crate::i18n::t("Back to the original"));
                 d.close();
                 done();
             });
@@ -518,7 +518,7 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
         }
         let (c, id, d, done, w2) = (c.clone(), id.clone(), d.clone(), done.clone(), w.clone());
         run(&w, async move { c.set_edits(&id, &edits).await }, move |_| {
-            w2.toast("Saved. The original is kept; undo any time.");
+            w2.toast(crate::i18n::t("Saved. The original is kept; undo any time."));
             d.close();
             done();
         });
@@ -539,26 +539,26 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
     col.set_margin_start(12);
     col.set_margin_end(12);
     col.set_margin_bottom(12);
-    col.append(&gtk::Label::new(Some("Start (seconds)")));
+    col.append(&gtk::Label::new(Some(crate::i18n::t("Start (seconds)"))));
     col.append(&start);
-    col.append(&gtk::Label::new(Some("End (seconds)")));
+    col.append(&gtk::Label::new(Some(crate::i18n::t("End (seconds)"))));
     col.append(&end);
     col.append(&save_server);
     col.append(&save_phone);
-    let d = dialog(win, "Trim video", &col, 420);
+    let d = dialog(win, crate::i18n::t("Trim video"), &col, 420);
     for (button, to_server) in [(save_server, true), (save_phone, false)] {
         let (w, c, a, start, end, d) = (win.clone(), client.clone(), asset.clone(), start.clone(), end.clone(), d.clone());
         button.connect_clicked(move |_| {
             let (s, e) = (start.value(), end.value());
             if e <= s + 0.2 {
-                w.toast("The end must come after the start");
+                w.toast(crate::i18n::t("The end must come after the start"));
                 return;
             }
             d.close();
-            w.toast("Trimming…");
+            w.toast(crate::i18n::t("Trimming…"));
             let (c, a, w2) = (c.clone(), a.clone(), w.clone());
             run(&w, async move { trim_job(&c, &a, s, e, to_server).await }, move |path| {
-                w2.toast(&if to_server { "The trimmed video is in Immich".to_string() } else { format!("Saved to {}", path.display()) });
+                w2.toast(&if to_server { crate::i18n::t("The trimmed video is in Immich").to_string() } else { crate::i18n::f("Saved to {a0}", &[("a0", &path.display() as &dyn std::fmt::Display)]) });
             });
         });
     }
@@ -595,15 +595,15 @@ pub fn share(win: &Window, client: Client, asset: Asset) {
     let p = prefs::load();
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_bottom(12).build();
     let mk = |t: &str, s: &str| adw::ActionRow::builder().title(t).subtitle(s).activatable(true).build();
-    let open_full = mk("Open with another app", "Full size");
-    let open_small = mk("Open with another app", "Smaller file");
-    let copy = mk("Copy the picture", "To paste in another app");
-    let save = mk("Save a copy", "In Downloads");
-    let link = mk("Share a link", "With an expiry date, a password and download options");
+    let open_full = mk(crate::i18n::t("Open with another app"), crate::i18n::t("Full size"));
+    let open_small = mk(crate::i18n::t("Open with another app"), crate::i18n::t("Smaller file"));
+    let copy = mk(crate::i18n::t("Copy the picture"), crate::i18n::t("To paste in another app"));
+    let save = mk(crate::i18n::t("Save a copy"), crate::i18n::t("In Downloads"));
+    let link = mk(crate::i18n::t("Share a link"), crate::i18n::t("With an expiry date, a password and download options"));
     for r in [&open_full, &open_small, &copy, &save, &link] {
         list.append(r);
     }
-    let d = dialog(win, "Share", &list, 460);
+    let d = dialog(win, crate::i18n::t("Share"), &list, 460);
     let strip = p.share_strip_location;
     for (row, small, how) in [(open_full, false, "open"), (open_small, true, "open"), (save, false, "save")] {
         let (w, c, a, d) = (win.clone(), client.clone(), asset.clone(), d.clone());
@@ -612,7 +612,7 @@ pub fn share(win: &Window, client: Client, asset: Asset) {
             let (c, a, w2) = (c.clone(), a.clone(), w.clone());
             run(&w, async move { export(&c, &a, small, strip, how == "save").await }, move |path| {
                 if how == "save" {
-                    w2.toast(&format!("Saved to {}", path.display()));
+                    w2.toast(&crate::i18n::f("Saved to {a0}", &[("a0", &path.display() as &dyn std::fmt::Display)]));
                 } else {
                     gtk::FileLauncher::new(Some(&gio::File::for_path(&path))).launch(Some(w2.widget()), gio::Cancellable::NONE, |_| {});
                 }
@@ -627,7 +627,7 @@ pub fn share(win: &Window, client: Client, asset: Asset) {
             thumbs::load(&c, &a.id, thumbs::Size::Preview, move |t| {
                 if let Some(t) = t {
                     w2.widget().clipboard().set_texture(&t);
-                    w2.toast("Picture copied");
+                    w2.toast(crate::i18n::t("Picture copied"));
                 }
             });
         });
@@ -673,12 +673,12 @@ async fn export(c: &Client, a: &Asset, small: bool, strip_location: bool, keep: 
 pub fn shared_link_dialog(win: &Window, client: Client, album: Option<String>, assets: Option<Vec<String>>) {
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::new();
-    let desc = adw::EntryRow::builder().title("Description (optional)").build();
-    let expiry = adw::ComboRow::builder().title("Expires").model(&gtk::StringList::new(&["Never", "1 day", "7 days", "30 days", "3 months", "1 year"])).build();
-    let pass = adw::PasswordEntryRow::builder().title("Password (optional)").build();
-    let dl = adw::SwitchRow::builder().title("Allow downloads").active(true).build();
-    let up = adw::SwitchRow::builder().title("Allow uploads").active(false).visible(album.is_some()).build();
-    let meta = adw::SwitchRow::builder().title("Show photo details").active(true).build();
+    let desc = adw::EntryRow::builder().title(crate::i18n::t("Description (optional)")).build();
+    let expiry = adw::ComboRow::builder().title(crate::i18n::t("Expires")).model(&gtk::StringList::new(&[crate::i18n::t("Never"), crate::i18n::t("1 day"), crate::i18n::t("7 days"), crate::i18n::t("30 days"), crate::i18n::t("3 months"), crate::i18n::t("1 year")])).build();
+    let pass = adw::PasswordEntryRow::builder().title(crate::i18n::t("Password (optional)")).build();
+    let dl = adw::SwitchRow::builder().title(crate::i18n::t("Allow downloads")).active(true).build();
+    let up = adw::SwitchRow::builder().title(crate::i18n::t("Allow uploads")).active(false).visible(album.is_some()).build();
+    let meta = adw::SwitchRow::builder().title(crate::i18n::t("Show photo details")).active(true).build();
     for r in [desc.upcast_ref::<gtk::Widget>(), expiry.upcast_ref(), pass.upcast_ref(), dl.upcast_ref(), up.upcast_ref(), meta.upcast_ref()] {
         g.add(r);
     }
@@ -687,7 +687,7 @@ pub fn shared_link_dialog(win: &Window, client: Client, album: Option<String>, a
     let make = gtk::Button::builder().label("Create link").css_classes(["suggested-action", "pill"]).build();
     bg.add(&make);
     page.add(&bg);
-    let d = dialog(win, "Share a link", &page, 560);
+    let d = dialog(win, crate::i18n::t("Share a link"), &page, 560);
     let w = win.clone();
     make.connect_clicked(move |_| {
         let days = [0, 1, 7, 30, 91, 365][expiry.selected() as usize];
@@ -700,7 +700,7 @@ pub fn shared_link_dialog(win: &Window, client: Client, album: Option<String>, a
         run(&w, async move { c.create_shared_link(album.as_deref(), assets.as_deref(), Some(&de), expires.as_deref(), allow_dl, allow_up, show_meta, Some(&pa)).await }, move |link| {
             let url = format!("{base}/share/{}", link.slug.clone().unwrap_or(link.key.clone()));
             w2.widget().clipboard().set_text(&url);
-            w2.toast("Link copied");
+            w2.toast(crate::i18n::t("Link copied"));
         });
     });
 }

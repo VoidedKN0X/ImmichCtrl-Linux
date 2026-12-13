@@ -121,11 +121,11 @@ pub fn run_now(win: &Window) {
     }
     let p = prefs::load();
     if p.backup_wifi_only && !on_wifi() {
-        publish(Status { error: Some("Waiting for Wi-Fi".into()), ..status() });
+        publish(Status { error: Some(crate::i18n::t("Waiting for Wi-Fi").into()), ..status() });
         return;
     }
     if p.backup_charging_only && !charging() {
-        publish(Status { error: Some("Waiting until the phone is charging".into()), ..status() });
+        publish(Status { error: Some(crate::i18n::t("Waiting until the phone is charging").into()), ..status() });
         return;
     }
     let Some(client) = win.client() else { return };
@@ -151,8 +151,8 @@ pub fn run_now(win: &Window) {
                 let mut fin = s;
                 fin.uploaded = uploaded;
                 if uploaded > 0 {
-                    let n = gio::Notification::new("Backup finished");
-                    n.set_body(Some(&format!("{uploaded} photos and videos backed up to Immich")));
+                    let n = gio::Notification::new(crate::i18n::t("Backup finished"));
+                    n.set_body(Some(&crate::i18n::f("{uploaded} photos and videos backed up to Immich", &[("uploaded", &uploaded as &dyn std::fmt::Display)])));
                     n.set_icon(&gio::ThemedIcon::new("com.vknxworks.ImmichCtrl"));
                     app.send_notification(Some("backup"), &n);
                 }

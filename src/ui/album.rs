@@ -38,7 +38,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
             let ids: Vec<String> = g.selection.borrow().iter().cloned().collect();
             let (c, id, g2, w) = (client.clone(), id.clone(), g.clone(), win.clone());
             run(&win, async move { c.remove_from_album(&id, &ids).await }, move |_| {
-                w.toast("Removed from the album");
+                w.toast(crate::i18n::t("Removed from the album"));
                 g2.clear_selection();
                 g2.reload();
             });
@@ -96,7 +96,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
         let (w, c, id, title) = (win.clone(), client.clone(), id.clone(), title.clone());
         add("rename", Box::new(move || {
             let (w2, c, id, title) = (w.clone(), c.clone(), id.clone(), title.clone());
-            library::ask_name(&w, "Rename album", move |n| {
+            library::ask_name(&w, crate::i18n::t("Rename album"), move |n| {
                 let (c, id, title, n2) = (c.clone(), id.clone(), title.clone(), n.clone());
                 run(&w2, async move { c.update_album(&id, json!({"albumName": n})).await }, move |_| {
                     title.set_title(&n2);
@@ -108,8 +108,8 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
     {
         let (w, c, id, title) = (win.clone(), client.clone(), id.clone(), title.clone());
         add("description", Box::new(move || {
-            let entry = gtk::Entry::builder().placeholder_text("Description").activates_default(true).build();
-            let d = adw::AlertDialog::new(Some("Description"), None);
+            let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Description")).activates_default(true).build();
+            let d = adw::AlertDialog::new(Some(crate::i18n::t("Description")), None);
             d.set_extra_child(Some(&entry));
             d.add_responses(&[("cancel", "Cancel"), ("ok", "Save")]);
             d.set_default_response(Some("ok"));
@@ -135,7 +135,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
                 c.update_album(&id, json!({"order": next})).await?;
                 Ok(next)
             }, move |next| {
-                w2.toast(if next == "asc" { "Oldest first" } else { "Newest first" });
+                w2.toast(if next == "asc" { crate::i18n::t("Oldest first") } else { crate::i18n::t("Newest first") });
                 g.reload();
             });
         }));
@@ -147,7 +147,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
     {
         let (w, c, id) = (win.clone(), client.clone(), id.clone());
         add("delete", Box::new(move || {
-            let d = adw::AlertDialog::new(Some("Delete this album?"), Some("The photos stay in your library."));
+            let d = adw::AlertDialog::new(Some(crate::i18n::t("Delete this album?")), Some(crate::i18n::t("The photos stay in your library.")));
             d.add_responses(&[("cancel", "Cancel"), ("ok", "Delete")]);
             d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
             let (w2, c, id) = (w.clone(), c.clone(), id.clone());
@@ -171,7 +171,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
             if !a.description.is_empty() {
                 title.set_subtitle(&a.description);
             } else if a.shared {
-                title.set_subtitle(&format!("Shared with {}", a.album_users.len()));
+                title.set_subtitle(&crate::i18n::f("Shared with {a0}", &[("a0", &a.album_users.len() as &dyn std::fmt::Display)]));
             }
         });
     }
@@ -181,16 +181,16 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
 /// Pick photos from the timeline to add.
 fn pick_photos(win: &Window, client: Client, album: String, target: Rc<grid::Grid>) {
     let header = adw::HeaderBar::new();
-    let t = adw::WindowTitle::new("Add photos", "Long-press, then tap to choose");
+    let t = adw::WindowTitle::new(crate::i18n::t("Add photos"), crate::i18n::t("Long-press, then tap to choose"));
     header.set_title_widget(Some(&t));
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { visibility: Some("timeline".into()), ..Default::default() })));
     g.start_selecting();
     let done = gtk::Button::builder().label("Add").css_classes(["suggested-action"]).build();
     header.pack_end(&done);
-    let page = util::toolbar_page("Add photos", &header, &g.widget);
+    let page = util::toolbar_page(crate::i18n::t("Add photos"), &header, &g.widget);
     {
         let t = t.clone();
-        g.on_selection_extra(move |n| t.set_subtitle(&format!("{n} chosen")));
+        g.on_selection_extra(move |n| t.set_subtitle(&crate::i18n::f("{n} chosen", &[("n", &n as &dyn std::fmt::Display)])));
     }
     let w = win.clone();
     done.connect_clicked(move |_| {
@@ -200,7 +200,7 @@ fn pick_photos(win: &Window, client: Client, album: String, target: Rc<grid::Gri
         }
         let (c, album, target, w2) = (client.clone(), album.clone(), target.clone(), w.clone());
         run(&w, async move { c.add_to_album(&album, &ids).await.map(|_| ids.len()) }, move |n| {
-            w2.toast(&format!("Added {n}"));
+            w2.toast(&crate::i18n::f("Added {n}", &[("n", &n as &dyn std::fmt::Display)]));
             w2.nav().pop();
             target.reload();
             library::reload_albums();
@@ -212,20 +212,20 @@ fn pick_photos(win: &Window, client: Client, album: String, target: Rc<grid::Gri
 /// Share with other people on the server, as editors or viewers.
 fn share_people(win: &Window, client: Client, album: String) {
     let page = adw::PreferencesPage::new();
-    let shared = adw::PreferencesGroup::builder().title("Shared with").build();
-    let others = adw::PreferencesGroup::builder().title("Add people").build();
+    let shared = adw::PreferencesGroup::builder().title(crate::i18n::t("Shared with")).build();
+    let others = adw::PreferencesGroup::builder().title(crate::i18n::t("Add people")).build();
     page.add(&shared);
     page.add(&others);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(&page));
-    let d = adw::Dialog::builder().title("Share with people").content_height(560).child(&tv).build();
+    let d = adw::Dialog::builder().title(crate::i18n::t("Share with people")).content_height(560).child(&tv).build();
     d.present(Some(win.widget()));
     let (w, c) = (win.clone(), client.clone());
     run(win, async move { Ok((client.album_full(&album).await?, client.users().await?, album)) }, move |(a, users, album)| {
         let in_album: Vec<String> = a.album_users.iter().map(|u| u.user.id.clone()).collect();
         for u in &a.album_users {
-            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&u.user.name)).subtitle(if u.role == "editor" { "Can add and remove photos" } else { "Can view" }).build();
+            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&u.user.name)).subtitle(if u.role == "editor" { crate::i18n::t("Can add and remove photos") } else { crate::i18n::t("Can view") }).build();
             let rm = gtk::Button::builder().icon_name("list-remove-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).build();
             row.add_suffix(&rm);
             let (w, c, album, uid, group, row2) = (w.clone(), c.clone(), album.clone(), u.user.id.clone(), shared.clone(), row.clone());
@@ -237,14 +237,14 @@ fn share_people(win: &Window, client: Client, album: String) {
         }
         for u in users.into_iter().filter(|u| !in_album.contains(&u.id) && Some(&u.id) != a.owner.as_ref().map(|o| &o.id)) {
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&u.name)).subtitle(glib::markup_escape_text(&u.email)).build();
-            for (label, role) in [("Viewer", "viewer"), ("Editor", "editor")] {
+            for (label, role) in [(crate::i18n::t("Viewer"), "viewer"), (crate::i18n::t("Editor"), "editor")] {
                 let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).css_classes(["flat"]).build();
                 let (w, c, album, uid) = (w.clone(), c.clone(), album.clone(), u.id.clone());
                 b.connect_clicked(move |b| {
                     let (c, album, uid, b2, w2) = (c.clone(), album.clone(), uid.clone(), b.clone(), w.clone());
                     run(&w, async move { c.add_album_users(&album, &[uid], role).await }, move |_| {
                         b2.set_sensitive(false);
-                        w2.toast("Shared");
+                        w2.toast(crate::i18n::t("Shared"));
                     });
                 });
                 row.add_suffix(&b);
@@ -257,7 +257,7 @@ fn share_people(win: &Window, client: Client, album: String) {
 /// Comments and likes on a shared album.
 fn comments(win: &Window, client: Client, album: String) {
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).build();
-    let entry = gtk::Entry::builder().placeholder_text("Add a comment").hexpand(true).build();
+    let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Add a comment")).hexpand(true).build();
     let like = gtk::Button::builder().icon_name("emblem-favorite-symbolic").tooltip_text("Like").build();
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     bar.set_margin_start(12);
@@ -271,7 +271,7 @@ fn comments(win: &Window, client: Client, album: String) {
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(&col));
-    let d = adw::Dialog::builder().title("Comments and likes").content_height(560).child(&tv).build();
+    let d = adw::Dialog::builder().title(crate::i18n::t("Comments and likes")).content_height(560).child(&tv).build();
     d.present(Some(win.widget()));
     let load: Rc<dyn Fn()> = Rc::new({
         let (w, c, album, list) = (win.clone(), client.clone(), album.clone(), list.clone());
@@ -282,7 +282,7 @@ fn comments(win: &Window, client: Client, album: String) {
                     list.remove(&ch);
                 }
                 if acts.is_empty() {
-                    list.append(&adw::ActionRow::builder().title("No comments yet").build());
+                    list.append(&adw::ActionRow::builder().title(crate::i18n::t("No comments yet")).build());
                 }
                 for a in acts {
                     let text = if a.kind == "like" { "❤️".to_string() } else { a.comment.clone().unwrap_or_default() };
@@ -313,7 +313,7 @@ fn comments(win: &Window, client: Client, album: String) {
 
 /// Downloads every photo in the album for viewing without a connection.
 fn keep_offline(win: &Window, client: Client, album: String, name: String) {
-    win.toast(&format!("Saving {name} on this phone…"));
+    win.toast(&crate::i18n::f("Saving {name} on this phone…", &[("name", &name as &dyn std::fmt::Display)]));
     let w = win.clone();
     run(win, async move {
         let q = TimelineQuery { album_id: Some(album.clone()), ..Default::default() };
@@ -337,5 +337,5 @@ fn keep_offline(win: &Window, client: Client, album: String, name: String) {
         let n = files.len();
         crate::data::offline::save(&crate::data::offline::OfflineAlbum { id: album, name, files })?;
         Ok(n)
-    }, move |n| w.toast(&format!("{n} photos and videos are now available offline")));
+    }, move |n| w.toast(&crate::i18n::f("{n} photos and videos are now available offline", &[("n", &n as &dyn std::fmt::Display)])));
 }

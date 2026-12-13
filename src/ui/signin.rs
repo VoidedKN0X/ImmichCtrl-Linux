@@ -23,24 +23,24 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let status = adw::StatusPage::builder()
         .icon_name("com.vknxworks.ImmichCtrl")
         .title("ImmichCtrl")
-        .description("Your Immich photo library and backup.")
+        .description(crate::i18n::t("Your Immich photo library and backup."))
         .build();
     status.add_css_class("compact");
     intro.add(&status);
     page.add(&intro);
 
-    let g = adw::PreferencesGroup::builder().title("Server").description("The address you open Immich at, like photos.example.com or http://192.168.1.10:2283").build();
-    let server = adw::EntryRow::builder().title("Server address").build();
+    let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).description("The address you open Immich at, like photos.example.com or http://192.168.1.10:2283").build();
+    let server = adw::EntryRow::builder().title(crate::i18n::t("Server address")).build();
     server.set_input_purpose(gtk::InputPurpose::Url);
     g.add(&server);
     page.add(&g);
 
     // Custom headers and a client certificate, sent with every request to this server.
     let conn_group = adw::PreferencesGroup::new();
-    let expander = adw::ExpanderRow::builder().title("Connection").subtitle("Headers for Cloudflare Access or an auth proxy, and a client certificate").build();
+    let expander = adw::ExpanderRow::builder().title(crate::i18n::t("Connection")).subtitle(crate::i18n::t("Headers for Cloudflare Access or an auth proxy, and a client certificate")).build();
     let headers_box = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     let add_header = adw::ButtonRow::builder().title("Add a header").start_icon_name("list-add-symbolic").build();
-    let cert_row = adw::ActionRow::builder().title("Client certificate").subtitle("None").activatable(true).build();
+    let cert_row = adw::ActionRow::builder().title(crate::i18n::t("Client certificate")).subtitle(crate::i18n::t("None")).activatable(true).build();
     cert_row.add_suffix(&gtk::Image::from_icon_name("document-open-symbolic"));
     expander.add_row(&add_header);
     expander.add_row(&cert_row);
@@ -50,8 +50,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     {
         let (expander, headers) = (expander.clone(), headers.clone());
         add_header.connect_activated(move |_| {
-            let name = adw::EntryRow::builder().title("Header name (e.g. CF-Access-Client-Id)").build();
-            let value = adw::EntryRow::builder().title("Value").build();
+            let name = adw::EntryRow::builder().title(crate::i18n::t("Header name (e.g. CF-Access-Client-Id)")).build();
+            let value = adw::EntryRow::builder().title(crate::i18n::t("Value")).build();
             let holder = adw::ActionRow::builder().title(format!("Header {}", headers.borrow().len() + 1)).build();
             expander.add_row(&name);
             expander.add_row(&value);
@@ -63,12 +63,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let (win, cert_pem, row2) = (win.clone(), cert_pem.clone(), cert_row.clone());
         cert_row.connect_activated(move |_| {
             let (win2, cert_pem, cert_row) = (win.clone(), cert_pem.clone(), row2.clone());
-            gtk::FileDialog::builder().title("Client certificate (.p12, .pfx or .pem)").build().open(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
+            gtk::FileDialog::builder().title(crate::i18n::t("Client certificate (.p12, .pfx or .pem)")).build().open(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
                 let Ok(file) = r else { return };
                 let Some(path) = file.path() else { return };
                 let Ok(bytes) = std::fs::read(&path) else { return };
                 let pass = gtk::PasswordEntry::builder().activates_default(true).show_peek_icon(true).build();
-                let d = adw::AlertDialog::new(Some("Certificate password"), Some("Leave empty if the file has no password."));
+                let d = adw::AlertDialog::new(Some(crate::i18n::t("Certificate password")), Some(crate::i18n::t("Leave empty if the file has no password.")));
                 d.set_extra_child(Some(&pass));
                 d.add_responses(&[("cancel", "Cancel"), ("ok", "Use")]);
                 d.set_default_response(Some("ok"));
@@ -129,8 +129,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                         if let Some(fb) = e.downcast_ref::<api::HttpFallbackNeeded>() {
                             // As on Android: offer plain http, after saying what that means.
                             let d = adw::AlertDialog::new(
-                                Some("Connect without encryption?"),
-                                Some(&format!("A secure (HTTPS) connection didn't work ({}).\n\nOver http, your password and photos travel unencrypted. Only do this on your own network.", fb.reason)),
+                                Some(crate::i18n::t("Connect without encryption?")),
+                                Some(&crate::i18n::f("A secure (HTTPS) connection didn't work ({a0}).\n\nOver http, your password and photos travel unencrypted. Only do this on your own network.", &[("a0", &fb.reason as &dyn std::fmt::Display)])),
                             );
                             d.add_responses(&[("cancel", "Cancel"), ("http", "Use http")]);
                             d.set_response_appearance("http", adw::ResponseAppearance::Destructive);
@@ -142,7 +142,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                                         retry(addr.clone());
                                     }
                                 } else {
-                                    error2.set_label("Couldn't connect over HTTPS.");
+                                    error2.set_label(crate::i18n::t("Couldn't connect over HTTPS."));
                                     error2.set_visible(true);
                                 }
                             });
@@ -189,7 +189,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             crate::ui::local::phone_home(&w);
         });
     }
-    util::toolbar_page("Sign in", &adw::HeaderBar::new(), &page)
+    util::toolbar_page(crate::i18n::t("Sign in"), &adw::HeaderBar::new(), &page)
 }
 
 thread_local! {
@@ -200,7 +200,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
     let page = adw::PreferencesPage::new();
     page.add(&adw::PreferencesGroup::builder().title(glib_escape(&client.base)).build());
     if f.oauth {
-        let g = adw::PreferencesGroup::builder().description("Sign in through your server's own sign-in page.").build();
+        let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Sign in through your server's own sign-in page.")).build();
         let b = gtk::Button::builder().label("Sign in with OAuth").css_classes(["suggested-action", "pill"]).build();
         g.add(&b);
         page.add(&g);
@@ -210,9 +210,9 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
     }
     if f.password_login || !f.oauth {
         let g = adw::PreferencesGroup::new();
-        let email = adw::EntryRow::builder().title("Email").build();
+        let email = adw::EntryRow::builder().title(crate::i18n::t("Email")).build();
         email.set_input_purpose(gtk::InputPurpose::Email);
-        let pass = adw::PasswordEntryRow::builder().title("Password").build();
+        let pass = adw::PasswordEntryRow::builder().title(crate::i18n::t("Password")).build();
         g.add(&email);
         g.add(&pass);
         page.add(&g);
@@ -246,8 +246,8 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
         pass.connect_entry_activated(move |e| go(e.upcast_ref()));
     }
     // API key (Settings in Immich → API keys), as on Android.
-    let g = adw::PreferencesGroup::builder().title("Or use an API key").build();
-    let key = adw::PasswordEntryRow::builder().title("API key").show_apply_button(true).build();
+    let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Or use an API key")).build();
+    let key = adw::PasswordEntryRow::builder().title(crate::i18n::t("API key")).show_apply_button(true).build();
     g.add(&key);
     page.add(&g);
     {
@@ -259,7 +259,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
             }
         });
     }
-    util::toolbar_page("Sign in", &adw::HeaderBar::new(), &page)
+    util::toolbar_page(crate::i18n::t("Sign in"), &adw::HeaderBar::new(), &page)
 }
 
 fn start_oauth(win: &Window, client: Client, conn: api::Connection) {
@@ -276,7 +276,7 @@ fn start_oauth(win: &Window, client: Client, conn: api::Connection) {
         match rt::run(async move { c.oauth_authorize(OAUTH_REDIRECT, &st, &ch).await }).await {
             Ok(a) => {
                 win.set_oauth(Some((client, state, verifier, conn)));
-                win.toast("Finish signing in in the browser. You'll come back here automatically.");
+                win.toast(crate::i18n::t("Finish signing in in the browser. You'll come back here automatically."));
                 gtk::UriLauncher::new(&a.url).launch(Some(win.widget()), gtk::gio::Cancellable::NONE, |_| {});
             }
             Err(e) => win.toast(&util::humanize(&e)),

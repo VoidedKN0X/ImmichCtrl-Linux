@@ -99,7 +99,7 @@ fn day_of(created: &str) -> (String, String) {
                 let today = glib::DateTime::now_local().ok().map(|n| n.format("%Y-%m-%d").map(|s| s.to_string()).unwrap_or_default());
                 let key = d.format("%Y-%m-%d").map(|s| s.to_string()).unwrap_or_default();
                 if today.as_deref() == Some(key.as_str()) {
-                    "Today".to_string()
+                    crate::i18n::t("Today").to_string()
                 } else {
                     d.format("%a %e %B").map(|s| s.to_string().replace("  ", " ")).unwrap_or_default()
                 }
@@ -665,13 +665,16 @@ pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header:
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     let trash = grid.is_trash();
     let buttons: Vec<(&str, &str, &str)> = if trash {
-        vec![("edit-undo-symbolic", "Restore", "restore"), ("user-trash-full-symbolic", "Delete permanently", "purge")]
+        vec![("edit-undo-symbolic", crate::i18n::t("Restore"), "restore"), ("user-trash-full-symbolic", crate::i18n::t("Delete permanently"), "purge")]
     } else {
         vec![
-            ("emblem-favorite-symbolic", "Favourite", "favorite"),
-            ("folder-symbolic", "Add to album", "album"),
-            ("package-x-generic-symbolic", "Archive", "archive"),
-            ("user-trash-symbolic", "Move to trash", "delete"),
+            ("emblem-favorite-symbolic", crate::i18n::t("Favourite"), "favorite"),
+            ("folder-symbolic", crate::i18n::t("Add to album"), "album"),
+            ("package-x-generic-symbolic", crate::i18n::t("Archive"), "archive"),
+            ("user-trash-symbolic", crate::i18n::t("Move to trash"), "delete"),
+            ("x-office-calendar-symbolic", crate::i18n::t("Change date and time"), "date"),
+            ("mark-location-symbolic", crate::i18n::t("Change location"), "location"),
+            ("view-paged-symbolic", crate::i18n::t("Stack"), "stack"),
         ]
     };
     for (icon, tip, what) in buttons {
@@ -686,6 +689,26 @@ pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header:
                 crate::ui::library::pick_album(&win, client.clone(), ids, {
                     let grid = grid.clone();
                     move || grid.clear_selection()
+                });
+                return;
+            }
+            let done = { let grid = grid.clone(); move || { grid.clear_selection(); grid.reload(); } };
+            if what == "date" {
+                return crate::ui::viewer_extra::change_date(&win, client.clone(), ids, "", done);
+            }
+            if what == "location" {
+                return crate::ui::viewer_extra::change_location(&win, client.clone(), ids, done);
+            }
+            if what == "stack" {
+                if ids.len() < 2 {
+                    return win.toast(crate::i18n::t("Pick two or more photos to stack"));
+                }
+                let (c, w) = (client.clone(), win.clone());
+                rt::spawn_local(async move {
+                    match rt::run(async move { c.create_stack(&ids).await }).await {
+                        Ok(_) => { w.toast(crate::i18n::t("Stacked")); done(); }
+                        Err(e) => w.toast(&util::humanize(&e)),
+                    }
                 });
                 return;
             }
@@ -707,11 +730,11 @@ pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header:
                 match res {
                     Ok(()) => {
                         win.toast(&match what {
-                            "favorite" => format!("{} added to favourites", ids.len()),
-                            "archive" => format!("{} archived", ids.len()),
-                            "delete" => format!("{} moved to the trash", ids.len()),
-                            "restore" => format!("{} restored", ids.len()),
-                            _ => format!("{} deleted", ids.len()),
+                            "favorite" => crate::i18n::f("{a0} added to favourites", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
+                            "archive" => crate::i18n::f("{a0} archived", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
+                            "delete" => crate::i18n::f("{a0} moved to the trash", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
+                            "restore" => crate::i18n::f("{a0} restored", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
+                            _ => crate::i18n::f("{a0} deleted", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
                         });
                         grid.clear_selection();
                         grid.reload();
@@ -722,6 +745,13 @@ pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header:
         });
         actions.append(&b);
     }
+    // Slideshow of what this view shows (Android: any album, search or the timeline).
+    let slideshow = gtk::Button::builder().icon_name("media-playback-start-symbolic").tooltip_text(crate::i18n::t("Slideshow")).css_classes(["flat"]).build();
+    {
+        let (win, client, grid) = (win.clone(), client.clone(), grid.clone());
+        slideshow.connect_clicked(move |_| crate::ui::viewer_extra::slideshow(&win, client.clone(), grid.loaded(), 0));
+    }
+    header.pack_end(&slideshow);
     actions.set_visible(false);
     let cancel = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Cancel").visible(false).build();
     {
@@ -735,8 +765,9 @@ pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header:
         let on = n > 0;
         actions.set_visible(on);
         cancel.set_visible(on);
+        slideshow.set_visible(!on);
         if on {
-            count.set_label(&format!("{n} selected"));
+            count.set_label(&crate::i18n::f("{n} selected", &[("n", &n as &dyn std::fmt::Display)]));
             header.set_title_widget(Some(&count));
         } else {
             header.set_title_widget(Some(&default_title));

@@ -14,7 +14,7 @@ fn pin_entry() -> gtk::Entry {
 /// Choose a new app PIN (asked twice). `done(true)` when set.
 pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
     let entry = pin_entry();
-    let d = adw::AlertDialog::new(Some("Choose an app PIN"), Some(&format!("At least {} digits, separate from your phone's PIN", lock::MIN_PIN)));
+    let d = adw::AlertDialog::new(Some(crate::i18n::t("Choose an app PIN")), Some(&crate::i18n::f("At least {a0} digits, separate from your phone's PIN", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)])));
     d.set_extra_child(Some(&entry));
     d.add_responses(&[("cancel", "Cancel"), ("ok", "Next")]);
     d.set_default_response(Some("ok"));
@@ -24,24 +24,24 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
         let first = entry.text().to_string();
         if r != "ok" || first.len() < lock::MIN_PIN || !first.chars().all(|c| c.is_ascii_digit()) {
             if r == "ok" {
-                w.toast(&format!("Use at least {} digits", lock::MIN_PIN));
+                w.toast(&crate::i18n::f("Use at least {a0} digits", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)]));
             }
             done(false);
             return;
         }
         let again = pin_entry();
-        let d2 = adw::AlertDialog::new(Some("Enter it again"), None);
+        let d2 = adw::AlertDialog::new(Some(crate::i18n::t("Enter it again")), None);
         d2.set_extra_child(Some(&again));
         d2.add_responses(&[("cancel", "Cancel"), ("ok", "Set PIN")]);
         d2.set_default_response(Some("ok"));
         let (w2, done) = (w.clone(), done.clone());
         d2.connect_response(None, move |_, r| {
             if r == "ok" && again.text() == first.as_str() && lock::set_pin(&first) {
-                w2.toast("App PIN set");
+                w2.toast(crate::i18n::t("App PIN set"));
                 done(true);
             } else {
                 if r == "ok" {
-                    w2.toast("The PINs didn't match. Start again.");
+                    w2.toast(crate::i18n::t("The PINs didn't match. Start again."));
                 }
                 done(false);
             }
@@ -63,7 +63,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     finger.set_visible(fp.app_lock_fingerprint);
     col.append(&finger);
     status.set_child(Some(&col));
-    let page = adw::NavigationPage::builder().title("Locked").tag("lock").child(&status).can_pop(false).build();
+    let page = adw::NavigationPage::builder().title(crate::i18n::t("Locked")).tag("lock").child(&status).can_pop(false).build();
     win.nav().push(&page);
     let then = std::rc::Rc::new(then);
     let unlock = {
@@ -82,7 +82,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                 unlock();
             } else {
                 e.set_text("");
-                w.toast("Wrong PIN");
+                w.toast(crate::i18n::t("Wrong PIN"));
             }
         });
     }

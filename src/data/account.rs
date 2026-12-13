@@ -77,7 +77,7 @@ pub async fn all() -> Result<Vec<Account>> {
 }
 
 async fn store(kr: &oo7::Keyring, list: &[Account]) -> Result<()> {
-    kr.create_item("ImmichCtrl accounts", &attributes(), serde_json::to_vec(list)?, true).await?;
+    kr.create_item(crate::i18n::t("ImmichCtrl accounts"), &attributes(), serde_json::to_vec(list)?, true).await?;
     Ok(())
 }
 

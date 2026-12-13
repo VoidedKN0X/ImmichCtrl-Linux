@@ -7,7 +7,7 @@ use crate::ui::{library, photos, search, window::Window, you};
 
 pub fn page(win: &Window) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
-    let titles = ["Photos", "Search", "Library"];
+    let titles = [crate::i18n::t("Photos"), crate::i18n::t("Search"), crate::i18n::t("Library")];
     // Each tab's header has its title before the tab is built (the Photos tab swaps it for a
     // selection count and back).
     let headers: Vec<adw::HeaderBar> = titles
@@ -62,5 +62,17 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         }
     }
     win.widget().add_breakpoint(wide);
+    // For checking screens on a device: IMMICHCTRL_TAB=library, IMMICHCTRL_PAGE=you|settings|backup.
+    if let Ok(t) = std::env::var("IMMICHCTRL_TAB") {
+        stack.set_visible_child_name(&t);
+    }
+    if let Ok(p) = std::env::var("IMMICHCTRL_PAGE") {
+        let w = win.clone();
+        gtk::glib::idle_add_local_once(move || match p.as_str() {
+            "settings" => w.push(&crate::ui::settings::page(&w)),
+            "backup" => w.push(&crate::ui::backup_page::page(&w)),
+            _ => w.push(&you::page(&w)),
+        });
+    }
     adw::NavigationPage::builder().title("ImmichCtrl").tag("home").child(&overlay).build()
 }

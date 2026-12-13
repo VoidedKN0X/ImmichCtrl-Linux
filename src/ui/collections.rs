@@ -68,7 +68,7 @@ pub fn people(win: &Window, client: Client) {
     header.pack_end(&hide);
     let show_hidden = gtk::ToggleButton::builder().icon_name("view-reveal-symbolic").tooltip_text("Show hidden people").build();
     header.pack_start(&show_hidden);
-    win.push(&util::toolbar_page("People", &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build()));
+    win.push(&util::toolbar_page(crate::i18n::t("People"), &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build()));
     let chosen: Rc<RefCell<BTreeSet<String>>> = Default::default();
     let load: Rc<dyn Fn()> = Rc::new({
         let (win, client, flow, select, chosen, show_hidden) = (win.clone(), client.clone(), flow.clone(), select.clone(), chosen.clone(), show_hidden.clone());
@@ -82,7 +82,7 @@ pub fn people(win: &Window, client: Client) {
                 }
                 for person in p.people {
                     let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
-                    let name = if person.name.is_empty() { "Add a name".to_string() } else { person.name.clone() };
+                    let name = if person.name.is_empty() { crate::i18n::t("Add a name").to_string() } else { person.name.clone() };
                     let av = adw::Avatar::new(72, Some(&person.name), !person.name.is_empty());
                     viewer_extra::load_person_avatar(&client, &person.id, &av);
                     if person.is_hidden {
@@ -132,7 +132,7 @@ pub fn people(win: &Window, client: Client) {
                 }
                 Ok(ids.len())
             }, move |n| {
-                w.toast(&format!("{n} hidden"));
+                w.toast(&crate::i18n::f("{n} hidden", &[("n", &n as &dyn std::fmt::Display)]));
                 select.set_active(false);
             });
         });
@@ -142,12 +142,12 @@ pub fn people(win: &Window, client: Client) {
         merge.connect_clicked(move |_| {
             let ids: Vec<String> = chosen.borrow().iter().cloned().collect();
             if ids.len() < 2 {
-                return win.toast("Pick two or more people to merge");
+                return win.toast(crate::i18n::t("Pick two or more people to merge"));
             }
             let (c, select, w) = (client.clone(), select.clone(), win.clone());
             let (into, rest) = (ids[0].clone(), ids[1..].to_vec());
             run(&win, async move { c.merge_people(&into, &rest).await }, move |_| {
-                w.toast("Merged");
+                w.toast(crate::i18n::t("Merged"));
                 select.set_active(false);
             });
         });
@@ -156,7 +156,7 @@ pub fn people(win: &Window, client: Client) {
 
 /// One person's photos, with rename, hide, favourite and birth date.
 pub fn person_page(win: &Window, client: Client, id: String, name: String) {
-    let title = if name.is_empty() { "Unnamed".to_string() } else { name.clone() };
+    let title = if name.is_empty() { crate::i18n::t("Unnamed").to_string() } else { name.clone() };
     let header = adw::HeaderBar::new();
     let t = adw::WindowTitle::new(&title, "");
     header.set_title_widget(Some(&t));
@@ -179,13 +179,13 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
         let (win, client, id, t) = (win.clone(), client.clone(), id.clone(), t.clone());
         add("rename", Box::new(move || {
             let (win2, client, id, t) = (win.clone(), client.clone(), id.clone(), t.clone());
-            library::ask_name(&win, "Name", move |n| {
+            library::ask_name(&win, crate::i18n::t("Name"), move |n| {
                 let (c, id, t, n2) = (client.clone(), id.clone(), t.clone(), n.clone());
                 run(&win2, async move { c.update_person(&id, json!({"name": n})).await }, move |_| t.set_title(&n2));
             });
         }));
     }
-    for (action, field, msg) in [("hide", "isHidden", "Hidden"), ("favorite", "isFavorite", "Added to favourites")] {
+    for (action, field, msg) in [("hide", "isHidden", crate::i18n::t("Hidden")), ("favorite", "isFavorite", crate::i18n::t("Added to favourites"))] {
         let (win, client, id) = (win.clone(), client.clone(), id.clone());
         add(action, Box::new(move || {
             let (c, id, w) = (client.clone(), id.clone(), win.clone());
@@ -198,7 +198,7 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
             let (w, c, id) = (win.clone(), client.clone(), id.clone());
             viewer_extra::pick_person(&win, client.clone(), move |other| {
                 let (c2, id, w2) = (c.clone(), id.clone(), w.clone());
-                run(&w, async move { c2.merge_people(&id, &[other]).await }, move |_| w2.toast("Merged"));
+                run(&w, async move { c2.merge_people(&id, &[other]).await }, move |_| w2.toast(crate::i18n::t("Merged")));
             });
         }));
     }
@@ -209,7 +209,7 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
 // ---------- Places ----------
 
 pub fn places(win: &Window, client: Client) {
-    let (page, _) = list_page(win, "Places");
+    let (page, _) = list_page(win, crate::i18n::t("Places"));
     let flow = gtk::FlowBox::builder().min_children_per_line(2).max_children_per_line(5).selection_mode(gtk::SelectionMode::None).homogeneous(true).column_spacing(8).row_spacing(8).build();
     let g = adw::PreferencesGroup::new();
     g.add(&flow);
@@ -252,10 +252,10 @@ pub fn map(win: &Window, client: Client) {
         map.add_overlay_layer(&layer);
         let header = adw::HeaderBar::new();
         let fav = gtk::ToggleButton::builder().icon_name("starred-symbolic").tooltip_text("Favourites only").build();
-        let range = gtk::DropDown::from_strings(&["All time", "Last year", "Last 30 days"]);
+        let range = gtk::DropDown::from_strings(&[crate::i18n::t("All time"), crate::i18n::t("Last year"), crate::i18n::t("Last 30 days")]);
         header.pack_end(&fav);
         header.pack_end(&range);
-        win.push(&util::toolbar_page("Map", &header, &map));
+        win.push(&util::toolbar_page(crate::i18n::t("Map"), &header, &map));
         let load: Rc<dyn Fn()> = Rc::new({
             let (win, client, layer, map, fav, range) = (win.clone(), client.clone(), layer.clone(), map.clone(), fav.clone(), range.clone());
             move || {
@@ -305,35 +305,35 @@ pub fn map(win: &Window, client: Client) {
     #[cfg(not(feature = "maps"))]
     {
         let _ = client;
-        win.toast("This build has no map");
+        win.toast(crate::i18n::t("This build has no map"));
     }
 }
 
 pub fn videos(win: &Window, client: Client) {
     let (w, c) = (win.clone(), client.clone());
     run(win, async move { client.metadata_search(json!({"type": "VIDEO", "size": 1000, "order": "desc"})).await }, move |r| {
-        grid_page(&w, c, "Videos", r.items.iter().map(|a| a.to_asset()).collect());
+        grid_page(&w, c, crate::i18n::t("Videos"), r.items.iter().map(|a| a.to_asset()).collect());
     });
 }
 
 // ---------- Shared links: copy, change or delete ----------
 
 pub fn shared_links(win: &Window, client: Client) {
-    let (page, _) = list_page(win, "Shared links");
+    let (page, _) = list_page(win, crate::i18n::t("Shared links"));
     let group = adw::PreferencesGroup::new();
     page.add(&group);
     let base = client.base.trim_end_matches("/api").to_string();
     let (w, c) = (win.clone(), client.clone());
     run(win, async move { client.shared_links().await }, move |links| {
         if links.is_empty() {
-            group.set_description(Some("No shared links yet. Share an album or photos to make one."));
+            group.set_description(Some(crate::i18n::t("No shared links yet. Share an album or photos to make one.")));
         }
         for l in links {
-            let what = l.album.as_ref().map(|a| a.album_name.clone()).unwrap_or_else(|| format!("{} photos", l.assets.len()));
-            let expires = l.expires_at.as_deref().map(|e| format!("Expires {}", util::date_label(e))).unwrap_or_else(|| "Never expires".into());
+            let what = l.album.as_ref().map(|a| a.album_name.clone()).unwrap_or_else(|| crate::i18n::f("{a0} photos", &[("a0", &l.assets.len() as &dyn std::fmt::Display)]));
+            let expires = l.expires_at.as_deref().map(|e| crate::i18n::f("Expires {a0}", &[("a0", &util::date_label(e) as &dyn std::fmt::Display)])).unwrap_or_else(|| crate::i18n::t("Never expires").into());
             let row = adw::ActionRow::builder()
                 .title(glib::markup_escape_text(&l.description.clone().filter(|d| !d.is_empty()).unwrap_or(what)))
-                .subtitle(glib::markup_escape_text(&format!("{expires}{}{}", if l.password.is_some() { " · Password" } else { "" }, if l.allow_download { "" } else { " · No downloads" })))
+                .subtitle(glib::markup_escape_text(&format!("{expires}{}{}", if l.password.is_some() { crate::i18n::t(" · Password") } else { "" }, if l.allow_download { "" } else { crate::i18n::t(" · No downloads") })))
                 .build();
             let url = format!("{base}/share/{}", l.slug.clone().unwrap_or(l.key.clone()));
             let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").valign(gtk::Align::Center).tooltip_text("Copy").css_classes(["flat"]).build();
@@ -346,7 +346,7 @@ pub fn shared_links(win: &Window, client: Client) {
                 let w = w.clone();
                 copy.connect_clicked(move |b| {
                     b.clipboard().set_text(&url);
-                    w.toast("Link copied");
+                    w.toast(crate::i18n::t("Link copied"));
                 });
             }
             {
@@ -355,7 +355,7 @@ pub fn shared_links(win: &Window, client: Client) {
                     let (c, id, b2, w2) = (c.clone(), id.clone(), b.clone(), w.clone());
                     run(&w, async move { c.update_shared_link(&id, json!({"allowDownload": !allow})).await }, move |_| {
                         b2.set_icon_name(if !allow { "folder-download-symbolic" } else { "action-unavailable-symbolic" });
-                        w2.toast(if !allow { "Downloads allowed" } else { "Downloads turned off" });
+                        w2.toast(if !allow { crate::i18n::t("Downloads allowed") } else { crate::i18n::t("Downloads turned off") });
                     });
                 });
             }
@@ -374,17 +374,17 @@ pub fn shared_links(win: &Window, client: Client) {
 // ---------- Partners ----------
 
 pub fn partners(win: &Window, client: Client) {
-    let (page, _) = list_page(win, "Partners");
-    let group = adw::PreferencesGroup::builder().title("Sharing with you").description("Tap someone to see only their photos.").build();
+    let (page, _) = list_page(win, crate::i18n::t("Partners"));
+    let group = adw::PreferencesGroup::builder().title(crate::i18n::t("Sharing with you")).description(crate::i18n::t("Tap someone to see only their photos.")).build();
     page.add(&group);
     let (w, c) = (win.clone(), client.clone());
     run(win, async move { client.partners("shared-with").await }, move |list| {
         if list.is_empty() {
-            group.set_description(Some("Nobody shares their photos with you. In Immich's web app, a partner can share theirs with you."));
+            group.set_description(Some(crate::i18n::t("Nobody shares their photos with you. In Immich's web app, a partner can share theirs with you.")));
         }
         for p in list {
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&p.name)).subtitle(glib::markup_escape_text(&p.email)).activatable(true).build();
-            let sw = gtk::Switch::builder().active(p.in_timeline.unwrap_or(false)).valign(gtk::Align::Center).tooltip_text("In your timeline").build();
+            let sw = gtk::Switch::builder().active(p.in_timeline.unwrap_or(false)).valign(gtk::Align::Center).tooltip_text(crate::i18n::t("In your timeline")).build();
             row.add_suffix(&sw);
             {
                 let (w, c, id) = (w.clone(), c.clone(), p.id.clone());
@@ -403,13 +403,13 @@ pub fn partners(win: &Window, client: Client) {
 // ---------- Tags ----------
 
 pub fn tags(win: &Window, client: Client) {
-    let (page, _) = list_page(win, "Tags");
+    let (page, _) = list_page(win, crate::i18n::t("Tags"));
     let group = adw::PreferencesGroup::new();
     page.add(&group);
     let (w, c) = (win.clone(), client.clone());
     run(win, async move { client.tags().await }, move |list| {
         if list.is_empty() {
-            group.set_description(Some("No tags yet."));
+            group.set_description(Some(crate::i18n::t("No tags yet.")));
         }
         for t in list {
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&t.value)).activatable(true).build();
@@ -461,8 +461,8 @@ pub fn folders(win: &Window, client: Client, path: String) {
 // ---------- On this device: the phone's folders and what's backed up ----------
 
 pub fn on_this_device(win: &Window, client: Client) {
-    let (page, _) = list_page(win, "On this device");
-    let group = adw::PreferencesGroup::builder().title("Folders on this phone").build();
+    let (page, _) = list_page(win, crate::i18n::t("On this device"));
+    let group = adw::PreferencesGroup::builder().title(crate::i18n::t("Folders on this phone")).build();
     page.add(&group);
     let p = crate::data::prefs::load();
     let backed = crate::backup::backed_up_paths();
@@ -471,7 +471,7 @@ pub fn on_this_device(win: &Window, client: Client) {
         let done = files.iter().filter(|f| backed.contains(&f.display().to_string())).count();
         let row = adw::ActionRow::builder()
             .title(glib::markup_escape_text(&folder))
-            .subtitle(format!("{} photos and videos · {done} backed up", files.len()))
+            .subtitle(crate::i18n::f("{a0} photos and videos · {done} backed up", &[("a0", &files.len() as &dyn std::fmt::Display), ("done", &done as &dyn std::fmt::Display)]))
             .activatable(true)
             .build();
         let bar = gtk::ProgressBar::builder().fraction(if files.is_empty() { 0.0 } else { done as f64 / files.len() as f64 }).valign(gtk::Align::Center).width_request(70).build();
@@ -486,15 +486,15 @@ pub fn on_this_device(win: &Window, client: Client) {
 // ---------- Duplicates ----------
 
 pub fn duplicates(win: &Window, client: Client) {
-    let (page, _) = list_page(win, "Duplicates");
+    let (page, _) = list_page(win, crate::i18n::t("Duplicates"));
     let (w, c) = (win.clone(), client.clone());
     run(win, async move { client.duplicates().await }, move |groups| {
         if groups.is_empty() {
-            let g = adw::PreferencesGroup::builder().description("Immich found no duplicates.").build();
+            let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Immich found no duplicates.")).build();
             page.add(&g);
         }
         for dg in groups {
-            let g = adw::PreferencesGroup::builder().title(format!("{} copies", dg.assets.len())).build();
+            let g = adw::PreferencesGroup::builder().title(crate::i18n::f("{a0} copies", &[("a0", &dg.assets.len() as &dyn std::fmt::Display)])).build();
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let keep: Rc<RefCell<BTreeSet<String>>> = Rc::new(RefCell::new(dg.suggested_keep_asset_ids.iter().cloned().collect()));
             for a in &dg.assets {
@@ -518,7 +518,7 @@ pub fn duplicates(win: &Window, client: Client) {
             resolve.connect_clicked(move |_| {
                 let keep_ids: Vec<String> = keep.borrow().iter().cloned().collect();
                 if keep_ids.is_empty() {
-                    return w.toast("Keep at least one");
+                    return w.toast(crate::i18n::t("Keep at least one"));
                 }
                 let trash: Vec<String> = all.iter().filter(|a| !keep_ids.contains(a)).cloned().collect();
                 let (c, page2, g2, dup_id) = (c.clone(), page2.clone(), g2.clone(), dup_id.clone());
@@ -534,11 +534,11 @@ pub fn duplicates(win: &Window, client: Client) {
 // ---------- Available offline ----------
 
 pub fn offline(win: &Window, client: Client) {
-    let (page, _) = list_page(win, "Available offline");
-    let group = adw::PreferencesGroup::builder().description("Albums kept on this phone, viewable without a connection. Keep an album offline from its menu.").build();
+    let (page, _) = list_page(win, crate::i18n::t("Available offline"));
+    let group = adw::PreferencesGroup::builder().description(crate::i18n::t("Albums kept on this phone, viewable without a connection. Keep an album offline from its menu.")).build();
     page.add(&group);
     for album in crate::data::offline::list() {
-        let row = adw::ActionRow::builder().title(glib::markup_escape_text(&album.name)).subtitle(format!("{} items", album.files.len())).activatable(true).build();
+        let row = adw::ActionRow::builder().title(glib::markup_escape_text(&album.name)).subtitle(crate::i18n::f("{a0} items", &[("a0", &album.files.len() as &dyn std::fmt::Display)])).activatable(true).build();
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text("Remove from this phone").css_classes(["flat"]).build();
         row.add_suffix(&del);
         {

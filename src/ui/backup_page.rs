@@ -11,27 +11,27 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let page = adw::PreferencesPage::new();
     let p = prefs::load();
 
-    let status = adw::PreferencesGroup::builder().title("Status").build();
-    let state = adw::ActionRow::builder().title("Backup").subtitle("Idle").build();
+    let status = adw::PreferencesGroup::builder().title(crate::i18n::t("Status")).build();
+    let state = adw::ActionRow::builder().title(crate::i18n::t("Backup")).subtitle(crate::i18n::t("Idle")).build();
     let bar = gtk::ProgressBar::builder().valign(gtk::Align::Center).width_request(80).build();
     state.add_suffix(&bar);
     status.add(&state);
-    let now = adw::ButtonRow::builder().title("Back up now").build();
+    let now = adw::ButtonRow::builder().title(crate::i18n::t("Back up now")).build();
     status.add(&now);
     page.add(&status);
     let show = {
         let (state, bar) = (state.clone(), bar.clone());
         move |s: &backup::Status| {
             if s.running {
-                state.set_subtitle(&if s.total == 0 { "Looking for new photos…".to_string() } else { format!("{} of {} · {}", s.done, s.total, s.current) });
+                state.set_subtitle(&if s.total == 0 { crate::i18n::t("Looking for new photos…").to_string() } else { crate::i18n::f("{a0} of {a1} · {a2}", &[("a0", &s.done as &dyn std::fmt::Display), ("a1", &s.total as &dyn std::fmt::Display), ("a2", &s.current as &dyn std::fmt::Display)]) });
                 bar.set_fraction(if s.total == 0 { 0.0 } else { s.done as f64 / s.total as f64 });
             } else {
-                let mut t = match &s.last_run { Some(t) => format!("Last checked at {t}"), None => "Idle".into() };
+                let mut t = match &s.last_run { Some(t) => crate::i18n::f("Last checked at {t}", &[("t", &t as &dyn std::fmt::Display)]), None => crate::i18n::t("Idle").into() };
                 if s.uploaded > 0 {
-                    t = format!("{t} · {} backed up", s.uploaded);
+                    t = crate::i18n::f("{t} · {a0} backed up", &[("t", &t as &dyn std::fmt::Display), ("a0", &s.uploaded as &dyn std::fmt::Display)]);
                 }
                 if let Some(e) = &s.error {
-                    t = format!("{t}\nProblem: {e}");
+                    t = crate::i18n::f("{t}\nProblem: {e}", &[("t", &t as &dyn std::fmt::Display), ("e", &e as &dyn std::fmt::Display)]);
                 }
                 state.set_subtitle(&gtk::glib::markup_escape_text(&t));
                 bar.set_fraction(if s.error.is_none() && s.last_run.is_some() { 1.0 } else { 0.0 });
@@ -45,21 +45,21 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         now.connect_activated(move |_| backup::run_now(&win));
     }
 
-    let settings = adw::PreferencesGroup::builder().title("Automatic backup").build();
-    let auto = adw::SwitchRow::builder().title("Back up automatically").subtitle("New photos and videos in the folders below go to Immich").active(p.backup_enabled).build();
-    let bg = adw::SwitchRow::builder().title("Keep running in the background").subtitle("Keep backing up with the window closed, and start at login").active(p.background).build();
+    let settings = adw::PreferencesGroup::builder().title(crate::i18n::t("Automatic backup")).build();
+    let auto = adw::SwitchRow::builder().title(crate::i18n::t("Back up automatically")).subtitle(crate::i18n::t("New photos and videos in the folders below go to Immich")).active(p.backup_enabled).build();
+    let bg = adw::SwitchRow::builder().title(crate::i18n::t("Keep running in the background")).subtitle(crate::i18n::t("Keep backing up with the window closed, and start at login")).active(p.background).build();
     let parallel = adw::SpinRow::with_range(1.0, 4.0, 1.0);
-    parallel.set_title("Uploads at the same time");
+    parallel.set_title(crate::i18n::t("Uploads at the same time"));
     parallel.set_value(p.backup_parallel as f64);
     let maxv = adw::SpinRow::with_range(0.0, 10000.0, 50.0);
-    maxv.set_title("Skip videos larger than (MB)");
-    maxv.set_subtitle("0 backs up every video");
+    maxv.set_title(crate::i18n::t("Skip videos larger than (MB)"));
+    maxv.set_subtitle(crate::i18n::t("0 backs up every video"));
     maxv.set_value(p.backup_max_video_mb as f64);
-    let wifi = adw::SwitchRow::builder().title("Only on Wi-Fi").subtitle("Not on mobile data").active(p.backup_wifi_only).build();
-    let charge = adw::SwitchRow::builder().title("Only while charging").active(p.backup_charging_only).build();
-    let vwifi = adw::SwitchRow::builder().title("Videos only on Wi-Fi").active(p.backup_videos_wifi_only).build();
-    let since = adw::EntryRow::builder().title("Only what was taken since (YYYY-MM-DD, empty for everything)").text(&p.backup_since).show_apply_button(true).build();
-    let sync = adw::SwitchRow::builder().title("Album sync").subtitle("Each phone folder becomes a matching Immich album").active(p.album_sync).build();
+    let wifi = adw::SwitchRow::builder().title(crate::i18n::t("Only on Wi-Fi")).subtitle(crate::i18n::t("Not on mobile data")).active(p.backup_wifi_only).build();
+    let charge = adw::SwitchRow::builder().title(crate::i18n::t("Only while charging")).active(p.backup_charging_only).build();
+    let vwifi = adw::SwitchRow::builder().title(crate::i18n::t("Videos only on Wi-Fi")).active(p.backup_videos_wifi_only).build();
+    let since = adw::EntryRow::builder().title(crate::i18n::t("Only what was taken since (YYYY-MM-DD, empty for everything)")).text(&p.backup_since).show_apply_button(true).build();
+    let sync = adw::SwitchRow::builder().title(crate::i18n::t("Album sync")).subtitle(crate::i18n::t("Each phone folder becomes a matching Immich album")).active(p.album_sync).build();
     settings.add(&auto);
     settings.add(&bg);
     settings.add(&wifi);
@@ -79,7 +79,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         since.connect_apply(move |e| {
             let t = e.text().trim().to_string();
             if !t.is_empty() && gtk::glib::DateTime::from_iso8601(&format!("{t}T00:00:00Z"), None).is_err() {
-                return w.toast("Use the date like 2026-01-31");
+                return w.toast(crate::i18n::t("Use the date like 2026-01-31"));
             }
             let mut p = prefs::load();
             p.backup_since = t;
@@ -88,16 +88,16 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
 
     // Free up space: backed-up photos go to the trash on this phone.
-    let free = adw::PreferencesGroup::builder().title("Free up space").build();
+    let free = adw::PreferencesGroup::builder().title(crate::i18n::t("Free up space")).build();
     let (files, size) = backup::freeable();
-    let free_row = adw::ButtonRow::builder().title(format!("Remove {} backed-up photos and videos ({}) from this phone", files.len(), util::bytes(size as i64))).sensitive(!files.is_empty()).build();
+    let free_row = adw::ButtonRow::builder().title(crate::i18n::f("Remove {a0} backed-up photos and videos ({a1}) from this phone", &[("a0", &files.len() as &dyn std::fmt::Display), ("a1", &util::bytes(size as i64) as &dyn std::fmt::Display)])).sensitive(!files.is_empty()).build();
     free.add(&free_row);
-    free.set_description(Some("They stay safe on your Immich server, and go to this phone's trash first."));
+    free.set_description(Some(crate::i18n::t("They stay safe on your Immich server, and go to this phone's trash first.")));
     page.add(&free);
     {
         let w = win.clone();
         free_row.connect_activated(move |row| {
-            let d = adw::AlertDialog::new(Some("Free up space?"), Some(&format!("{} photos and videos that are safely on the server go to this phone's trash.", files.len())));
+            let d = adw::AlertDialog::new(Some(crate::i18n::t("Free up space?")), Some(&crate::i18n::f("{a0} photos and videos that are safely on the server go to this phone's trash.", &[("a0", &files.len() as &dyn std::fmt::Display)])));
             d.add_responses(&[("cancel", "Cancel"), ("ok", "Free up space")]);
             d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
             let (files, w2, row) = (files.clone(), w.clone(), row.clone());
@@ -106,7 +106,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     return;
                 }
                 let n = files.iter().filter(|f| gtk::gio::File::for_path(f).trash(gtk::gio::Cancellable::NONE).is_ok()).count();
-                w2.toast(&format!("{n} moved to this phone's trash"));
+                w2.toast(&crate::i18n::f("{n} moved to this phone's trash", &[("n", &n as &dyn std::fmt::Display)]));
                 row.set_sensitive(false);
             });
             d.present(Some(w.widget()));
@@ -139,7 +139,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         prefs::save(&p);
     });
 
-    let folders = adw::PreferencesGroup::builder().title("Folders").description("Photos and videos in these folders (and their subfolders) are backed up.").build();
+    let folders = adw::PreferencesGroup::builder().title(crate::i18n::t("Folders")).description(crate::i18n::t("Photos and videos in these folders (and their subfolders) are backed up.")).build();
     let add = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Add a folder").css_classes(["flat"]).build();
     folders.set_header_suffix(Some(&add));
     for f in p.backup_folders.clone() {
@@ -149,7 +149,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let (win, folders) = (win.clone(), folders.clone());
         add.connect_clicked(move |_| {
             let folders = folders.clone();
-            gtk::FileDialog::builder().title("Folder to back up").build().select_folder(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
+            gtk::FileDialog::builder().title(crate::i18n::t("Folder to back up")).build().select_folder(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
                 if let Ok(f) = r {
                     if let Some(path) = f.path() {
                         let s = path.display().to_string();
@@ -165,7 +165,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         });
     }
     page.add(&folders);
-    util::toolbar_page("Backup", &adw::HeaderBar::new(), &page)
+    util::toolbar_page(crate::i18n::t("Backup"), &adw::HeaderBar::new(), &page)
 }
 
 fn folder_row(group: &adw::PreferencesGroup, f: String) -> adw::ActionRow {

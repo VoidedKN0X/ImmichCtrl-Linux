@@ -43,7 +43,7 @@ pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
         upload.connect_clicked(move |_| crate::backup::run_now(&w));
     }
     let _ = client;
-    win.push(&util::toolbar_page("On this device", &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build()));
+    win.push(&util::toolbar_page(crate::i18n::t("On this device"), &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build()));
 }
 
 /// A small decoded copy of a local photo (videos show their icon).
@@ -111,7 +111,7 @@ fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
         });
     }
     stack.add_controller(swipe);
-    win.push(&util::toolbar_page("Photo", &adw::HeaderBar::new(), &stack));
+    win.push(&util::toolbar_page(crate::i18n::t("Photo"), &adw::HeaderBar::new(), &stack));
 }
 
 /// "Use without a server": this phone's photos and videos as a gallery, by date.
@@ -130,7 +130,7 @@ pub fn phone_home(win: &Window) {
         flow.append(&b);
     }
     let header = adw::HeaderBar::new();
-    let connect = gtk::Button::builder().label("Add a server").build();
+    let connect = gtk::Button::builder().label(crate::i18n::t("Add a server")).build();
     header.pack_end(&connect);
     {
         let w = win.clone();
@@ -141,6 +141,6 @@ pub fn phone_home(win: &Window) {
             w.show_sign_in();
         });
     }
-    let page = util::toolbar_page("Photos", &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build());
+    let page = util::toolbar_page(crate::i18n::t("Photos"), &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build());
     win.nav().replace(&[page]);
 }

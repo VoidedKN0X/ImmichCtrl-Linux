@@ -165,6 +165,7 @@ pub struct AssetDto {
     pub people: Option<Vec<PersonRef>>,
     pub owner_id: String,
     pub stack: Option<StackRef>,
+    pub owner: Option<User>,
     pub is_edited: bool,
     pub width: Option<f64>,
     pub height: Option<f64>,

@@ -24,7 +24,7 @@ fn link(uri: &'static str, win: &Window) -> impl Fn() + 'static {
 
 pub fn page(win: &Window) -> adw::NavigationPage {
     let page = adw::PreferencesPage::new();
-    let (Some(acc), Some(client)) = (win.account(), win.client()) else { return util::toolbar_page("You", &adw::HeaderBar::new(), &page) };
+    let (Some(acc), Some(client)) = (win.account(), win.client()) else { return util::toolbar_page(crate::i18n::t("You"), &adw::HeaderBar::new(), &page) };
 
     // Profile.
     let head = adw::PreferencesGroup::new();
@@ -52,35 +52,35 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     // Status: storage, backup, notifications.
     let status = adw::PreferencesGroup::new();
-    let storage = adw::ActionRow::builder().title("Storage").subtitle("…").build();
+    let storage = adw::ActionRow::builder().title(crate::i18n::t("Storage")).subtitle("…").build();
     status.add(&storage);
     let p = crate::data::prefs::load();
     {
         let w = win.clone();
-        nav_row(&status, "Backup", if p.backup_enabled { if p.backup_wifi_only { "On · Wi-Fi only" } else { "On · Wi-Fi and mobile data" } } else { "Off" }, "folder-download-symbolic", move || w.push(&backup_page::page(&w)));
+        nav_row(&status, crate::i18n::t("Backup"), if p.backup_enabled { if p.backup_wifi_only { crate::i18n::t("On · Wi-Fi only") } else { crate::i18n::t("On · Wi-Fi and mobile data") } } else { crate::i18n::t("Off") }, "folder-download-symbolic", move || w.push(&backup_page::page(&w)));
     }
     {
         let (w, c) = (win.clone(), client.clone());
-        nav_row(&status, "Notifications", "From your server", "preferences-system-notifications-symbolic", move || acct::notifications(&w, c.clone()));
+        nav_row(&status, crate::i18n::t("Notifications"), crate::i18n::t("From your server"), "preferences-system-notifications-symbolic", move || acct::notifications(&w, c.clone()));
     }
     page.add(&status);
 
     // Server.
-    let server = adw::PreferencesGroup::builder().title("Server").build();
+    let server = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).build();
     let base = acc.server.trim_end_matches("/api").to_string();
     let mut how = vec![];
     if base.starts_with("http://") {
-        how.push("Not encrypted (HTTP)");
+        how.push(crate::i18n::t("Not encrypted (HTTP)"));
     }
     match acc.auth {
-        crate::api::AuthType::ApiKey => how.push("Signed in with an API key"),
+        crate::api::AuthType::ApiKey => how.push(crate::i18n::t("Signed in with an API key")),
         crate::api::AuthType::Bearer => {}
     }
     let version_row = adw::ActionRow::builder().title(glib::markup_escape_text(&base)).subtitle(how.join(" · ")).build();
     server.add(&version_row);
     // Home network address: Use home address / Use public address (never switches by itself).
     let local = adw::EntryRow::builder().title("Home network address (e.g. http://192.168.1.10:2283)").text(acc.local_server.clone().unwrap_or_default().trim_end_matches("/api")).show_apply_button(true).build();
-    let use_local = adw::SwitchRow::builder().title(if acc.use_local { "Using the home address" } else { "Using the public address" }).subtitle("Use home address").active(acc.use_local).sensitive(acc.local_server.is_some()).build();
+    let use_local = adw::SwitchRow::builder().title(if acc.use_local { crate::i18n::t("Using the home address") } else { crate::i18n::t("Using the public address") }).subtitle(crate::i18n::t("Use home address")).active(acc.use_local).sensitive(acc.local_server.is_some()).build();
     server.add(&local);
     server.add(&use_local);
     {
@@ -96,7 +96,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             let (w2, a2) = (w.clone(), a.clone());
             rt::spawn_local(async move {
                 if rt::run(async move { account::save(&a).await }).await.is_ok() {
-                    w2.toast("Home address saved");
+                    w2.toast(crate::i18n::t("Home address saved"));
                     w2.set_account(a2);
                 }
             });
@@ -110,12 +110,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 return;
             }
             a.use_local = r.is_active();
-            r.set_title(if a.use_local { "Using the home address" } else { "Using the public address" });
+            r.set_title(if a.use_local { crate::i18n::t("Using the home address") } else { crate::i18n::t("Using the public address") });
             let shown = if a.use_local { a.local_server.clone().unwrap_or_default() } else { a.server.clone() };
             let (w2, a2) = (w.clone(), a.clone());
             rt::spawn_local(async move {
                 if rt::run(async move { account::save(&a).await }).await.is_ok() {
-                    w2.toast(&format!("Now using the {} address: {}", if a2.use_local { "home" } else { "public" }, shown.trim_end_matches("/api")));
+                    w2.toast(&crate::i18n::f("Now using the {a0} address: {a1}", &[("a0", &if a2.use_local { "home" } else { "public" } as &dyn std::fmt::Display), ("a1", &shown.trim_end_matches("/api") as &dyn std::fmt::Display)]));
                     w2.set_account(a2.clone());
                     w2.signed_in(a2);
                 }
@@ -124,11 +124,11 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
     {
         let (w, url) = (win.clone(), base.clone());
-        nav_row(&server, "Open in browser", "", "web-browser-symbolic", move || gtk::UriLauncher::new(&url).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {}));
+        nav_row(&server, crate::i18n::t("Open in browser"), "", "web-browser-symbolic", move || gtk::UriLauncher::new(&url).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {}));
     }
     let admin_row = {
         let (w, c) = (win.clone(), client.clone());
-        nav_row(&server, "Server administration", "Storage, users and background jobs", "applications-system-symbolic", move || admin::page(&w, c.clone()))
+        nav_row(&server, crate::i18n::t("Server administration"), crate::i18n::t("Storage, users and background jobs"), "applications-system-symbolic", move || admin::page(&w, c.clone()))
     };
     admin_row.set_visible(false);
     page.add(&server);
@@ -137,23 +137,23 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let more = adw::PreferencesGroup::new();
     {
         let w = win.clone();
-        nav_row(&more, "Settings", "", "emblem-system-symbolic", move || w.push(&settings::page(&w)));
+        nav_row(&more, crate::i18n::t("Settings"), "", "emblem-system-symbolic", move || w.push(&settings::page(&w)));
     }
     {
         let w = win.clone();
-        nav_row(&more, "Servers and accounts", "", "system-users-symbolic", move || acct::accounts(&w));
+        nav_row(&more, crate::i18n::t("Servers and accounts"), "", "system-users-symbolic", move || acct::accounts(&w));
     }
     {
         let (w, c) = (win.clone(), client.clone());
-        nav_row(&more, "Signed-in devices", "Where your account is signed in", "phone-symbolic", move || acct::devices(&w, c.clone()));
+        nav_row(&more, crate::i18n::t("Signed-in devices"), crate::i18n::t("Where your account is signed in"), "phone-symbolic", move || acct::devices(&w, c.clone()));
     }
     {
         let (w, c) = (win.clone(), client.clone());
-        nav_row(&more, "API keys", "Keys that other apps and scripts use to reach your account", "dialog-password-symbolic", move || acct::api_keys(&w, c.clone()));
+        nav_row(&more, crate::i18n::t("API keys"), crate::i18n::t("Keys that other apps and scripts use to reach your account"), "dialog-password-symbolic", move || acct::api_keys(&w, c.clone()));
     }
     {
         let (w, c) = (win.clone(), client.clone());
-        nav_row(&more, "Change password", "", "changes-prevent-symbolic", move || acct::change_password(&w, c.clone()));
+        nav_row(&more, crate::i18n::t("Change password"), "", "changes-prevent-symbolic", move || acct::change_password(&w, c.clone()));
     }
     page.add(&more);
 
@@ -167,7 +167,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let w = win.clone();
         let host = base.clone();
         sign_out.connect_activated(move |r| {
-            let d = adw::AlertDialog::new(Some(&format!("Sign out of {host}?")), Some("Backup stops for this account. Your photos stay on the server."));
+            let d = adw::AlertDialog::new(Some(&crate::i18n::f("Sign out of {host}?", &[("host", &host as &dyn std::fmt::Display)])), Some(crate::i18n::t("Backup stops for this account. Your photos stay on the server.")));
             d.add_responses(&[("cancel", "Cancel"), ("out", "Sign out")]);
             d.set_response_appearance("out", adw::ResponseAppearance::Destructive);
             let w = w.clone();
@@ -197,11 +197,11 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         });
     }
 
-    let about = adw::PreferencesGroup::builder().title("About").build();
-    nav_row(&about, "Report a bug", "Found a problem or have an idea? Open an issue on GitHub", "dialog-warning-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux/issues", win));
-    nav_row(&about, "Source code", "github.com/VoidedKN0X/ImmichCtrl-Linux", "text-x-script-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux", win));
-    nav_row(&about, "Licence", "GNU General Public License v3.0", "text-x-generic-symbolic", link("https://www.gnu.org/licenses/gpl-3.0.html", win));
-    nav_row(&about, "Support ImmichCtrl", "ImmichCtrl is free and open source. Sponsor development on GitHub", "emblem-favorite-symbolic", link("https://github.com/sponsors/VoidedKN0X", win));
+    let about = adw::PreferencesGroup::builder().title(crate::i18n::t("About")).build();
+    nav_row(&about, crate::i18n::t("Report a bug"), crate::i18n::t("Found a problem or have an idea? Open an issue on GitHub"), "dialog-warning-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux/issues", win));
+    nav_row(&about, crate::i18n::t("Source code"), "github.com/VoidedKN0X/ImmichCtrl-Linux", "text-x-script-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux", win));
+    nav_row(&about, crate::i18n::t("Licence"), crate::i18n::t("GNU General Public License v3.0"), "text-x-generic-symbolic", link("https://www.gnu.org/licenses/gpl-3.0.html", win));
+    nav_row(&about, crate::i18n::t("Support ImmichCtrl"), crate::i18n::t("ImmichCtrl is free and open source. Sponsor development on GitHub"), "emblem-favorite-symbolic", link("https://github.com/sponsors/VoidedKN0X", win));
     about.set_description(Some(concat!("ImmichCtrl ", env!("CARGO_PKG_VERSION"), " · VKNXWorks")));
     page.add(&about);
 
@@ -232,22 +232,22 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 badge.set_visible(me.is_admin);
                 admin_row.set_visible(me.is_admin);
                 match (me.quota_usage_in_bytes, me.quota_size_in_bytes) {
-                    (Some(u), Some(q)) if q > 0 => storage.set_subtitle(&format!("{} of {} used", util::bytes(u), util::bytes(q))),
-                    (Some(u), _) => storage.set_subtitle(&format!("{} used", util::bytes(u))),
+                    (Some(u), Some(q)) if q > 0 => storage.set_subtitle(&crate::i18n::f("{a0} of {a1} used", &[("a0", &util::bytes(u) as &dyn std::fmt::Display), ("a1", &util::bytes(q) as &dyn std::fmt::Display)])),
+                    (Some(u), _) => storage.set_subtitle(&crate::i18n::f("{a0} used", &[("a0", &util::bytes(u) as &dyn std::fmt::Display)])),
                     _ => {}
                 }
             }
             if let (Some(s), true) = (st, storage.subtitle().map(|s| s == "…").unwrap_or(true)) {
-                storage.set_subtitle(&format!("{} of {} used on the server", s.disk_use, s.disk_size));
+                storage.set_subtitle(&crate::i18n::f("{a0} of {a1} used on the server", &[("a0", &s.disk_use as &dyn std::fmt::Display), ("a1", &s.disk_size as &dyn std::fmt::Display)]));
             }
             if let Some(s) = stats {
-                counts.set_label(&format!("{} photos  ·  {} videos", s["images"].as_i64().unwrap_or(0), s["videos"].as_i64().unwrap_or(0)));
+                counts.set_label(&crate::i18n::f("{a0} photos  ·  {a1} videos", &[("a0", &s["images"].as_i64().unwrap_or(0) as &dyn std::fmt::Display), ("a1", &s["videos"].as_i64().unwrap_or(0) as &dyn std::fmt::Display)]));
             }
             if let Some(v) = v {
-                version_row.set_subtitle(&format!("Immich {}.{}.{}{}", v.major, v.minor, v.patch, version_row.subtitle().map(|s| if s.is_empty() { String::new() } else { format!(" · {s}") }).unwrap_or_default()));
+                version_row.set_subtitle(&crate::i18n::f("Immich {a0}.{a1}.{a2}{a3}", &[("a0", &v.major as &dyn std::fmt::Display), ("a1", &v.minor as &dyn std::fmt::Display), ("a2", &v.patch as &dyn std::fmt::Display), ("a3", &version_row.subtitle().map(|s| if s.is_empty() { String::new() } else { format!(" · {s}") }).unwrap_or_default() as &dyn std::fmt::Display)]));
                 if !(2..=3).contains(&v.major) {
-                    warning.set_title("Server version not supported");
-                    warning.set_description(Some(&format!("This server runs Immich {}.{}.{}. ImmichCtrl is built for Immich 2.x and 3.x, so some things may not work.", v.major, v.minor, v.patch)));
+                    warning.set_title(crate::i18n::t("Server version not supported"));
+                    warning.set_description(Some(&crate::i18n::f("This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x and 3.x, so some things may not work.", &[("a0", &v.major as &dyn std::fmt::Display), ("a1", &v.minor as &dyn std::fmt::Display), ("a2", &v.patch as &dyn std::fmt::Display)])));
                     warning.set_visible(true);
                 }
             }
@@ -255,17 +255,17 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         });
     }
 
-    let p = util::toolbar_page("You", &adw::HeaderBar::new(), &page);
+    let p = util::toolbar_page(crate::i18n::t("You"), &adw::HeaderBar::new(), &page);
     let group = gio::SimpleActionGroup::new();
     let pic = gio::SimpleAction::new("picture", None);
     {
         let (w, c, av) = (win.clone(), client.clone(), av.clone());
         pic.connect_activate(move |_, _| {
             let (w2, c, av) = (w.clone(), c.clone(), av.clone());
-            gtk::FileDialog::builder().title("Choose a new picture").build().open(Some(w.widget()), gio::Cancellable::NONE, move |r| {
+            gtk::FileDialog::builder().title(crate::i18n::t("Choose a new picture")).build().open(Some(w.widget()), gio::Cancellable::NONE, move |r| {
                 let Ok(f) = r else { return };
                 let Some(path) = f.path() else { return };
-                let Ok(bytes) = std::fs::read(&path) else { return w2.toast("Couldn't read that picture") };
+                let Ok(bytes) = std::fs::read(&path) else { return w2.toast(crate::i18n::t("Couldn't read that picture")) };
                 if let Ok(t) = gdk::Texture::from_bytes(&glib::Bytes::from(&bytes)) {
                     av.set_custom_image(Some(&t));
                 }
@@ -273,7 +273,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "picture.jpg".into());
                 rt::spawn_local(async move {
                     match rt::run(async move { c.set_profile_image(bytes, &name).await }).await {
-                        Ok(()) => w3.toast("Profile picture updated"),
+                        Ok(()) => w3.toast(crate::i18n::t("Profile picture updated")),
                         Err(e) => w3.toast(&util::humanize(&e)),
                     }
                 });
@@ -289,7 +289,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 match rt::run(async move { c.send_unit(reqwest::Method::DELETE, "/users/profile-image", None).await }).await {
                     Ok(()) => {
                         av.set_custom_image(None::<&gdk::Paintable>);
-                        w2.toast("Profile picture removed");
+                        w2.toast(crate::i18n::t("Profile picture removed"));
                     }
                     Err(e) => w2.toast(&util::humanize(&e)),
                 }

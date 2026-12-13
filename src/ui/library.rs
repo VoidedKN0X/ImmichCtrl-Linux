@@ -38,7 +38,7 @@ pub fn open_collection(win: &Window, client: Client, title: &str, query: Timelin
                     let r = rt::run(async move { if empty { c.empty_trash().await } else { c.restore_trash().await } }).await;
                     match r {
                         Ok(()) => {
-                            win.toast(if empty { "Trash emptied" } else { "Everything restored" });
+                            win.toast(if empty { crate::i18n::t("Trash emptied") } else { crate::i18n::t("Everything restored") });
                             g.reload();
                         }
                         Err(e) => win.toast(&util::humanize(&e)),
@@ -87,21 +87,23 @@ pub fn view(win: &Window) -> gtk::Widget {
         if label == "Map" && !p.show_maps {
             continue;
         }
-        let t = tile(label, icon);
+        // `label` is the key; what's shown is translated.
+        let t = tile(crate::i18n::t(label), icon);
         let (win, client) = (win.clone(), client.clone());
         let fav = q(&|x| x.is_favorite = Some(true));
         let arch = q(&|x| x.visibility = Some("archive".into()));
         let trash = q(&|x| x.is_trashed = Some(true));
         let locked = q(&|x| x.visibility = Some("locked".into()));
         let recent = q(&|x| x.order_by = Some("createdAt".into()));
+        let shown = crate::i18n::t(label);
         t.connect_clicked(move |_| match label {
-            "Favourites" => open_collection(&win, client.clone(), label, fav.clone()),
-            "Archive" => open_collection(&win, client.clone(), label, arch.clone()),
-            "Trash" => open_collection(&win, client.clone(), label, trash.clone()),
-            "Recently added" => open_collection(&win, client.clone(), label, recent.clone()),
+            "Favourites" => open_collection(&win, client.clone(), shown, fav.clone()),
+            "Archive" => open_collection(&win, client.clone(), shown, arch.clone()),
+            "Trash" => open_collection(&win, client.clone(), shown, trash.clone()),
+            "Recently added" => open_collection(&win, client.clone(), shown, recent.clone()),
             "Locked folder" => unlock_then(&win, client.clone(), {
                 let (win, client, locked) = (win.clone(), client.clone(), locked.clone());
-                move || open_collection(&win, client.clone(), "Locked folder", locked.clone())
+                move || open_collection(&win, client.clone(), crate::i18n::t("Locked folder"), locked.clone())
             }),
             "People" => crate::ui::collections::people(&win, client.clone()),
             "Places" => crate::ui::collections::places(&win, client.clone()),
@@ -122,7 +124,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     page.add(&tg);
 
     // Albums: find, sort, grid or list; then the ones shared with you.
-    let albums = adw::PreferencesGroup::builder().title("Albums").build();
+    let albums = adw::PreferencesGroup::builder().title(crate::i18n::t("Albums")).build();
     let header_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New album").css_classes(["flat"]).build();
     let sort_menu = gio::Menu::new();
@@ -135,14 +137,14 @@ pub fn view(win: &Window) -> gtk::Widget {
     header_box.append(&sort);
     header_box.append(&new);
     albums.set_header_suffix(Some(&header_box));
-    let find = gtk::SearchEntry::builder().placeholder_text("Find an album").build();
+    let find = gtk::SearchEntry::builder().placeholder_text(crate::i18n::t("Find an album")).build();
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 8);
     holder.append(&find);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     holder.append(&content);
     albums.add(&holder);
     page.add(&albums);
-    let shared = adw::PreferencesGroup::builder().title("Shared with me").build();
+    let shared = adw::PreferencesGroup::builder().title(crate::i18n::t("Shared with me")).build();
     let shared_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     shared.add(&shared_content);
     page.add(&shared);
@@ -226,7 +228,7 @@ pub fn view(win: &Window) -> gtk::Widget {
         let (win, client, reload) = (win.clone(), client.clone(), reload.clone());
         new.connect_clicked(move |_| {
             let (win2, client, reload) = (win.clone(), client.clone(), reload.clone());
-            ask_name(&win, "New album", move |name| {
+            ask_name(&win, crate::i18n::t("New album"), move |name| {
                 let (win, client, reload) = (win2.clone(), client.clone(), reload.clone());
                 rt::spawn_local(async move {
                     let c = client.clone();
@@ -302,7 +304,7 @@ fn tile(label: &str, icon: &str) -> gtk::Button {
 fn album_row(win: &Window, client: &Client, a: Album) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(gtk::glib::markup_escape_text(&a.album_name))
-        .subtitle(format!("{} items{}", a.asset_count, if a.shared { " · Shared" } else { "" }))
+        .subtitle(crate::i18n::f("{a0} items{a1}", &[("a0", &a.asset_count as &dyn std::fmt::Display), ("a1", &if a.shared { crate::i18n::t(" · Shared") } else { "" } as &dyn std::fmt::Display)]))
         .activatable(true)
         .build();
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).width_request(56).height_request(56).css_classes(["album-thumb"]).build();
@@ -332,7 +334,7 @@ pub fn people_strip(win: &Window, client: Client) -> gtk::Widget {
         for person in p.people.into_iter().filter(|p| !p.is_hidden).take(200) {
             let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
             let av = adw::Avatar::new(72, Some(if person.name.is_empty() { "?" } else { &person.name }), person.name.is_empty());
-            let name = if person.name.is_empty() { "Unnamed".to_string() } else { person.name.clone() };
+            let name = if person.name.is_empty() { crate::i18n::t("Unnamed").to_string() } else { person.name.clone() };
             b.append(&av);
             b.append(&gtk::Label::builder().label(&name).ellipsize(gtk::pango::EllipsizeMode::End).build());
             // Person thumbnails come from /people/{id}/thumbnail.
@@ -359,7 +361,7 @@ pub fn pick_album(win: &Window, client: Client, ids: Vec<String>, done: impl Fn(
     let done = Rc::new(done);
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_bottom(12).build();
     let scroller = gtk::ScrolledWindow::builder().child(&list).min_content_height(360).build();
-    let dialog = adw::Dialog::builder().title("Add to album").content_height(480).build();
+    let dialog = adw::Dialog::builder().title(crate::i18n::t("Add to album")).content_height(480).build();
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(&scroller));
@@ -388,7 +390,7 @@ pub fn pick_album(win: &Window, client: Client, ids: Vec<String>, done: impl Fn(
                             .await;
                             match r {
                                 Ok(()) => {
-                                    win.toast(&format!("Added {n} to the album"));
+                                    win.toast(&crate::i18n::f("Added {n} to the album", &[("n", &n as &dyn std::fmt::Display)]));
                                     done();
                                 }
                                 Err(e) => win.toast(&util::humanize(&e)),
@@ -398,13 +400,13 @@ pub fn pick_album(win: &Window, client: Client, ids: Vec<String>, done: impl Fn(
                 };
                 match album.clone() {
                     Some(a) => go(Some(a), None),
-                    None => ask_name(&win, "New album", move |name| go(None, Some(name.clone()))),
+                    None => ask_name(&win, crate::i18n::t("New album"), move |name| go(None, Some(name.clone()))),
                 }
             });
             list.append(&row);
         }
     });
-    add(&list, "＋ New album", None);
+    add(&list, crate::i18n::t("＋ New album"), None);
     let (list2, client2) = (list.clone(), client.clone());
     rt::spawn_local(async move {
         let c = client2.clone();
@@ -418,7 +420,7 @@ pub fn pick_album(win: &Window, client: Client, ids: Vec<String>, done: impl Fn(
 }
 
 pub fn ask_name(win: &Window, title: &str, then: impl Fn(String) + 'static) {
-    let entry = gtk::Entry::builder().placeholder_text("Album name").activates_default(true).build();
+    let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Album name")).activates_default(true).build();
     let d = adw::AlertDialog::new(Some(title), None);
     d.set_extra_child(Some(&entry));
     d.add_responses(&[("cancel", "Cancel"), ("ok", "Create")]);
@@ -435,12 +437,34 @@ pub fn ask_name(win: &Window, title: &str, then: impl Fn(String) + 'static) {
 
 /// The locked folder needs the PIN set on the server (auth/session/unlock).
 pub fn unlock_then(win: &Window, client: Client, then: impl Fn() + 'static) {
-    let entry = gtk::Entry::builder().placeholder_text("PIN").activates_default(true).visibility(false).input_purpose(gtk::InputPurpose::Pin).build();
-    let d = adw::AlertDialog::new(Some("Locked folder"), Some("Enter your PIN to open the locked folder."));
-    d.set_extra_child(Some(&entry));
-    d.add_responses(&[("cancel", "Cancel"), ("ok", "Unlock")]);
-    d.set_default_response(Some("ok"));
     let then = Rc::new(then);
+    // With "Fingerprint for the locked folder" on and the PIN remembered: the fingerprint opens it.
+    if crate::data::prefs::load().locked_folder_fingerprint {
+        if let Some(pin) = crate::data::lock::folder_pin() {
+            let (w, c, then) = (win.clone(), client.clone(), then.clone());
+            rt::spawn_local(async move {
+                if crate::data::lock::verify_fingerprint().await {
+                    let c2 = c.clone();
+                    match rt::run(async move { c2.unlock_session(&pin).await }).await {
+                        Ok(()) => then(),
+                        Err(e) => w.toast(&util::humanize(&e)),
+                    }
+                } else {
+                    ask_folder_pin(&w, c, then);
+                }
+            });
+            return;
+        }
+    }
+    ask_folder_pin(win, client, then);
+}
+
+fn ask_folder_pin(win: &Window, client: Client, then: Rc<impl Fn() + 'static>) {
+    let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("PIN")).activates_default(true).visibility(false).input_purpose(gtk::InputPurpose::Pin).build();
+    let d = adw::AlertDialog::new(Some(crate::i18n::t("Locked folder")), Some(crate::i18n::t("Enter your PIN to open the locked folder.")));
+    d.set_extra_child(Some(&entry));
+    d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Unlock"))]);
+    d.set_default_response(Some("ok"));
     let win2 = win.clone();
     d.connect_response(None, move |_, r| {
         if r != "ok" {
@@ -450,8 +474,14 @@ pub fn unlock_then(win: &Window, client: Client, then: impl Fn() + 'static) {
         let (win, client, then) = (win2.clone(), client.clone(), then.clone());
         rt::spawn_local(async move {
             let c = client.clone();
-            match rt::run(async move { c.unlock_session(&pin).await }).await {
-                Ok(()) => then(),
+            let p2 = pin.clone();
+            match rt::run(async move { c.unlock_session(&p2).await }).await {
+                Ok(()) => {
+                    if crate::data::prefs::load().locked_folder_fingerprint {
+                        crate::data::lock::remember_folder_pin(&pin);
+                    }
+                    then();
+                }
                 Err(e) => win.toast(&util::humanize(&e)),
             }
         });

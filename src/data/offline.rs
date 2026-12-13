@@ -40,7 +40,7 @@ fn data_key() -> Option<[u8; 32]> {
         }
         let mut k = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut k);
-        kr.create_item("ImmichCtrl offline albums", &attrs, k.to_vec(), true).await.ok()?;
+        kr.create_item(crate::i18n::t("ImmichCtrl offline albums"), &attrs, k.to_vec(), true).await.ok()?;
         Some(k)
     })
 }

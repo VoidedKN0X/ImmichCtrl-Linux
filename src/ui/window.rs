@@ -104,7 +104,7 @@ impl Window {
     }
 
     pub fn start(&self) {
-        self.only("ImmichCtrl", &util::loading_page("Opening ImmichCtrl…"));
+        self.only("ImmichCtrl", &util::loading_page(crate::i18n::t("Opening ImmichCtrl…")));
         let this = self.clone();
         rt::spawn_local(async move {
             match rt::run(account::load()).await {
@@ -146,7 +146,7 @@ impl Window {
     pub fn oauth_returned(&self, url: String) {
         self.present();
         let Some((client, state, verifier, conn)) = self.0.oauth.borrow_mut().take() else {
-            self.toast("Sign-in expired, start again");
+            self.toast(crate::i18n::t("Sign-in expired, start again"));
             return;
         };
         signin::finish_oauth(self, client, url, state, verifier, conn);

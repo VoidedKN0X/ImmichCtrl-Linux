@@ -30,7 +30,7 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
     mem_scroll.set_visible(false);
     let show_memories = p.show_memories;
     root.append(&g.widget);
-    let title = header.title_widget().unwrap_or_else(|| adw::WindowTitle::new("Photos", "").upcast());
+    let title = header.title_widget().unwrap_or_else(|| adw::WindowTitle::new(crate::i18n::t("Photos"), "").upcast());
     grid::selection_actions(win, &client, &g, header, &title);
 
     // "On this day".
@@ -43,8 +43,8 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
             let years = m.data.get("year").and_then(|y| y.as_i64()).map(|y| {
                 let this_year = gtk::glib::DateTime::now_local().map(|d| d.year() as i64).unwrap_or(y);
                 let n = this_year - y;
-                if n == 1 { "1 year ago".to_string() } else { format!("{n} years ago") }
-            }).unwrap_or_else(|| "On this day".into());
+                if n == 1 { crate::i18n::t("1 year ago").to_string() } else { crate::i18n::f("{n} years ago", &[("n", &n as &dyn std::fmt::Display)]) }
+            }).unwrap_or_else(|| crate::i18n::t("On this day").into());
             let card = gtk::Overlay::new();
             card.add_css_class("memory-card");
             card.set_size_request(110, 150);
@@ -60,7 +60,7 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
             });
             let click = gtk::GestureClick::new();
             let (win, c3, assets) = (win2.clone(), c2.clone(), m.assets.iter().map(|a| a.to_asset()).collect::<Vec<_>>());
-            click.connect_released(move |_, _, _, _| viewer::open(&win, c3.clone(), assets.clone(), 0, false));
+            click.connect_released(move |_, _, _, _| crate::ui::viewer_extra::slideshow(&win, c3.clone(), assets.clone(), 0));
             card.add_controller(click);
             memories.append(&card);
             mem_scroll.set_visible(show_memories);

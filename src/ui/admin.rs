@@ -24,24 +24,24 @@ fn run<T: Send + 'static>(win: &Window, fut: impl std::future::Future<Output = a
 
 pub fn page(win: &Window, client: Client) {
     let page = adw::PreferencesPage::new();
-    let storage = adw::PreferencesGroup::builder().title("Storage").build();
-    let disk = adw::ActionRow::builder().title("Server disk").subtitle("…").build();
+    let storage = adw::PreferencesGroup::builder().title(crate::i18n::t("Storage")).build();
+    let disk = adw::ActionRow::builder().title(crate::i18n::t("Server disk")).subtitle("…").build();
     let bar = gtk::LevelBar::builder().valign(gtk::Align::Center).width_request(90).build();
     disk.add_suffix(&bar);
-    let library = adw::ActionRow::builder().title("Library").subtitle("…").build();
+    let library = adw::ActionRow::builder().title(crate::i18n::t("Library")).subtitle("…").build();
     storage.add(&disk);
     storage.add(&library);
     page.add(&storage);
-    let users = adw::PreferencesGroup::builder().title("Users").build();
+    let users = adw::PreferencesGroup::builder().title(crate::i18n::t("Users")).build();
     page.add(&users);
-    let jobs = adw::PreferencesGroup::builder().title("Background jobs").build();
+    let jobs = adw::PreferencesGroup::builder().title(crate::i18n::t("Background jobs")).build();
     page.add(&jobs);
     {
         let c = client.clone();
         run(win, async move { Ok((c.storage().await?, c.server_stats().await?, c.users().await.unwrap_or_default())) }, move |(s, st, us)| {
-            disk.set_subtitle(&format!("{} free of {}", s.disk_available, s.disk_size));
+            disk.set_subtitle(&crate::i18n::f("{a0} free of {a1}", &[("a0", &s.disk_available as &dyn std::fmt::Display), ("a1", &s.disk_size as &dyn std::fmt::Display)]));
             bar.set_value(s.disk_usage_percentage / 100.0);
-            library.set_subtitle(&format!("{} photos · {} videos · {}", st.photos, st.videos, util::bytes(st.usage)));
+            library.set_subtitle(&crate::i18n::f("{a0} photos · {a1} videos · {a2}", &[("a0", &st.photos as &dyn std::fmt::Display), ("a1", &st.videos as &dyn std::fmt::Display), ("a2", &util::bytes(st.usage) as &dyn std::fmt::Display)]));
             for u in us {
                 users.add(&adw::ActionRow::builder().title(glib::markup_escape_text(&u.name)).subtitle(glib::markup_escape_text(&u.email)).build());
             }
@@ -54,10 +54,10 @@ pub fn page(win: &Window, client: Client) {
             let s = &q.statistics;
             let row = adw::ActionRow::builder()
                 .title(glib::markup_escape_text(&q.name.replace(['_', '-'], " ")))
-                .subtitle(format!("{} active · {} waiting · {} failed{}", s.active, s.waiting, s.failed, if q.is_paused { " · Paused" } else { "" }))
+                .subtitle(crate::i18n::f("{a0} active · {a1} waiting · {a2} failed{a3}", &[("a0", &s.active as &dyn std::fmt::Display), ("a1", &s.waiting as &dyn std::fmt::Display), ("a2", &s.failed as &dyn std::fmt::Display), ("a3", &if q.is_paused { crate::i18n::t(" · Paused") } else { "" } as &dyn std::fmt::Display)]))
                 .build();
             let menu = gio::Menu::new();
-            for (label, cmd) in [("Start missing", "start"), ("Run on everything", "start-all"), ("Pause", "pause"), ("Resume", "resume"), ("Clear failed", "clear-failed")] {
+            for (label, cmd) in [(crate::i18n::t("Start missing"), "start"), (crate::i18n::t("Run on everything"), "start-all"), (crate::i18n::t("Pause"), "pause"), (crate::i18n::t("Resume"), "resume"), (crate::i18n::t("Clear failed"), "clear-failed")] {
                 menu.append(Some(label), Some(&format!("jobs.run::{}|{}", q.name, cmd)));
             }
             row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
@@ -65,7 +65,7 @@ pub fn page(win: &Window, client: Client) {
         }
         let _ = (w, c);
     });
-    let p = util::toolbar_page("Server administration", &adw::HeaderBar::new(), &page);
+    let p = util::toolbar_page(crate::i18n::t("Server administration"), &adw::HeaderBar::new(), &page);
     let group = gio::SimpleActionGroup::new();
     let a = gio::SimpleAction::new("run", Some(glib::VariantTy::STRING));
     {
@@ -79,7 +79,7 @@ pub fn page(win: &Window, client: Client) {
                     "start-all" => c.queue_command(&name, "start", true).await,
                     other => c.queue_command(&name, other, false).await,
                 }
-            }, move |_| w2.toast("Done"));
+            }, move |_| w2.toast(crate::i18n::t("Done")));
         });
     }
     group.add_action(&a);
@@ -113,19 +113,19 @@ pub fn start_alerts(win: &Window) {
             if let Some(qs) = res.0 {
                 let failed: i64 = qs.iter().map(|q| q.statistics.failed).sum();
                 if failed > 0 {
-                    alerts.push(("jobs".to_string(), format!("{failed} background jobs failed"), "Open Server administration to see them".to_string()));
+                    alerts.push(("jobs".to_string(), crate::i18n::f("{failed} background jobs failed", &[("failed", &failed as &dyn std::fmt::Display)]), crate::i18n::t("Open Server administration to see them").to_string()));
                 }
             }
             if let Some(s) = res.1 {
                 if s.disk_usage_percentage >= p.admin_disk_percent as f64 {
-                    alerts.push((format!("disk{}", p.admin_disk_percent), format!("The server's disk is {:.0}% full", s.disk_usage_percentage), format!("{} free of {}", s.disk_available, s.disk_size)));
+                    alerts.push((format!("disk{}", p.admin_disk_percent), crate::i18n::f("The server's disk is {a0}% full", &[("a0", &format!("{:.0}", s.disk_usage_percentage) as &dyn std::fmt::Display)]), crate::i18n::f("{a0} free of {a1}", &[("a0", &s.disk_available as &dyn std::fmt::Display), ("a1", &s.disk_size as &dyn std::fmt::Display)])));
                 }
             }
             if let (Some(vc), Some(v)) = (res.2, res.3) {
                 if let Some(rel) = vc.release_version {
                     let cur = format!("v{}.{}.{}", v.major, v.minor, v.patch);
                     if rel.trim_start_matches('v') != cur.trim_start_matches('v') {
-                        alerts.push((format!("release{rel}"), format!("Immich {rel} is out"), format!("This server runs {cur}")));
+                        alerts.push((format!("release{rel}"), crate::i18n::f("Immich {rel} is out", &[("rel", &rel as &dyn std::fmt::Display)]), crate::i18n::f("This server runs {cur}", &[("cur", &cur as &dyn std::fmt::Display)])));
                     }
                 }
             }
