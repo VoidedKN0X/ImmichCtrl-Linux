@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Automatic backup (BackupWorker.kt): finds new photos and videos in the chosen
+//! folders, skips what the server already has (checksums, bulk-upload-check) and
+//! uploads the rest. Runs every 15 minutes while ImmichCtrl runs, also with the
+//! window closed (background mode, started at login).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use futures_util::StreamExt;
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use serde::{Deserialize, Serialize};
+use sha1::Digest;
+
+use crate::api::Client;
+use crate::data::prefs;
+use crate::rt;
+use crate::ui::window::Window;
+
+const PHOTO_EXT: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "dng", "raw", "tif", "tiff", "avif"];
+const VIDEO_EXT: &[&str] = &["mp4", "mov", "mkv", "webm", "3gp", "avi", "m4v"];
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Done {
+    size: u64,
+    mtime: i64,
+    checksum: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Db {
+    files: HashMap<String, Done>,
+}
+
+fn db_path() -> PathBuf {
+    glib::user_data_dir().join("immichctrl").join("backup.json")
+}
+
+fn load_db() -> Db {
+    std::fs::read(db_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_db(db: &Db) {
+    let p = db_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Ok(j) = serde_json::to_vec(db) {
+        let _ = std::fs::write(&p, j);
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub running: bool,
+    pub total: usize,
+    pub done: usize,
+    pub uploaded: usize,
+    pub current: String,
+    pub error: Option<String>,
+    pub last_run: Option<String>,
+}
+
+thread_local! {
+    static STATUS: RefCell<Status> = RefCell::new(Status::default());
+    static LISTENERS: RefCell<Vec<Box<dyn Fn(&Status)>>> = RefCell::new(vec![]);
+    static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn status() -> Status {
+    STATUS.with(|s| s.borrow().clone())
+}
+
+pub fn on_status(f: impl Fn(&Status) + 'static) {
+    LISTENERS.with(|l| l.borrow_mut().push(Box::new(f)));
+}
+
+fn publish(s: Status) {
+    STATUS.with(|x| x.replace(s.clone()));
+    LISTENERS.with(|l| l.borrow().iter().for_each(|f| f(&s)));
+}
+
+/// Starts the 15-minute schedule (once per run of the app).
+pub fn start(win: &Window) {
+    if STARTED.with(|s| s.replace(true)) {
+        return;
+    }
+    if prefs::load().backup_enabled {
+        run_now(win);
+    }
+    let win = win.clone();
+    glib::timeout_add_seconds_local(15 * 60, move || {
+        if prefs::load().backup_enabled {
+            run_now(&win);
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+pub fn run_now(win: &Window) {
+    if status().running {
+        return;
+    }
+    let Some(client) = win.client() else { return };
+    let app = win.app().clone();
+    let p = prefs::load();
+    let (tx, rx) = async_channel::unbounded::<Status>();
+    publish(Status { running: true, ..Default::default() });
+    rt::rt().spawn(async move {
+        let result = run(client, p, tx.clone()).await;
+        let mut last = Status::default();
+        last.last_run = glib::DateTime::now_local().ok().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string());
+        if let Err(e) = result {
+            last.error = Some(format!("{e:#}"));
+        }
+        let _ = tx.send(last).await;
+    });
+    rt::spawn_local(async move {
+        let mut uploaded = 0;
+        while let Ok(s) = rx.recv().await {
+            if s.running {
+                uploaded = s.uploaded;
+                publish(s);
+            } else {
+                let mut fin = s;
+                fin.uploaded = uploaded;
+                if uploaded > 0 {
+                    let n = gio::Notification::new("Backup finished");
+                    n.set_body(Some(&format!("{uploaded} photos and videos backed up to Immich")));
+                    n.set_icon(&gio::ThemedIcon::new("com.vknxworks.ImmichCtrl"));
+                    app.send_notification(Some("backup"), &n);
+                }
+                publish(fin);
+                break;
+            }
+        }
+    });
+}
+
+fn scan(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            scan(&p, out);
+        } else if let Some(ext) = p.extension().map(|x| x.to_string_lossy().to_lowercase()) {
+            if PHOTO_EXT.contains(&ext.as_str()) || VIDEO_EXT.contains(&ext.as_str()) {
+                out.push(p);
+            }
+        }
+    }
+}
+
+fn is_video(p: &Path) -> bool {
+    p.extension().map(|x| VIDEO_EXT.contains(&x.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)
+}
+
+fn sha1_file(p: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p)?;
+    let mut h = sha1::Sha1::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
+fn rfc3339(t: std::time::SystemTime) -> String {
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    glib::DateTime::from_unix_utc(secs).ok().and_then(|d| d.format_iso8601().ok()).map(|s| s.to_string()).unwrap_or_default()
+}
+
+async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>) -> Result<()> {
+    let mut files = vec![];
+    for f in &p.backup_folders {
+        scan(Path::new(f), &mut files);
+    }
+    let mut db = tokio::task::spawn_blocking(load_db).await?;
+    // What's new or changed since the last run.
+    let mut todo = vec![];
+    for f in files {
+        let Ok(md) = std::fs::metadata(&f) else { continue };
+        let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let key = f.display().to_string();
+        if db.files.get(&key).is_some_and(|d| d.size == md.len() && d.mtime == mtime) {
+            continue;
+        }
+        if is_video(&f) && p.backup_max_video_mb > 0 && md.len() > p.backup_max_video_mb * 1024 * 1024 {
+            continue;
+        }
+        todo.push((f, md.len(), mtime, md.modified().unwrap_or(std::time::UNIX_EPOCH)));
+    }
+    let total = todo.len();
+    let mut st = Status { running: true, total, ..Default::default() };
+    let _ = tx.send(st.clone()).await;
+    let device_id = format!("immichctrl-linux-{}", glib::host_name());
+    for chunk in todo.chunks(50) {
+        // Checksums, then ask the server which ones it already has.
+        let mut sums = vec![];
+        for (f, ..) in chunk {
+            let f2 = f.clone();
+            sums.push(tokio::task::spawn_blocking(move || sha1_file(&f2)).await??);
+        }
+        let check_items: Vec<(String, String)> = chunk.iter().zip(&sums).map(|((f, ..), s)| (f.display().to_string(), s.clone())).collect();
+        let check = client.bulk_upload_check(&check_items).await?;
+        let accepted: std::collections::HashSet<String> = check.results.iter().filter(|r| r.action == "accept").map(|r| r.id.clone()).collect();
+        let mut uploads = vec![];
+        for ((f, size, mtime, modified), sum) in chunk.iter().zip(&sums) {
+            let key = f.display().to_string();
+            if accepted.contains(&key) {
+                uploads.push((f.clone(), *size, *mtime, *modified, sum.clone()));
+            } else {
+                db.files.insert(key, Done { size: *size, mtime: *mtime, checksum: sum.clone() });
+                st.done += 1;
+            }
+        }
+        let client2 = client.clone();
+        let device_id2 = device_id.clone();
+        let mut results = futures_util::stream::iter(uploads.into_iter().map(|(f, size, mtime, modified, sum)| {
+            let (client, device_id) = (client2.clone(), device_id2.clone());
+            async move {
+                let r = upload(&client, &device_id, &f, size, modified, &sum).await;
+                (f, size, mtime, sum, r)
+            }
+        }))
+        .buffer_unordered(p.backup_parallel.clamp(1, 4) as usize);
+        while let Some((f, size, mtime, sum, r)) = results.next().await {
+            st.done += 1;
+            st.current = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            match r {
+                Ok(()) => {
+                    st.uploaded += 1;
+                    db.files.insert(f.display().to_string(), Done { size, mtime, checksum: sum });
+                }
+                Err(e) => st.error = Some(format!("{}: {e:#}", st.current)),
+            }
+            let _ = tx.send(st.clone()).await;
+        }
+        save_db(&db);
+    }
+    save_db(&db);
+    Ok(())
+}
+
+async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str) -> Result<()> {
+    let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+    let file = tokio::fs::File::open(f).await?;
+    let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::from(file), size).file_name(name.clone());
+    let when = rfc3339(modified);
+    let form = reqwest::multipart::Form::new()
+        .text("deviceAssetId", format!("{name}-{size}"))
+        .text("deviceId", device_id.to_string())
+        .text("fileCreatedAt", when.clone())
+        .text("fileModifiedAt", when)
+        .text("isFavorite", "false")
+        .part("assetData", part);
+    let resp = client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form).send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("upload failed ({})", resp.status());
+    }
+    Ok(())
+}

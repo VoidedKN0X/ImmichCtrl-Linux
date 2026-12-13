@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Full-screen viewer (ViewerScreen.kt): swipe between photos, pinch to zoom, videos,
+//! and the actions in a floating glass island.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+
+use crate::api::models::{Asset, AssetDto};
+use crate::api::Client;
+use crate::data::thumbs;
+use crate::rt;
+use crate::ui::{util, window::Window};
+
+struct State {
+    win: Window,
+    client: Client,
+    assets: RefCell<Vec<Asset>>,
+    index: Cell<usize>,
+    trash: bool,
+    stage: gtk::Stack,
+    title: adw::WindowTitle,
+    fav: gtk::Button,
+    zoom: Cell<f64>,
+    detail: RefCell<Option<AssetDto>>,
+}
+
+pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, trash: bool) {
+    if assets.is_empty() {
+        return;
+    }
+    let title = adw::WindowTitle::new("", "");
+    let header = adw::HeaderBar::builder().title_widget(&title).build();
+    let stage = gtk::Stack::builder().transition_type(gtk::StackTransitionType::SlideLeftRight).vexpand(true).build();
+    stage.add_css_class("viewer");
+    let fav = gtk::Button::builder().icon_name("emblem-favorite-symbolic").tooltip_text("Favourite").css_classes(["flat", "circular"]).build();
+    let st = Rc::new(State {
+        win: win.clone(),
+        client,
+        assets: RefCell::new(assets),
+        index: Cell::new(index),
+        trash,
+        stage: stage.clone(),
+        title,
+        fav: fav.clone(),
+        zoom: Cell::new(1.0),
+        detail: RefCell::new(None),
+    });
+
+    // The floating glass island with the actions.
+    let island = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    island.add_css_class("ctrl-island");
+    island.set_halign(gtk::Align::Center);
+    island.set_valign(gtk::Align::End);
+    let mk = |icon: &str, tip: &str| gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(["flat", "circular"]).build();
+    let share = mk("send-to-symbolic", "Save a copy");
+    let info = mk("help-about-symbolic", "Details");
+    let delete = mk(if trash { "edit-undo-symbolic" } else { "user-trash-symbolic" }, if trash { "Restore" } else { "Move to trash" });
+    let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").css_classes(["flat", "circular"]).build();
+    island.append(&share);
+    if !trash {
+        island.append(&fav);
+    }
+    island.append(&info);
+    island.append(&delete);
+    if !trash {
+        island.append(&more);
+    }
+    let menu = gio::Menu::new();
+    menu.append(Some("Add to album"), Some("viewer.album"));
+    menu.append(Some("Archive"), Some("viewer.archive"));
+    menu.append(Some("Download original"), Some("viewer.download"));
+    more.set_menu_model(Some(&menu));
+
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&stage));
+    overlay.add_overlay(&island);
+
+    // Swipe left/right for the next and previous photo; pinch to zoom.
+    let swipe = gtk::GestureSwipe::new();
+    {
+        let st = st.clone();
+        swipe.connect_swipe(move |_, vx, vy| {
+            if st.zoom.get() > 1.05 || vx.abs() < vy.abs() || vx.abs() < 300.0 {
+                return;
+            }
+            let i = st.index.get();
+            let n = st.assets.borrow().len();
+            if vx < 0.0 && i + 1 < n {
+                st.show(i + 1, gtk::StackTransitionType::SlideLeft);
+            } else if vx > 0.0 && i > 0 {
+                st.show(i - 1, gtk::StackTransitionType::SlideRight);
+            }
+        });
+    }
+    overlay.add_controller(swipe);
+    let keys = gtk::EventControllerKey::new();
+    {
+        let st = st.clone();
+        keys.connect_key_pressed(move |_, k, _, _| {
+            let i = st.index.get();
+            if k == gtk::gdk::Key::Right && i + 1 < st.assets.borrow().len() {
+                st.show(i + 1, gtk::StackTransitionType::SlideLeft);
+            } else if k == gtk::gdk::Key::Left && i > 0 {
+                st.show(i - 1, gtk::StackTransitionType::SlideRight);
+            }
+            glib::Propagation::Proceed
+        });
+    }
+    overlay.add_controller(keys);
+
+    let page = util::toolbar_page("Photo", &header, &overlay);
+    let actions = gio::SimpleActionGroup::new();
+    for (name, what) in [("album", "album"), ("archive", "archive"), ("download", "download")] {
+        let a = gio::SimpleAction::new(name, None);
+        let st = st.clone();
+        a.connect_activate(move |_, _| st.action(what));
+        actions.add_action(&a);
+    }
+    page.insert_action_group("viewer", Some(&actions));
+    {
+        let st = st.clone();
+        fav.connect_clicked(move |_| st.action("favorite"));
+    }
+    {
+        let st = st.clone();
+        delete.connect_clicked(move |_| st.action(if st.trash { "restore" } else { "delete" }));
+    }
+    {
+        let st = st.clone();
+        info.connect_clicked(move |_| st.info());
+    }
+    {
+        let st = st.clone();
+        share.connect_clicked(move |_| st.action("save"));
+    }
+    win.push(&page);
+    st.show(index, gtk::StackTransitionType::None);
+}
+
+impl State {
+    fn current(&self) -> Option<Asset> {
+        self.assets.borrow().get(self.index.get()).cloned()
+    }
+
+    fn show(self: &Rc<Self>, i: usize, transition: gtk::StackTransitionType) {
+        self.index.set(i);
+        self.zoom.set(1.0);
+        let Some(a) = self.current() else { return };
+        self.title.set_title(&util::date_label(&a.created));
+        self.title.set_subtitle(&format!("{} of {}", i + 1, self.assets.borrow().len()));
+        self.set_fav(a.is_favorite);
+        self.detail.replace(None);
+        let child = if a.is_image { self.photo(&a) } else { self.video(&a) };
+        let name = format!("a{i}-{}", a.id);
+        self.stage.add_named(&child, Some(&name));
+        self.stage.set_transition_type(transition);
+        self.stage.set_visible_child_name(&name);
+        // Drop pages that are no longer shown.
+        let stage = self.stage.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+            let visible = stage.visible_child();
+            let mut c = stage.first_child();
+            while let Some(w) = c {
+                c = w.next_sibling();
+                if Some(&w) != visible.as_ref() {
+                    stage.remove(&w);
+                }
+            }
+        });
+    }
+
+    fn set_fav(&self, on: bool) {
+        self.fav.set_icon_name(if on { "starred-symbolic" } else { "non-starred-symbolic" });
+        if on { self.fav.add_css_class("accent") } else { self.fav.remove_css_class("accent") }
+    }
+
+    fn photo(self: &Rc<Self>, a: &Asset) -> gtk::Widget {
+        let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).can_shrink(true).hexpand(true).vexpand(true).build();
+        // The small thumbnail first, then the full preview.
+        {
+            let p = pic.downgrade();
+            thumbs::load(&self.client, &a.id, thumbs::Size::Thumb, move |t| {
+                if let (Some(p), Some(t)) = (p.upgrade(), t) {
+                    if p.paintable().is_none() {
+                        p.set_paintable(Some(&t));
+                    }
+                }
+            });
+        }
+        {
+            let p = pic.downgrade();
+            thumbs::load(&self.client, &a.id, thumbs::Size::Preview, move |t| {
+                if let (Some(p), Some(t)) = (p.upgrade(), t) {
+                    p.set_paintable(Some(&t));
+                }
+            });
+        }
+        let scroller = gtk::ScrolledWindow::builder().child(&pic).hexpand(true).vexpand(true).build();
+        let zoom = gtk::GestureZoom::new();
+        {
+            let (st, pic, sc) = (self.clone(), pic.clone(), scroller.clone());
+            let base = Rc::new(Cell::new(1.0));
+            let b2 = base.clone();
+            let st2 = st.clone();
+            zoom.connect_begin(move |_, _| b2.set(st2.zoom.get()));
+            zoom.connect_scale_changed(move |_, s| {
+                let z = (base.get() * s).clamp(1.0, 6.0);
+                st.zoom.set(z);
+                let (w, h) = (sc.width() as f64, sc.height() as f64);
+                pic.set_size_request((w * z) as i32, (h * z) as i32);
+            });
+        }
+        scroller.add_controller(zoom);
+        // Double-tap zooms in and out.
+        let dbl = gtk::GestureClick::new();
+        {
+            let (st, pic, sc) = (self.clone(), pic.clone(), scroller.clone());
+            dbl.connect_pressed(move |_, n, _, _| {
+                if n == 2 {
+                    let z = if st.zoom.get() > 1.05 { 1.0 } else { 2.5 };
+                    st.zoom.set(z);
+                    if z == 1.0 {
+                        pic.set_size_request(-1, -1);
+                    } else {
+                        pic.set_size_request((sc.width() as f64 * z) as i32, (sc.height() as f64 * z) as i32);
+                    }
+                }
+            });
+        }
+        scroller.add_controller(dbl);
+        scroller.upcast()
+    }
+
+    fn video(self: &Rc<Self>, a: &Asset) -> gtk::Widget {
+        let stack = gtk::Stack::new();
+        let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).build();
+        {
+            let p = pic.downgrade();
+            thumbs::load(&self.client, &a.id, thumbs::Size::Preview, move |t| {
+                if let (Some(p), Some(t)) = (p.upgrade(), t) {
+                    p.set_paintable(Some(&t));
+                }
+            });
+        }
+        let spin = adw::Spinner::new();
+        spin.set_size_request(48, 48);
+        let ov = gtk::Overlay::new();
+        ov.set_child(Some(&pic));
+        spin.set_halign(gtk::Align::Center);
+        spin.set_valign(gtk::Align::Center);
+        ov.add_overlay(&spin);
+        stack.add_named(&ov, Some("poster"));
+        // GTK's player can't send the sign-in header, so the video is fetched first.
+        let path = glib::user_cache_dir().join("immichctrl").join("video").join(format!("{}.mp4", a.id));
+        let (client, id, stack2, win) = (self.client.clone(), a.id.clone(), stack.clone(), self.win.clone());
+        rt::spawn_local(async move {
+            let p = path.clone();
+            let res = rt::run(async move {
+                if tokio::fs::metadata(&p).await.is_ok() {
+                    return Ok(());
+                }
+                if let Some(d) = p.parent() {
+                    tokio::fs::create_dir_all(d).await?;
+                }
+                client.download(&format!("/assets/{id}/video/playback"), &p).await
+            })
+            .await;
+            match res {
+                Ok(()) => {
+                    let video = gtk::Video::for_filename(Some(&path));
+                    video.set_autoplay(true);
+                    stack2.add_named(&video, Some("video"));
+                    stack2.set_visible_child_name("video");
+                }
+                Err(e) => win.toast(&util::humanize(&e)),
+            }
+        });
+        stack.upcast()
+    }
+
+    fn action(self: &Rc<Self>, what: &'static str) {
+        let Some(a) = self.current() else { return };
+        let ids = vec![a.id.clone()];
+        if what == "album" {
+            crate::ui::library::pick_album(&self.win, self.client.clone(), ids, || {});
+            return;
+        }
+        if what == "save" || what == "download" {
+            return self.save_copy(&a);
+        }
+        let (st, client) = (self.clone(), self.client.clone());
+        let new_fav = !a.is_favorite;
+        rt::spawn_local(async move {
+            let ids2 = ids.clone();
+            let res = rt::run(async move {
+                match what {
+                    "favorite" => client.update_assets(&ids2, serde_json::json!({"isFavorite": new_fav})).await,
+                    "archive" => client.update_assets(&ids2, serde_json::json!({"visibility": "archive"})).await,
+                    "delete" => client.delete_assets(&ids2, false).await,
+                    "restore" => client.restore_assets(&ids2).await,
+                    _ => Ok(()),
+                }
+            })
+            .await;
+            if let Err(e) = res {
+                st.win.toast(&util::humanize(&e));
+                return;
+            }
+            match what {
+                "favorite" => {
+                    if let Some(x) = st.assets.borrow_mut().get_mut(st.index.get()) {
+                        x.is_favorite = new_fav;
+                    }
+                    st.set_fav(new_fav);
+                }
+                _ => {
+                    st.win.toast(match what {
+                        "archive" => "Archived",
+                        "delete" => "Moved to the trash",
+                        _ => "Restored",
+                    });
+                    // Take it out of the list and show the next one.
+                    let i = st.index.get();
+                    st.assets.borrow_mut().remove(i);
+                    let n = st.assets.borrow().len();
+                    if n == 0 {
+                        st.win.nav().pop();
+                    } else {
+                        st.show(i.min(n - 1), gtk::StackTransitionType::Crossfade);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Saves the original into Downloads (the Linux stand-in for Android's share sheet).
+    fn save_copy(self: &Rc<Self>, a: &Asset) {
+        let (st, client, id) = (self.clone(), self.client.clone(), a.id.clone());
+        rt::spawn_local(async move {
+            let c2 = client.clone();
+            let id2 = id.clone();
+            let name = rt::run(async move { c2.asset(&id2).await.map(|d| d.original_file_name) }).await.unwrap_or_else(|_| format!("{id}.jpg"));
+            let dir = glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir);
+            let dest = dir.join(&name);
+            st.win.toast(&format!("Saving {name}…"));
+            let d2 = dest.clone();
+            match rt::run(async move { client.download(&format!("/assets/{id}/original"), &d2).await }).await {
+                Ok(()) => st.win.toast(&format!("Saved to {}", dest.display())),
+                Err(e) => st.win.toast(&util::humanize(&e)),
+            }
+        });
+    }
+
+    fn info(self: &Rc<Self>) {
+        let Some(a) = self.current() else { return };
+        let (st, client) = (self.clone(), self.client.clone());
+        rt::spawn_local(async move {
+            let id = a.id.clone();
+            let d = match rt::run(async move { client.asset(&id).await }).await {
+                Ok(d) => d,
+                Err(e) => return st.win.toast(&util::humanize(&e)),
+            };
+            let page = adw::PreferencesPage::new();
+            let g = adw::PreferencesGroup::new();
+            let row = |t: &str, s: String| adw::ActionRow::builder().title(t).subtitle(glib::markup_escape_text(&s)).subtitle_selectable(true).build();
+            g.add(&row("Taken", util::date_label(&d.local_date_time)));
+            g.add(&row("File", d.original_file_name.clone()));
+            if let Some(e) = &d.exif_info {
+                let mut size = String::new();
+                if let (Some(w), Some(h)) = (e.exif_image_width, e.exif_image_height) {
+                    size = format!("{w} × {h}");
+                }
+                if let Some(b) = e.file_size_in_byte {
+                    size = if size.is_empty() { util::bytes(b) } else { format!("{size} · {}", util::bytes(b)) };
+                }
+                if !size.is_empty() {
+                    g.add(&row("Size", size));
+                }
+                let camera = [e.make.clone(), e.model.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                if !camera.is_empty() {
+                    let mut s = camera;
+                    let mut bits = vec![];
+                    if let Some(f) = e.f_number { bits.push(format!("ƒ/{f}")); }
+                    if let Some(t) = &e.exposure_time { bits.push(format!("{t} s")); }
+                    if let Some(fl) = e.focal_length { bits.push(format!("{fl} mm")); }
+                    if let Some(iso) = e.iso { bits.push(format!("ISO {iso}")); }
+                    if !bits.is_empty() { s = format!("{s}\n{}", bits.join(" · ")); }
+                    g.add(&row("Camera", s));
+                }
+                let place = [e.city.clone(), e.state.clone(), e.country.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                if !place.is_empty() {
+                    g.add(&row("Place", place));
+                }
+                if let Some(desc) = e.description.clone().filter(|d| !d.is_empty()) {
+                    g.add(&row("Description", desc));
+                }
+            }
+            if let Some(people) = d.people.as_ref().filter(|p| !p.is_empty()) {
+                let names: Vec<String> = people.iter().map(|p| if p.name.is_empty() { "Unnamed".into() } else { p.name.clone() }).collect();
+                g.add(&row("People", names.join(", ")));
+            }
+            page.add(&g);
+            let dialog = adw::Dialog::builder().title("Details").content_height(520).child(&{
+                let tv = adw::ToolbarView::new();
+                tv.add_top_bar(&adw::HeaderBar::new());
+                tv.set_content(Some(&page));
+                tv
+            }).build();
+            dialog.present(Some(st.win.widget()));
+            st.detail.replace(Some(d));
+        });
+    }
+}

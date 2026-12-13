@@ -1,0 +1,84 @@
+/* Ctrl series look (VKNXWorks), from the Android apps' Theme.kt: violet accent,
+   true black in dark mode, rounded cards, a flat glass tab bar. */
+:root {
+  --accent-bg-color: #A78BFA;
+  --accent-fg-color: #000000;
+  --accent-color: #6D28D9;
+  --window-bg-color: #F3F4F7;
+  --window-fg-color: #111216;
+  --view-bg-color: #F3F4F7;
+  --view-fg-color: #111216;
+  --headerbar-bg-color: #F3F4F7;
+  --headerbar-fg-color: #111216;
+  --headerbar-shade-color: transparent;
+  --card-bg-color: #FFFFFF;
+  --card-fg-color: #111216;
+  --popover-bg-color: #FFFFFF;
+  --dialog-bg-color: #FFFFFF;
+  --sidebar-bg-color: #F3F4F7;
+  --destructive-bg-color: #D12B4A;
+  --destructive-fg-color: #FFFFFF;
+  --destructive-color: #D12B4A;
+  --error-color: #D12B4A;
+  --ctrl-raised: #E9EBEF;
+  --ctrl-border: #D9DCE2;
+  --ctrl-muted: #5E626C;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-color: #A78BFA;
+    --window-bg-color: #000000;
+    --window-fg-color: #F4F5F7;
+    --view-bg-color: #000000;
+    --view-fg-color: #F4F5F7;
+    --headerbar-bg-color: #000000;
+    --headerbar-fg-color: #F4F5F7;
+    --card-bg-color: #111215;
+    --card-fg-color: #F4F5F7;
+    --popover-bg-color: #1A1B1F;
+    --dialog-bg-color: #111215;
+    --sidebar-bg-color: #000000;
+    --destructive-bg-color: #FB7185;
+    --destructive-fg-color: #000000;
+    --destructive-color: #FB7185;
+    --error-color: #FB7185;
+    --ctrl-raised: #1A1B1F;
+    --ctrl-border: #1F2025;
+    --ctrl-muted: #8E929B;
+  }
+}
+/* Shapes: cards 22, hero 30, controls 14-16. */
+.card, list.boxed-list, .boxed-list { border-radius: 22px; }
+button:not(.circular):not(.flat):not(.pill) { border-radius: 14px; }
+entry, .entry { border-radius: 14px; }
+.dim-label, .caption-muted { color: var(--ctrl-muted); opacity: 1; }
+/* The floating tab bar: flat glass (92%) with a hairline border, no blur or shadow. */
+.ctrl-tabbar {
+  margin: 0 20px 14px 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card-bg-color) 92%, transparent);
+  border: 1px solid var(--ctrl-border);
+  box-shadow: none;
+}
+.ctrl-tabbar viewswitcher button { border-radius: 999px; }
+.ctrl-tabbar viewswitcher button:checked { background: var(--accent-bg-color); color: var(--accent-fg-color); }
+
+/* ImmichCtrl */
+.asset-grid { background: var(--window-bg-color); }
+.asset-cell { background: var(--ctrl-raised); }
+.asset-cell.selected picture { opacity: 0.6; }
+.cell-badge { margin: 4px; padding: 1px 6px; border-radius: 999px; font-size: 0.75em; font-weight: 700; color: white; background: alpha(black, 0.55); }
+.cell-heart { margin: 4px; color: white; -gtk-icon-size: 14px; }
+.cell-check { margin: 4px; color: var(--accent-fg-color); background: var(--accent-bg-color); border-radius: 999px; padding: 2px; }
+.grid-header { font-weight: 700; padding: 14px 12px 6px 12px; }
+.memory-card { border-radius: 22px; background: var(--ctrl-raised); }
+.memory-label { margin: 8px; font-weight: 700; color: white; text-shadow: 0 1px 3px alpha(black, 0.8); }
+.viewer { background: black; }
+.ctrl-island {
+  margin-bottom: 18px; padding: 4px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--card-bg-color) 92%, transparent);
+  border: 1px solid var(--ctrl-border);
+}
+.ctrl-tile { padding: 14px; border-radius: 22px; }
+.album-thumb { border-radius: 14px; }
+.map-dot { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; background: var(--accent-bg-color); border: 2px solid white; }

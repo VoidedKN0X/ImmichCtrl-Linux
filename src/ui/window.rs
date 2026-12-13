@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+
+use crate::api::Client;
+use crate::data::account::{self, Account};
+use crate::rt;
+use crate::ui::{home, signin, util};
+
+#[derive(Clone)]
+pub struct Window(Rc<Inner>);
+
+struct Inner {
+    app: adw::Application,
+    win: adw::ApplicationWindow,
+    nav: adw::NavigationView,
+    toasts: adw::ToastOverlay,
+    account: RefCell<Option<Account>>,
+    /// An OAuth sign-in waiting for the browser: (client, state, verifier).
+    pub oauth: RefCell<Option<(Client, String, String)>>,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Window>> = const { RefCell::new(None) };
+}
+
+impl Window {
+    pub fn new(app: &adw::Application) -> Self {
+        let nav = adw::NavigationView::new();
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&nav));
+        let win = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("ImmichCtrl")
+            .default_width(400)
+            .default_height(800)
+            .width_request(360)
+            .height_request(294)
+            .content(&toasts)
+            .build();
+        // With automatic backup on, closing the window keeps the backup running.
+        win.connect_close_request(|w| {
+            let p = crate::data::prefs::load();
+            if p.background && p.backup_enabled {
+                w.set_visible(false);
+                gtk::glib::Propagation::Stop
+            } else {
+                gtk::glib::Propagation::Proceed
+            }
+        });
+        let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, account: RefCell::new(None), oauth: RefCell::new(None) }));
+        CURRENT.with(|c| c.replace(Some(this.clone())));
+        this
+    }
+
+    pub fn current() -> Option<Window> {
+        CURRENT.with(|c| c.borrow().clone())
+    }
+    pub fn app(&self) -> &adw::Application {
+        &self.0.app
+    }
+    pub fn present(&self) {
+        self.0.win.present();
+    }
+    pub fn widget(&self) -> &adw::ApplicationWindow {
+        &self.0.win
+    }
+    pub fn nav(&self) -> &adw::NavigationView {
+        &self.0.nav
+    }
+    pub fn push(&self, p: &adw::NavigationPage) {
+        self.0.nav.push(p);
+    }
+    pub fn toast(&self, t: &str) {
+        self.0.toasts.add_toast(adw::Toast::new(t));
+    }
+    pub fn account(&self) -> Option<Account> {
+        self.0.account.borrow().clone()
+    }
+    pub fn client(&self) -> Option<Client> {
+        self.account().and_then(|a| a.client().ok())
+    }
+    pub fn set_oauth(&self, v: Option<(Client, String, String)>) {
+        self.0.oauth.replace(v);
+    }
+
+    fn only(&self, title: &str, child: &impl IsA<gtk::Widget>) {
+        let p = util::toolbar_page(title, &adw::HeaderBar::new(), child);
+        self.0.nav.replace(&[p]);
+    }
+
+    pub fn start(&self) {
+        self.only("ImmichCtrl", &util::loading_page("Opening ImmichCtrl…"));
+        let this = self.clone();
+        rt::spawn_local(async move {
+            match rt::run(account::load()).await {
+                Ok(Some(a)) => this.signed_in(a),
+                Ok(None) => this.show_sign_in(),
+                Err(e) => {
+                    this.toast(&util::humanize(&e));
+                    this.show_sign_in();
+                }
+            }
+        });
+    }
+
+    pub fn show_sign_in(&self) {
+        self.0.nav.replace(&[signin::page(self)]);
+    }
+
+    pub fn signed_in(&self, a: Account) {
+        self.0.account.replace(Some(a));
+        self.0.nav.replace(&[home::page(self)]);
+        crate::backup::start(self);
+    }
+
+    pub fn signed_out(&self) {
+        self.0.account.replace(None);
+        self.show_sign_in();
+    }
+
+    /// The browser came back from OAuth sign-in (app.immich:///oauth-callback?code=…).
+    pub fn oauth_returned(&self, url: String) {
+        self.present();
+        let Some((client, state, verifier)) = self.0.oauth.borrow_mut().take() else {
+            self.toast("Sign-in expired, start again");
+            return;
+        };
+        signin::finish_oauth(self, client, url, state, verifier);
+    }
+}

@@ -1,0 +1,43 @@
+[package]
+name = "immichctrl"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "ImmichCtrl for Linux phones: your Immich photo library and backup (GTK4/libadwaita)"
+
+[features]
+default = []
+# The map (OpenStreetMap via libshumate). On for phone builds.
+maps = ["dep:shumate"]
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+gio = { version = "0.22", features = ["v2_70"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+shumate = { package = "libshumate", version = "0.8", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+async-channel = "2"
+futures-util = "0.3"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+rand = "0.8"
+base64 = "0.22"
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+glib-build-tools = "0.22"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

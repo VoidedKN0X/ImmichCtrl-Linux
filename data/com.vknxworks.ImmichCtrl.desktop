@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ImmichCtrl
+GenericName=Photos
+Comment=Your Immich photo library and backup
+Exec=immichctrl %u
+Icon=com.vknxworks.ImmichCtrl
+Terminal=false
+Categories=Graphics;Photography;GTK;
+Keywords=Immich;Photos;Gallery;Backup;
+MimeType=x-scheme-handler/app.immich;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
