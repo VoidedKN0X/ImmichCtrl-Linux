@@ -8,12 +8,20 @@ use crate::ui::{library, photos, search, window::Window, you};
 pub fn page(win: &Window) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
     let titles = ["Photos", "Search", "Library"];
-    let headers: Vec<adw::HeaderBar> = titles.iter().map(|_| adw::HeaderBar::new()).collect();
+    // Each tab's header has its title before the tab is built (the Photos tab swaps it for a
+    // selection count and back).
+    let headers: Vec<adw::HeaderBar> = titles
+        .iter()
+        .map(|t| {
+            let h = adw::HeaderBar::new();
+            h.set_title_widget(Some(&adw::WindowTitle::new(t, "")));
+            h
+        })
+        .collect();
     let pages: [gtk::Widget; 3] = [photos::view(win, &headers[0]), search::view(win), library::view(win)];
     for (i, (name, icon)) in [("photos", "image-x-generic-symbolic"), ("search", "system-search-symbolic"), ("library", "folder-pictures-symbolic")].iter().enumerate() {
         let tv = adw::ToolbarView::new();
         let h = &headers[i];
-        h.set_title_widget(Some(&adw::WindowTitle::new(titles[i], "")));
         // Your profile picture at the top right opens You.
         let me = adw::Avatar::new(32, win.account().map(|a| a.name).as_deref(), true);
         let b = gtk::Button::builder().child(&me).css_classes(["flat", "circular"]).tooltip_text("You").build();

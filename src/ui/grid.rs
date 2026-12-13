@@ -174,7 +174,7 @@ impl Grid {
         self.inner.selection.borrow_mut().clear();
         self.inner.selecting.set(false);
         self.inner.notify_selection();
-        self.inner.rows.items_changed(0, self.inner.rows.n_items(), self.inner.rows.n_items());
+        self.inner.rebuild_rows();
     }
 
     /// Reloads everything (after a change made elsewhere).
@@ -231,6 +231,9 @@ impl Inner {
         rt::spawn_local(async move {
             let client = this.client.clone();
             let res = rt::run(async move { client.bucket(&q, &key).await }).await;
+            if let Err(e) = &res {
+                tracing::warn!("loading {} failed: {e:#}", this.buckets.borrow().get(bi).map(|b| b.key.clone()).unwrap_or_default());
+            }
             if let Some(b) = this.buckets.borrow_mut().get_mut(bi) {
                 b.loading = false;
                 if let Ok(a) = res {
@@ -245,9 +248,10 @@ impl Inner {
     fn refresh_bucket_rows(&self, bi: usize) {
         for i in 0..self.rows.n_items() {
             let Some(obj) = self.rows.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-            let hit = matches!(&*obj.borrow::<Row>(), Row::Cells { bucket, .. } if *bucket == bi);
-            if hit {
-                self.rows.items_changed(i, 1, 1);
+            let row = obj.borrow::<Row>().clone();
+            if matches!(&row, Row::Cells { bucket, .. } if *bucket == bi) {
+                // A new object, so the list really rebuilds the row with the loaded photos.
+                self.rows.splice(i, 1, &[glib::BoxedAnyObject::new(row)]);
             }
         }
     }
@@ -270,6 +274,10 @@ impl Inner {
                 let line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
                 line.set_homogeneous(true);
                 line.set_margin_bottom(2);
+                // Square cells: the row is as tall as one cell is wide.
+                let cols = self.columns.get() as i32;
+                let width = self.win.widget().width().max(self.win.widget().default_width()).max(320);
+                line.set_size_request(-1, ((width - 2 * (cols - 1)) / cols).max(40));
                 let assets = self.buckets.borrow().get(*bucket).and_then(|b| b.assets.clone());
                 if assets.is_none() {
                     self.load_bucket(*bucket);

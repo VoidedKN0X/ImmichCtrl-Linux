@@ -5,6 +5,7 @@ mod api;
 mod backup;
 mod data;
 mod rt;
+mod theme;
 mod ui;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,9 +27,7 @@ fn main() -> gtk::glib::ExitCode {
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
-        let css = gtk::CssProvider::new();
-        css.load_from_resource("/com/vknxworks/ImmichCtrl/style.css");
-        gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().expect("display"), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        theme::init("/com/vknxworks/ImmichCtrl", &data::prefs::load().theme);
         let quit = gio::SimpleAction::new("quit", None);
         let a = app.clone();
         quit.connect_activate(move |_, _| a.quit());

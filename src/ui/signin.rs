@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Sign in (SignInScreen.kt): server address, then email and password, OAuth or an API key.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use adw::prelude::*;
 use base64::Engine;
 use rand::RngCore;
@@ -25,35 +28,161 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     status.add_css_class("compact");
     intro.add(&status);
     page.add(&intro);
-    let g = adw::PreferencesGroup::builder().title("Server").description("The address you open Immich at, like photos.example.com").build();
-    let server = adw::EntryRow::builder().title("Server address").show_apply_button(true).build();
+
+    let g = adw::PreferencesGroup::builder().title("Server").description("The address you open Immich at, like photos.example.com or http://192.168.1.10:2283").build();
+    let server = adw::EntryRow::builder().title("Server address").build();
     server.set_input_purpose(gtk::InputPurpose::Url);
     g.add(&server);
     page.add(&g);
-    let win2 = win.clone();
-    server.connect_apply(move |e| {
-        let text = e.text().to_string();
-        e.set_sensitive(false);
-        let (win, e) = (win2.clone(), e.clone());
-        rt::spawn_local(async move {
-            let res = rt::run(async move {
-                let base = api::discover(&text).await?;
-                let c = Client::new(&base, None)?;
-                let f = c.features().await.unwrap_or_default();
-                Ok::<_, anyhow::Error>((c, f))
-            })
-            .await;
-            e.set_sensitive(true);
-            match res {
-                Ok((c, f)) => win.push(&methods_page(&win, c, f)),
-                Err(err) => win.toast(&util::humanize(&err)),
+
+    // Custom headers and a client certificate, sent with every request to this server.
+    let conn_group = adw::PreferencesGroup::new();
+    let expander = adw::ExpanderRow::builder().title("Connection").subtitle("Headers for Cloudflare Access or an auth proxy, and a client certificate").build();
+    let headers_box = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    let add_header = adw::ButtonRow::builder().title("Add a header").start_icon_name("list-add-symbolic").build();
+    let cert_row = adw::ActionRow::builder().title("Client certificate").subtitle("None").activatable(true).build();
+    cert_row.add_suffix(&gtk::Image::from_icon_name("document-open-symbolic"));
+    expander.add_row(&add_header);
+    expander.add_row(&cert_row);
+    conn_group.add(&expander);
+    page.add(&conn_group);
+    let headers: Rc<RefCell<Vec<(adw::EntryRow, adw::EntryRow, adw::ActionRow)>>> = Default::default();
+    {
+        let (expander, headers) = (expander.clone(), headers.clone());
+        add_header.connect_activated(move |_| {
+            let name = adw::EntryRow::builder().title("Header name (e.g. CF-Access-Client-Id)").build();
+            let value = adw::EntryRow::builder().title("Value").build();
+            let holder = adw::ActionRow::builder().title(format!("Header {}", headers.borrow().len() + 1)).build();
+            expander.add_row(&name);
+            expander.add_row(&value);
+            headers.borrow_mut().push((name, value, holder));
+        });
+    }
+    let cert_pem: Rc<RefCell<Option<String>>> = Default::default();
+    {
+        let (win, cert_pem, row2) = (win.clone(), cert_pem.clone(), cert_row.clone());
+        cert_row.connect_activated(move |_| {
+            let (win2, cert_pem, cert_row) = (win.clone(), cert_pem.clone(), row2.clone());
+            gtk::FileDialog::builder().title("Client certificate (.p12, .pfx or .pem)").build().open(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
+                let Ok(file) = r else { return };
+                let Some(path) = file.path() else { return };
+                let Ok(bytes) = std::fs::read(&path) else { return };
+                let pass = gtk::PasswordEntry::builder().activates_default(true).show_peek_icon(true).build();
+                let d = adw::AlertDialog::new(Some("Certificate password"), Some("Leave empty if the file has no password."));
+                d.set_extra_child(Some(&pass));
+                d.add_responses(&[("cancel", "Cancel"), ("ok", "Use")]);
+                d.set_default_response(Some("ok"));
+                let (win3, name) = (win2.clone(), path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                d.connect_response(None, move |_, resp| {
+                    if resp != "ok" {
+                        return;
+                    }
+                    match api::client_cert_to_pem(&bytes, &pass.text()) {
+                        Ok(pem) => {
+                            cert_pem.replace(Some(pem));
+                            cert_row.set_subtitle(&gtk::glib::markup_escape_text(&name));
+                        }
+                        Err(e) => win3.toast(&format!("{e:#}")),
+                    }
+                });
+                d.present(Some(win2.widget()));
+            });
+        });
+    }
+
+    let error = gtk::Label::builder().wrap(true).xalign(0.0).css_classes(["error"]).visible(false).build();
+    let next = gtk::Button::builder().label("Next").css_classes(["suggested-action", "pill"]).build();
+    let spinner = adw::Spinner::builder().visible(false).build();
+    let bg = adw::PreferencesGroup::new();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    col.append(&error);
+    col.append(&next);
+    col.append(&spinner);
+    bg.add(&col);
+    page.add(&bg);
+
+    let go: Rc<dyn Fn(String)> = Rc::new({
+        let (win, error, next, spinner, headers, cert_pem) = (win.clone(), error.clone(), next.clone(), spinner.clone(), headers.clone(), cert_pem.clone());
+        move |address: String| {
+            let conn = api::Connection {
+                headers: headers.borrow().iter().map(|(n, v, _)| (n.text().to_string(), v.text().to_string())).filter(|(n, _)| !n.trim().is_empty()).collect(),
+                client_cert_pem: cert_pem.borrow().clone(),
+            };
+            error.set_visible(false);
+            next.set_sensitive(false);
+            spinner.set_visible(true);
+            let (win, error, next, spinner) = (win.clone(), error.clone(), next.clone(), spinner.clone());
+            let conn2 = conn.clone();
+            rt::spawn_local(async move {
+                let res = rt::run(async move {
+                    let base = api::discover(&address, &conn2).await?;
+                    let c = Client::with_connection(&base, None, &conn2)?;
+                    let f = c.features().await.unwrap_or_default();
+                    Ok::<_, anyhow::Error>((c, f))
+                })
+                .await;
+                next.set_sensitive(true);
+                spinner.set_visible(false);
+                match res {
+                    Ok((c, f)) => win.push(&methods_page(&win, c, f, conn)),
+                    Err(e) => {
+                        if let Some(fb) = e.downcast_ref::<api::HttpFallbackNeeded>() {
+                            // As on Android: offer plain http, after saying what that means.
+                            let d = adw::AlertDialog::new(
+                                Some("Connect without encryption?"),
+                                Some(&format!("A secure (HTTPS) connection didn't work ({}).\n\nOver http, your password and photos travel unencrypted. Only do this on your own network.", fb.reason)),
+                            );
+                            d.add_responses(&[("cancel", "Cancel"), ("http", "Use http")]);
+                            d.set_response_appearance("http", adw::ResponseAppearance::Destructive);
+                            let (addr, error2) = (fb.http_address.clone(), error.clone());
+                            let retry = RETRY.with(|r| r.borrow().clone());
+                            d.connect_response(None, move |_, r| {
+                                if r == "http" {
+                                    if let Some(retry) = &retry {
+                                        retry(addr.clone());
+                                    }
+                                } else {
+                                    error2.set_label("Couldn't connect over HTTPS.");
+                                    error2.set_visible(true);
+                                }
+                            });
+                            d.present(Some(win.widget()));
+                        } else {
+                            error.set_label(&util::humanize(&e));
+                            error.set_visible(true);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    RETRY.with(|r| r.replace(Some(go.clone())));
+    {
+        let (go, server) = (go.clone(), server.clone());
+        next.connect_clicked(move |_| {
+            let t = server.text().to_string();
+            if !t.trim().is_empty() {
+                go(t);
             }
         });
-    });
+    }
+    {
+        let go = go.clone();
+        server.connect_entry_activated(move |e| {
+            let t = e.text().to_string();
+            if !t.trim().is_empty() {
+                go(t);
+            }
+        });
+    }
     util::toolbar_page("Sign in", &adw::HeaderBar::new(), &page)
 }
 
-fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures) -> adw::NavigationPage {
+thread_local! {
+    static RETRY: RefCell<Option<Rc<dyn Fn(String)>>> = const { RefCell::new(None) };
+}
+
+fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, conn: api::Connection) -> adw::NavigationPage {
     let page = adw::PreferencesPage::new();
     page.add(&adw::PreferencesGroup::builder().title(glib_escape(&client.base)).build());
     if f.oauth {
@@ -62,7 +191,8 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures) ->
         g.add(&b);
         page.add(&g);
         let (win, client) = (win.clone(), client.clone());
-        b.connect_clicked(move |_| start_oauth(&win, client.clone()));
+        let conn = conn.clone();
+        b.connect_clicked(move |_| start_oauth(&win, client.clone(), conn.clone()));
     }
     if f.password_login || !f.oauth {
         let g = adw::PreferencesGroup::new();
@@ -77,8 +207,9 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures) ->
         bg.add(&b);
         page.add(&bg);
         let go = {
-            let (win, client, email, pass) = (win.clone(), client.clone(), email.clone(), pass.clone());
+            let (win, client, email, pass, conn) = (win.clone(), client.clone(), email.clone(), pass.clone(), conn.clone());
             move |w: &gtk::Widget| {
+                let conn = conn.clone();
                 let (e, p) = (email.text().to_string(), pass.text().to_string());
                 if e.trim().is_empty() || p.is_empty() {
                     return;
@@ -90,7 +221,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures) ->
                     let res = rt::run(async move { c.login(e.trim(), &p).await }).await;
                     w.set_sensitive(true);
                     match res {
-                        Ok(r) => complete(&win, client, AuthType::Bearer, r.access_token),
+                        Ok(r) => complete(&win, client, AuthType::Bearer, r.access_token, conn.clone()),
                         Err(err) => win.toast(&util::humanize(&err)),
                     }
                 });
@@ -110,14 +241,14 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures) ->
         key.connect_apply(move |e| {
             let k = e.text().trim().to_string();
             if !k.is_empty() {
-                complete(&win, client.clone(), AuthType::ApiKey, k);
+                complete(&win, client.clone(), AuthType::ApiKey, k, conn.clone());
             }
         });
     }
     util::toolbar_page("Sign in", &adw::HeaderBar::new(), &page)
 }
 
-fn start_oauth(win: &Window, client: Client) {
+fn start_oauth(win: &Window, client: Client, conn: api::Connection) {
     let mut v = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut v);
     let verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
@@ -130,7 +261,7 @@ fn start_oauth(win: &Window, client: Client) {
         let (c, st, ch) = (client.clone(), state.clone(), challenge.clone());
         match rt::run(async move { c.oauth_authorize(OAUTH_REDIRECT, &st, &ch).await }).await {
             Ok(a) => {
-                win.set_oauth(Some((client, state, verifier)));
+                win.set_oauth(Some((client, state, verifier, conn)));
                 win.toast("Finish signing in in the browser. You'll come back here automatically.");
                 gtk::UriLauncher::new(&a.url).launch(Some(win.widget()), gtk::gio::Cancellable::NONE, |_| {});
             }
@@ -139,25 +270,25 @@ fn start_oauth(win: &Window, client: Client) {
     });
 }
 
-pub fn finish_oauth(win: &Window, client: Client, url: String, state: String, verifier: String) {
+pub fn finish_oauth(win: &Window, client: Client, url: String, state: String, verifier: String, conn: api::Connection) {
     let win = win.clone();
     rt::spawn_local(async move {
         let c = client.clone();
         match rt::run(async move { c.oauth_callback(&url, &state, &verifier).await }).await {
-            Ok(r) => complete(&win, client, AuthType::Bearer, r.access_token),
+            Ok(r) => complete(&win, client, AuthType::Bearer, r.access_token, conn),
             Err(e) => win.toast(&util::humanize(&e)),
         }
     });
 }
 
 /// Checks the credentials, saves the account to the keyring and opens the library.
-fn complete(win: &Window, client: Client, auth: AuthType, secret: String) {
+fn complete(win: &Window, client: Client, auth: AuthType, secret: String, connection: api::Connection) {
     let win = win.clone();
     rt::spawn_local(async move {
         let c = client.with_auth((auth, secret.clone()));
         let res = rt::run(async move {
             let me = c.me().await?;
-            let a = Account { server: c.base.clone(), auth, secret, user_id: me.id, name: me.name, email: me.email };
+            let a = Account { server: c.base.clone(), auth, secret, user_id: me.id, name: me.name, email: me.email, connection, local_server: None, use_local: false };
             account::save(&a).await?;
             Ok::<_, anyhow::Error>(a)
         })

@@ -45,6 +45,20 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         });
     }
 
+    let appearance = adw::PreferencesGroup::builder().title("Appearance").build();
+    let theme_row = adw::ComboRow::builder().title("Theme").model(&gtk::StringList::new(&crate::theme::CHOICES.map(|c| c.1))).build();
+    let current = crate::data::prefs::load().theme;
+    theme_row.set_selected(crate::theme::CHOICES.iter().position(|c| c.0 == current).unwrap_or(0) as u32);
+    theme_row.connect_selected_notify(|r| {
+        let choice = crate::theme::CHOICES[r.selected() as usize].0;
+        let mut p = crate::data::prefs::load();
+        p.theme = choice.to_string();
+        crate::data::prefs::save(&p);
+        crate::theme::apply(choice);
+    });
+    appearance.add(&theme_row);
+    page.add(&appearance);
+
     let backup = adw::PreferencesGroup::builder().title("Backup").build();
     let row = adw::ActionRow::builder().title("Backup").subtitle("Automatic backup, folders and status").activatable(true).build();
     row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));

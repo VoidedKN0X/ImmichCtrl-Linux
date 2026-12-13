@@ -26,7 +26,8 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
         ..Default::default()
     })));
     root.append(&g.widget);
-    grid::selection_actions(win, &client, &g, header, &header.title_widget().unwrap());
+    let title = header.title_widget().unwrap_or_else(|| adw::WindowTitle::new("Photos", "").upcast());
+    grid::selection_actions(win, &client, &g, header, &title);
 
     // "On this day".
     let (win2, c2) = (win.clone(), client.clone());

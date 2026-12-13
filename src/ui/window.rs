@@ -19,7 +19,7 @@ struct Inner {
     toasts: adw::ToastOverlay,
     account: RefCell<Option<Account>>,
     /// An OAuth sign-in waiting for the browser: (client, state, verifier).
-    pub oauth: RefCell<Option<(Client, String, String)>>,
+    pub oauth: RefCell<Option<(Client, String, String, crate::api::Connection)>>,
 }
 
 thread_local! {
@@ -82,7 +82,7 @@ impl Window {
     pub fn client(&self) -> Option<Client> {
         self.account().and_then(|a| a.client().ok())
     }
-    pub fn set_oauth(&self, v: Option<(Client, String, String)>) {
+    pub fn set_oauth(&self, v: Option<(Client, String, String, crate::api::Connection)>) {
         self.0.oauth.replace(v);
     }
 
@@ -124,10 +124,10 @@ impl Window {
     /// The browser came back from OAuth sign-in (app.immich:///oauth-callback?code=…).
     pub fn oauth_returned(&self, url: String) {
         self.present();
-        let Some((client, state, verifier)) = self.0.oauth.borrow_mut().take() else {
+        let Some((client, state, verifier, conn)) = self.0.oauth.borrow_mut().take() else {
             self.toast("Sign-in expired, start again");
             return;
         };
-        signin::finish_oauth(self, client, url, state, verifier);
+        signin::finish_oauth(self, client, url, state, verifier, conn);
     }
 }

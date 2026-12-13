@@ -29,6 +29,8 @@ base64 = "0.22"
 sha1 = "0.10"
 sha2 = "0.10"
 hex = "0.4"
+p12-keystore = "0.4"
+pem = "3"
 image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
 oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
 tracing = "0.1"
@@ -41,3 +43,6 @@ glib-build-tools = "0.22"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

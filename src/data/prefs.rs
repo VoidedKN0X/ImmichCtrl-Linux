@@ -22,6 +22,8 @@ pub struct Prefs {
     /// Skip videos larger than this many MB (0 = no limit).
     pub backup_max_video_mb: u64,
     pub show_maps: bool,
+    /// "system", "light", "dark" or "black" (as on Android).
+    pub theme: String,
 }
 
 impl Default for Prefs {
@@ -39,6 +41,7 @@ impl Default for Prefs {
             backup_parallel: 2,
             backup_max_video_mb: 0,
             show_maps: true,
+            theme: "system".into(),
         }
     }
 }

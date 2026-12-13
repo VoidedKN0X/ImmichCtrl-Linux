@@ -18,6 +18,55 @@ pub enum AuthType {
     ApiKey,
 }
 
+/// How to reach a server besides its address: extra headers (Cloudflare Access, auth
+/// proxies) and a client certificate (mutual TLS), as on Android.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Connection {
+    pub headers: Vec<(String, String)>,
+    /// PEM: the certificate chain and private key together.
+    pub client_cert_pem: Option<String>,
+}
+
+impl Connection {
+    fn http(&self) -> Result<reqwest::Client> {
+        let mut headers = reqwest::header::HeaderMap::new();
+        for (k, v) in &self.headers {
+            if k.trim().is_empty() {
+                continue;
+            }
+            headers.insert(
+                reqwest::header::HeaderName::from_bytes(k.trim().as_bytes()).with_context(|| format!("header name {k}"))?,
+                reqwest::header::HeaderValue::from_str(v.trim()).with_context(|| format!("header value for {k}"))?,
+            );
+        }
+        let mut b = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .default_headers(headers)
+            .connect_timeout(std::time::Duration::from_secs(15));
+        if let Some(pem) = &self.client_cert_pem {
+            b = b.identity(reqwest::Identity::from_pem(pem.as_bytes()).context("the client certificate couldn't be read")?);
+        }
+        Ok(b.build()?)
+    }
+}
+
+/// Turns a PKCS#12 (.p12/.pfx) or PEM file into the PEM the client uses.
+pub fn client_cert_to_pem(bytes: &[u8], password: &str) -> Result<String> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        if text.contains("-----BEGIN") {
+            return Ok(text.to_string());
+        }
+    }
+    let ks = p12_keystore::KeyStore::from_pkcs12(bytes, password, p12_keystore::Pkcs12ImportPolicy::Relaxed).context("couldn't open the certificate (wrong password?)")?;
+    let (_, chain) = ks.private_key_chain().context("the file has no private key")?;
+    let mut out = pem::encode(&pem::Pem::new("PRIVATE KEY", chain.key().as_der().to_vec()));
+    for cert in chain.certs() {
+        out.push_str(&pem::encode(&pem::Pem::new("CERTIFICATE", cert.as_der().to_vec())));
+    }
+    Ok(out)
+}
+
 #[derive(Clone)]
 pub struct Client {
     /// The server's API root, e.g. https://photos.example.com/api
@@ -41,11 +90,11 @@ impl std::error::Error for ApiError {}
 
 impl Client {
     pub fn new(base: &str, auth: Option<(AuthType, String)>) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .connect_timeout(std::time::Duration::from_secs(15))
-            .build()?;
-        Ok(Self { base: base.trim_end_matches('/').to_string(), auth, http })
+        Self::with_connection(base, auth, &Connection::default())
+    }
+
+    pub fn with_connection(base: &str, auth: Option<(AuthType, String)>, conn: &Connection) -> Result<Self> {
+        Ok(Self { base: base.trim_end_matches('/').to_string(), auth, http: conn.http()? })
     }
 
     pub fn with_auth(&self, auth: (AuthType, String)) -> Self {
@@ -127,15 +176,36 @@ impl Client {
 
 /// Finds the API root for what someone typed: adds https:// and /api, follows
 /// .well-known/immich (as the official app does) and checks /server/ping.
-pub async fn discover(input: &str) -> Result<String> {
-    let mut s = input.trim().trim_end_matches('/').to_string();
-    if s.is_empty() {
+/// HTTPS didn't work for an address typed without http(s)://; the person may choose
+/// to try it unencrypted (SessionManager.kt: HttpFallbackNeeded).
+#[derive(Debug)]
+pub struct HttpFallbackNeeded {
+    pub http_address: String,
+    pub reason: String,
+}
+impl std::fmt::Display for HttpFallbackNeeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "No secure (HTTPS) connection: {}", self.reason)
+    }
+}
+impl std::error::Error for HttpFallbackNeeded {}
+
+pub async fn discover(input: &str, conn: &Connection) -> Result<String> {
+    let raw = input.trim().trim_end_matches('/').to_string();
+    if raw.is_empty() {
         bail!("Enter your server's address");
     }
-    if !s.starts_with("http://") && !s.starts_with("https://") {
-        s = format!("https://{s}");
+    let explicit = raw.starts_with("http://") || raw.starts_with("https://");
+    let s = if explicit { raw.clone() } else { format!("https://{raw}") };
+    match discover_at(&s, conn).await {
+        Ok(base) => Ok(base),
+        Err(e) if !explicit => Err(HttpFallbackNeeded { http_address: format!("http://{raw}"), reason: format!("{e:#}") }.into()),
+        Err(e) => Err(e),
     }
-    let http = reqwest::Client::builder().user_agent(USER_AGENT).connect_timeout(std::time::Duration::from_secs(15)).build()?;
+}
+
+async fn discover_at(s: &str, conn: &Connection) -> Result<String> {
+    let http = conn.http()?;
     let origin = s.trim_end_matches("/api").to_string();
     // .well-known/immich may point at the API somewhere else.
     if let Ok(r) = http.get(format!("{origin}/.well-known/immich")).send().await {
@@ -155,7 +225,19 @@ pub async fn discover(input: &str) -> Result<String> {
             return Ok(candidate);
         }
     }
-    bail!("Couldn't find an Immich server at {origin}")
+    // Say why: unreachable, a certificate problem, or not an Immich server.
+    match http.get(format!("{origin}/api/server/ping")).send().await {
+        Err(e) => bail!("couldn't reach {origin}: {}", root_cause(&e)),
+        Ok(r) => bail!("{origin} answered, but not as an Immich server (HTTP {})", r.status().as_u16()),
+    }
+}
+
+fn root_cause(e: &dyn std::error::Error) -> String {
+    let mut cur: &dyn std::error::Error = e;
+    while let Some(next) = cur.source() {
+        cur = next;
+    }
+    cur.to_string()
 }
 
 async fn ping(http: &reqwest::Client, api: &str) -> bool {

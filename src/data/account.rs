@@ -18,11 +18,23 @@ pub struct Account {
     pub user_id: String,
     pub name: String,
     pub email: String,
+    #[serde(default)]
+    pub connection: crate::api::Connection,
+    /// The server's address on the home network (e.g. http://192.168.1.10:2283) and
+    /// whether to use it ("Use home address" / "Use public address"). Never switches by itself.
+    #[serde(default)]
+    pub local_server: Option<String>,
+    #[serde(default)]
+    pub use_local: bool,
 }
 
 impl Account {
     pub fn client(&self) -> Result<Client> {
-        Client::new(&self.server, Some((self.auth, self.secret.clone())))
+        let base = match (&self.local_server, self.use_local) {
+            (Some(l), true) => l.as_str(),
+            _ => self.server.as_str(),
+        };
+        Client::with_connection(base, Some((self.auth, self.secret.clone())), &self.connection)
     }
 }
 

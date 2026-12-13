@@ -1,0 +1,40 @@
+// Network tests against Immich's public demo server (run by hand):
+//   cargo test --test signin -- --ignored --nocapture
+#[path = "../src/api/mod.rs"]
+mod api;
+
+async fn demo() -> api::Client {
+    let base = api::discover("demo.immich.app", &Default::default()).await.unwrap();
+    let c = api::Client::new(&base, None).unwrap();
+    let r = c.login("demo@immich.app", "demo").await.unwrap();
+    c.with_auth((api::AuthType::Bearer, r.access_token))
+}
+
+#[tokio::test]
+#[ignore]
+async fn demo_server_sign_in() {
+    for input in ["demo.immich.app", "https://demo.immich.app", "https://demo.immich.app/api", "demo.immich.app/"] {
+        let base = api::discover(input, &Default::default()).await.unwrap_or_else(|e| panic!("discover {input}: {e:#}"));
+        println!("{input} -> {base}");
+    }
+    let c = demo().await;
+    let me = c.me().await.unwrap();
+    println!("signed in as {} <{}>", me.name, me.email);
+}
+
+#[tokio::test]
+#[ignore]
+async fn demo_timeline_with_photos_filters() {
+    let c = demo().await;
+    let q = api::calls::TimelineQuery { visibility: Some("timeline".into()), with_stacked: Some(true), ..Default::default() };
+    let b = c.buckets(&q).await.unwrap();
+    println!("bucket key example: {:?}", b.first().map(|x| &x.time_bucket));
+    match c.bucket(&q, &b[0].time_bucket).await {
+        Ok(a) => println!("bucket ok: {} assets", a.len()),
+        Err(e) => println!("bucket FAILED: {e:#}"),
+    }
+    let raw: serde_json::Value = c.get("/timeline/bucket", &[("timeBucket", b[0].time_bucket.clone()), ("visibility", "timeline".into()), ("withStacked", "true".into())]).await.unwrap();
+    let keys: Vec<_> = raw.as_object().unwrap().keys().cloned().collect();
+    println!("columns: {keys:?}");
+    println!("duration sample: {:?} ratio sample: {:?}", raw["duration"].get(0), raw["ratio"].get(0));
+}
