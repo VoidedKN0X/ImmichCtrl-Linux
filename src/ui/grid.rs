@@ -54,6 +54,7 @@ struct Inner {
     selecting: Cell<bool>,
     selection: Rc<RefCell<BTreeSet<String>>>,
     on_selection: RefCell<Option<Box<dyn Fn(usize)>>>,
+    on_selection_extra: RefCell<Vec<Box<dyn Fn(usize)>>>,
     trash_view: bool,
 }
 
@@ -84,6 +85,7 @@ impl Grid {
             selecting: Cell::new(false),
             selection: selection.clone(),
             on_selection: RefCell::new(None),
+            on_selection_extra: RefCell::new(vec![]),
             trash_view,
         });
 
@@ -168,6 +170,16 @@ impl Grid {
     /// Called with the number selected whenever the selection changes (0 = selection mode ended).
     pub fn on_selection(&self, f: impl Fn(usize) + 'static) {
         self.inner.on_selection.replace(Some(Box::new(f)));
+    }
+
+    /// Another listener for the selection count (album "Remove", the photo picker).
+    pub fn on_selection_extra(&self, f: impl Fn(usize) + 'static) {
+        self.inner.on_selection_extra.borrow_mut().push(Box::new(f));
+    }
+
+    /// Starts in selection mode (the photo picker).
+    pub fn start_selecting(&self) {
+        self.inner.selecting.set(true);
     }
 
     pub fn clear_selection(&self) {
@@ -262,8 +274,12 @@ impl Inner {
     }
 
     fn notify_selection(&self) {
+        let n = if self.selecting.get() { self.selection.borrow().len().max(1) } else { 0 };
         if let Some(f) = self.on_selection.borrow().as_ref() {
-            f(if self.selecting.get() { self.selection.borrow().len().max(1) } else { 0 });
+            f(n);
+        }
+        for f in self.on_selection_extra.borrow().iter() {
+            f(self.selection.borrow().len());
         }
     }
 

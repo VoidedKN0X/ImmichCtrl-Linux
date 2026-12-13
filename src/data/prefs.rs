@@ -8,11 +8,51 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    // Appearance
+    /// "system", "light", "dark" or "black" (as on Android).
+    pub theme: String,
+    /// Use the phone's accent colour instead of the Ctrl violet (Android: dynamic colour).
+    pub system_accent: bool,
+    // Photos
     /// Photos per row in the timeline (2 to 7, pinch to change).
     pub columns: u32,
     /// Group the timeline by "day" or "month".
     pub group_by: String,
-    /// Automatic backup of the folders below.
+    pub show_memories: bool,
+    /// Partners' photos in your timeline.
+    pub with_partners: bool,
+    /// This phone's photos that aren't backed up yet, in the timeline.
+    pub show_local: bool,
+    pub storage_indicator: bool,
+    /// Load the original (full size) in the viewer instead of the preview.
+    pub load_original: bool,
+    pub auto_play_videos: bool,
+    pub loop_videos: bool,
+    pub confirm_delete: bool,
+    /// "ask", "full" or "smaller".
+    pub share_size: String,
+    pub share_strip_location: bool,
+    pub cache_mb: u32,
+    // Library
+    /// "activity", "created", "name", "photos" (newest activity first by default).
+    pub album_sort: String,
+    pub album_grid: bool,
+    // Slideshow
+    pub slide_seconds: u32,
+    pub slide_shuffle: bool,
+    pub slide_loop: bool,
+    // Privacy
+    pub read_only: bool,
+    /// Use without a server: the photos on this phone only.
+    pub phone_only: bool,
+    pub app_lock: bool,
+    /// Lock again after this many seconds away (0 = straight away).
+    pub app_lock_timeout: u32,
+    pub show_maps: bool,
+    // Admin
+    pub admin_alerts: bool,
+    pub admin_disk_percent: u32,
+    // Backup
     pub backup_enabled: bool,
     pub backup_folders: Vec<String>,
     /// Keep running with the window closed and start at login, so backup runs.
@@ -21,9 +61,13 @@ pub struct Prefs {
     pub backup_parallel: u32,
     /// Skip videos larger than this many MB (0 = no limit).
     pub backup_max_video_mb: u64,
-    pub show_maps: bool,
-    /// "system", "light", "dark" or "black" (as on Android).
-    pub theme: String,
+    pub backup_wifi_only: bool,
+    pub backup_charging_only: bool,
+    pub backup_videos_wifi_only: bool,
+    /// Only back up what was taken since this date (ISO date, empty = everything).
+    pub backup_since: String,
+    /// Phone folders become matching Immich albums.
+    pub album_sync: bool,
 }
 
 impl Default for Prefs {
@@ -33,15 +77,43 @@ impl Default for Prefs {
         let videos = gtk::glib::user_special_dir(gtk::glib::UserDirectory::Videos)
             .unwrap_or_else(|| gtk::glib::home_dir().join("Videos"));
         Self {
+            theme: "system".into(),
+            system_accent: false,
             columns: 4,
             group_by: "day".into(),
+            show_memories: true,
+            with_partners: true,
+            show_local: true,
+            storage_indicator: true,
+            load_original: false,
+            auto_play_videos: true,
+            loop_videos: true,
+            confirm_delete: true,
+            share_size: "ask".into(),
+            share_strip_location: true,
+            cache_mb: 1024,
+            album_sort: "activity".into(),
+            album_grid: true,
+            slide_seconds: 5,
+            slide_shuffle: false,
+            slide_loop: true,
+            read_only: false,
+            phone_only: false,
+            app_lock: false,
+            app_lock_timeout: 0,
+            show_maps: true,
+            admin_alerts: true,
+            admin_disk_percent: 90,
             backup_enabled: false,
             backup_folders: vec![pictures.display().to_string(), videos.display().to_string()],
             background: true,
             backup_parallel: 2,
             backup_max_video_mb: 0,
-            show_maps: true,
-            theme: "system".into(),
+            backup_wifi_only: false,
+            backup_charging_only: false,
+            backup_videos_wifi_only: false,
+            backup_since: String::new(),
+            album_sync: false,
         }
     }
 }

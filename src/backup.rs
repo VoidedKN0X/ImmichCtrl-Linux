@@ -272,3 +272,26 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
     }
     Ok(())
 }
+
+/// Uploads one file now (a trimmed video, or something shared with ImmichCtrl).
+pub async fn upload_file(client: &Client, path: &Path) -> Result<()> {
+    let md = tokio::fs::metadata(path).await?;
+    let p2 = path.to_path_buf();
+    let sum = tokio::task::spawn_blocking(move || sha1_file(&p2)).await??;
+    let device_id = format!("immichctrl-linux-{}", glib::host_name());
+    upload(client, &device_id, path, md.len(), md.modified().unwrap_or(std::time::SystemTime::now()), &sum).await
+}
+
+/// Every phone file that's backed up (or found on the server), for "On this device".
+pub fn backed_up_paths() -> std::collections::HashSet<String> {
+    load_db().files.into_keys().collect()
+}
+
+/// The photos and videos in `dir` and its subfolders.
+pub fn media_in(dir: &Path) -> Vec<PathBuf> {
+    let mut v = vec![];
+    scan(dir, &mut v);
+    v.sort();
+    v.reverse();
+    v
+}

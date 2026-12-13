@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Photos and videos that are files on this phone (On this device, offline albums).
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+
+use crate::api::Client;
+use crate::rt;
+use crate::ui::{util, window::Window};
+
+const VIDEO: &[&str] = &["mp4", "mov", "mkv", "webm", "3gp", "avi", "m4v"];
+
+fn is_video(p: &std::path::Path) -> bool {
+    p.extension().map(|e| VIDEO.contains(&e.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)
+}
+
+/// A grid of local files; tap to view, with upload for what isn't backed up.
+pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
+    let flow = gtk::FlowBox::builder().min_children_per_line(3).max_children_per_line(7).selection_mode(gtk::SelectionMode::None).homogeneous(true).column_spacing(2).row_spacing(2).build();
+    let files = Rc::new(files);
+    let backed = crate::backup::backed_up_paths();
+    for (i, f) in files.iter().enumerate().take(2000) {
+        let ov = gtk::Overlay::new();
+        let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(110).build();
+        ov.set_child(Some(&pic));
+        if !backed.contains(&f.display().to_string()) {
+            ov.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text("Not backed up").build());
+        }
+        load_local(&pic, f.clone());
+        let b = gtk::Button::builder().child(&ov).css_classes(["flat", "asset-cell"]).build();
+        let (w, files) = (win.clone(), files.clone());
+        b.connect_clicked(move |_| view(&w, files.clone(), i));
+        flow.append(&b);
+    }
+    let header = adw::HeaderBar::new();
+    let upload = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text("Back up what isn't yet").build();
+    header.pack_end(&upload);
+    {
+        let w = win.clone();
+        upload.connect_clicked(move |_| crate::backup::run_now(&w));
+    }
+    let _ = client;
+    win.push(&util::toolbar_page("On this device", &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build()));
+}
+
+/// A small decoded copy of a local photo (videos show their icon).
+fn load_local(pic: &gtk::Picture, path: PathBuf) {
+    if is_video(&path) {
+        pic.set_paintable(Some(&gtk::IconTheme::for_display(&gdk::Display::default().unwrap()).lookup_icon("video-x-generic-symbolic", &[], 64, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())));
+        return;
+    }
+    let w = pic.downgrade();
+    rt::spawn_local(async move {
+        let px = rt::run(async move {
+            tokio::task::spawn_blocking(move || {
+                let img = image::open(&path).ok()?.thumbnail(256, 256).to_rgba8();
+                Some((img.width(), img.height(), img.into_raw()))
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+        .await;
+        if let (Some((w0, h0, data)), Some(p)) = (px, w.upgrade()) {
+            let tex = gdk::MemoryTexture::new(w0 as i32, h0 as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(data), (w0 * 4) as usize);
+            p.set_paintable(Some(&tex));
+        }
+    });
+}
+
+/// Full-screen view of local files: swipe, zoom by double-tap, videos play.
+fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::SlideLeftRight).build();
+    stack.add_css_class("viewer");
+    let index = Rc::new(std::cell::Cell::new(start));
+    let show = {
+        let (stack, files) = (stack.clone(), files.clone());
+        move |i: usize| {
+            let f = &files[i];
+            let w: gtk::Widget = if is_video(f) {
+                let v = gtk::Video::for_file(Some(&gio::File::for_path(f)));
+                v.set_autoplay(true);
+                v.upcast()
+            } else {
+                gtk::Picture::builder().file(&gio::File::for_path(f)).content_fit(gtk::ContentFit::Contain).build().upcast()
+            };
+            let name = format!("f{i}");
+            stack.add_named(&w, Some(&name));
+            stack.set_visible_child_name(&name);
+        }
+    };
+    show(start);
+    let swipe = gtk::GestureSwipe::new();
+    {
+        let (index, files) = (index.clone(), files.clone());
+        swipe.connect_swipe(move |_, vx, vy| {
+            if vx.abs() < vy.abs() || vx.abs() < 300.0 {
+                return;
+            }
+            let i = index.get();
+            if vx < 0.0 && i + 1 < files.len() {
+                index.set(i + 1);
+                show(i + 1);
+            } else if vx > 0.0 && i > 0 {
+                index.set(i - 1);
+                show(i - 1);
+            }
+        });
+    }
+    stack.add_controller(swipe);
+    win.push(&util::toolbar_page("Photo", &adw::HeaderBar::new(), &stack));
+}

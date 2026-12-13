@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::gio;
 
 use crate::api::calls::TimelineQuery;
 use crate::api::models::Album;
@@ -53,112 +54,242 @@ pub fn open_collection(win: &Window, client: Client, title: &str, query: Timelin
 
 pub fn view(win: &Window) -> gtk::Widget {
     let Some(client) = win.client() else { return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast() };
+    let p = crate::data::prefs::load();
     let page = adw::PreferencesPage::new();
     page.set_margin_bottom(80);
 
-    // Collections, as tiles (FlowBox, two per row on a phone).
+    // Collections as tiles, two per row (LibraryScreen.kt order).
     let tiles = gtk::FlowBox::builder().max_children_per_line(4).min_children_per_line(2).selection_mode(gtk::SelectionMode::None).column_spacing(8).row_spacing(8).homogeneous(true).build();
-    let items: Vec<(&str, &str, TimelineQuery)> = vec![
-        ("Favourites", "starred-symbolic", TimelineQuery { is_favorite: Some(true), ..Default::default() }),
-        ("Archive", "package-x-generic-symbolic", TimelineQuery { visibility: Some("archive".into()), ..Default::default() }),
-        ("Trash", "user-trash-symbolic", TimelineQuery { is_trashed: Some(true), ..Default::default() }),
-        ("Locked folder", "system-lock-screen-symbolic", TimelineQuery { visibility: Some("locked".into()), ..Default::default() }),
+    let q = |f: &dyn Fn(&mut TimelineQuery)| {
+        let mut x = TimelineQuery::default();
+        f(&mut x);
+        x
+    };
+    let entries: Vec<(&str, &str)> = vec![
+        ("Favourites", "starred-symbolic"),
+        ("People", "system-users-symbolic"),
+        ("Places", "mark-location-symbolic"),
+        ("Map", "find-location-symbolic"),
+        ("Videos", "video-x-generic-symbolic"),
+        ("Recently added", "document-open-recent-symbolic"),
+        ("Archive", "package-x-generic-symbolic"),
+        ("Locked folder", "system-lock-screen-symbolic"),
+        ("Shared links", "emblem-shared-symbolic"),
+        ("Partners", "avatar-default-symbolic"),
+        ("Tags", "tag-symbolic"),
+        ("Folders", "folder-symbolic"),
+        ("On this device", "phone-symbolic"),
+        ("Trash", "user-trash-symbolic"),
+        ("Duplicates", "edit-copy-symbolic"),
+        ("Available offline", "folder-download-symbolic"),
     ];
-    for (label, icon, q) in items {
-        let tile = tile(label, icon);
+    for (label, icon) in entries {
+        if label == "Map" && !p.show_maps {
+            continue;
+        }
+        let t = tile(label, icon);
         let (win, client) = (win.clone(), client.clone());
-        let label = label.to_string();
-        tile.connect_clicked(move |_| {
-            if label == "Locked folder" {
-                unlock_then(&win, client.clone(), {
-                    let (win, client, q) = (win.clone(), client.clone(), q.clone());
-                    move || open_collection(&win, client.clone(), "Locked folder", q.clone())
-                });
-            } else {
-                open_collection(&win, client.clone(), &label, q.clone());
-            }
+        let fav = q(&|x| x.is_favorite = Some(true));
+        let arch = q(&|x| x.visibility = Some("archive".into()));
+        let trash = q(&|x| x.is_trashed = Some(true));
+        let locked = q(&|x| x.visibility = Some("locked".into()));
+        let recent = q(&|x| x.order_by = Some("createdAt".into()));
+        t.connect_clicked(move |_| match label {
+            "Favourites" => open_collection(&win, client.clone(), label, fav.clone()),
+            "Archive" => open_collection(&win, client.clone(), label, arch.clone()),
+            "Trash" => open_collection(&win, client.clone(), label, trash.clone()),
+            "Recently added" => open_collection(&win, client.clone(), label, recent.clone()),
+            "Locked folder" => unlock_then(&win, client.clone(), {
+                let (win, client, locked) = (win.clone(), client.clone(), locked.clone());
+                move || open_collection(&win, client.clone(), "Locked folder", locked.clone())
+            }),
+            "People" => crate::ui::collections::people(&win, client.clone()),
+            "Places" => crate::ui::collections::places(&win, client.clone()),
+            "Map" => crate::ui::collections::map(&win, client.clone()),
+            "Videos" => crate::ui::collections::videos(&win, client.clone()),
+            "Shared links" => crate::ui::collections::shared_links(&win, client.clone()),
+            "Partners" => crate::ui::collections::partners(&win, client.clone()),
+            "Tags" => crate::ui::collections::tags(&win, client.clone()),
+            "Folders" => crate::ui::collections::folders(&win, client.clone(), String::new()),
+            "On this device" => crate::ui::collections::on_this_device(&win, client.clone()),
+            "Duplicates" => crate::ui::collections::duplicates(&win, client.clone()),
+            _ => crate::ui::collections::offline(&win, client.clone()),
         });
-        tiles.append(&tile);
-    }
-    {
-        let t = tile("Videos", "video-x-generic-symbolic");
-        let (win, client) = (win.clone(), client.clone());
-        t.connect_clicked(move |_| {
-            let (win, client) = (win.clone(), client.clone());
-            rt::spawn_local(async move {
-                let c = client.clone();
-                match rt::run(async move { c.metadata_search(serde_json::json!({"type": "VIDEO", "size": 500})).await }).await {
-                    Ok(r) => {
-                        let g = Rc::new(grid::Grid::new(&win, client, grid::Source::List(r.items.iter().map(|a| a.to_asset()).collect())));
-                        win.push(&util::toolbar_page("Videos", &adw::HeaderBar::new(), &g.widget));
-                    }
-                    Err(e) => win.toast(&util::humanize(&e)),
-                }
-            });
-        });
-        tiles.append(&t);
-    }
-    {
-        let t = tile("People", "system-users-symbolic");
-        let (win, client) = (win.clone(), client.clone());
-        t.connect_clicked(move |_| {
-            let w = people_strip(&win, client.clone());
-            win.push(&util::toolbar_page("People", &adw::HeaderBar::new(), &w));
-        });
-        tiles.append(&t);
-    }
-    #[cfg(feature = "maps")]
-    if crate::data::prefs::load().show_maps {
-        let t = tile("Map", "mark-location-symbolic");
-        let (win, client) = (win.clone(), client.clone());
-        t.connect_clicked(move |_| crate::ui::library::map_page(&win, client.clone()));
         tiles.append(&t);
     }
     let tg = adw::PreferencesGroup::new();
     tg.add(&tiles);
     page.add(&tg);
 
-    // Albums.
+    // Albums: find, sort, grid or list; then the ones shared with you.
     let albums = adw::PreferencesGroup::builder().title("Albums").build();
+    let header_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New album").css_classes(["flat"]).build();
-    albums.set_header_suffix(Some(&new));
+    let sort_menu = gio::Menu::new();
+    for (key, name) in ALBUM_SORTS {
+        sort_menu.append(Some(name), Some(&format!("albums.sort::{key}")));
+    }
+    let sort = gtk::MenuButton::builder().icon_name("view-sort-descending-symbolic").tooltip_text("Sort albums").menu_model(&sort_menu).css_classes(["flat"]).build();
+    let layout = gtk::Button::builder().icon_name(if p.album_grid { "view-list-symbolic" } else { "view-grid-symbolic" }).tooltip_text("Grid or list").css_classes(["flat"]).build();
+    header_box.append(&layout);
+    header_box.append(&sort);
+    header_box.append(&new);
+    albums.set_header_suffix(Some(&header_box));
+    let find = gtk::SearchEntry::builder().placeholder_text("Find an album").build();
+    let holder = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    holder.append(&find);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    holder.append(&content);
+    albums.add(&holder);
     page.add(&albums);
+    let shared = adw::PreferencesGroup::builder().title("Shared with me").build();
+    let shared_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    shared.add(&shared_content);
+    page.add(&shared);
+
+    let all: Rc<std::cell::RefCell<Vec<Album>>> = Default::default();
+    let me = win.account().map(|a| a.user_id).unwrap_or_default();
+    let render: Rc<dyn Fn()> = Rc::new({
+        let (win, client, all, content, shared_content, find, shared, me) = (win.clone(), client.clone(), all.clone(), content.clone(), shared_content.clone(), find.clone(), shared.clone(), me.clone());
+        move || {
+            let p = crate::data::prefs::load();
+            let needle = find.text().to_lowercase();
+            let mut list: Vec<Album> = all.borrow().iter().filter(|a| needle.is_empty() || a.album_name.to_lowercase().contains(&needle)).cloned().collect();
+            sort_albums(&mut list, &p.album_sort);
+            let (mine, others): (Vec<Album>, Vec<Album>) = list.into_iter().partition(|a| a.owner_id == me || a.owner_id.is_empty());
+            for (target, items) in [(&content, mine), (&shared_content, others)] {
+                while let Some(c) = target.first_child() {
+                    target.remove(&c);
+                }
+                if p.album_grid {
+                    let flow = gtk::FlowBox::builder().min_children_per_line(2).max_children_per_line(5).selection_mode(gtk::SelectionMode::None).homogeneous(true).column_spacing(8).row_spacing(8).build();
+                    for a in items {
+                        flow.append(&album_card(&win, &client, a));
+                    }
+                    target.append(&flow);
+                } else {
+                    let lb = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
+                    for a in items {
+                        lb.append(&album_row(&win, &client, a));
+                    }
+                    target.append(&lb);
+                }
+            }
+            shared.set_visible(shared_content.first_child().and_then(|c| c.first_child()).is_some());
+        }
+    });
+    let reload: Rc<dyn Fn()> = Rc::new({
+        let (win, client, all, render) = (win.clone(), client.clone(), all.clone(), render.clone());
+        move || {
+            let (win, client, all, render) = (win.clone(), client.clone(), all.clone(), render.clone());
+            rt::spawn_local(async move {
+                let c = client.clone();
+                match rt::run(async move { c.albums(None).await }).await {
+                    Ok(list) => {
+                        all.replace(list);
+                        render();
+                    }
+                    Err(e) => win.toast(&util::humanize(&e)),
+                }
+            });
+        }
+    });
+    reload();
     {
-        let (win, client, albums) = (win.clone(), client.clone(), albums.clone());
+        let render = render.clone();
+        find.connect_search_changed(move |_| render());
+    }
+    {
+        let render = render.clone();
+        layout.connect_clicked(move |b| {
+            let mut p = crate::data::prefs::load();
+            p.album_grid = !p.album_grid;
+            crate::data::prefs::save(&p);
+            b.set_icon_name(if p.album_grid { "view-list-symbolic" } else { "view-grid-symbolic" });
+            render();
+        });
+    }
+    let group = gio::SimpleActionGroup::new();
+    let sort_action = gio::SimpleAction::new("sort", Some(gtk::glib::VariantTy::STRING));
+    {
+        let render = render.clone();
+        sort_action.connect_activate(move |_, v| {
+            let mut p = crate::data::prefs::load();
+            p.album_sort = v.and_then(|v| v.str().map(str::to_owned)).unwrap_or_else(|| "activity".into());
+            crate::data::prefs::save(&p);
+            render();
+        });
+    }
+    group.add_action(&sort_action);
+    page.insert_action_group("albums", Some(&group));
+    {
+        let (win, client, reload) = (win.clone(), client.clone(), reload.clone());
         new.connect_clicked(move |_| {
-            let (win2, client, albums) = (win.clone(), client.clone(), albums.clone());
+            let (win2, client, reload) = (win.clone(), client.clone(), reload.clone());
             ask_name(&win, "New album", move |name| {
-                let win = win2.clone();
-                let (win, client, albums) = (win.clone(), client.clone(), albums.clone());
+                let (win, client, reload) = (win2.clone(), client.clone(), reload.clone());
                 rt::spawn_local(async move {
                     let c = client.clone();
                     match rt::run(async move { c.create_album(&name, &[]).await }).await {
-                        Ok(a) => albums.add(&album_row(&win, &client, a)),
+                        Ok(_) => reload(),
                         Err(e) => win.toast(&util::humanize(&e)),
                     }
                 });
             });
         });
     }
-    {
-        let (win, client) = (win.clone(), client.clone());
-        rt::spawn_local(async move {
-            let c = client.clone();
-            match rt::run(async move { c.albums(None).await }).await {
-                Ok(mut list) => {
-                    list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-                    if list.is_empty() {
-                        albums.set_description(Some("No albums yet. Tap + to make one."));
-                    }
-                    for a in list {
-                        albums.add(&album_row(&win, &client, a));
-                    }
-                }
-                Err(e) => win.toast(&util::humanize(&e)),
+    RELOAD_ALBUMS.with(|r| r.replace(Some(reload)));
+    page.upcast()
+}
+
+thread_local! {
+    pub static RELOAD_ALBUMS: std::cell::RefCell<Option<Rc<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn reload_albums() {
+    if let Some(r) = RELOAD_ALBUMS.with(|r| r.borrow().clone()) {
+        r();
+    }
+}
+
+pub const ALBUM_SORTS: [(&str, &str); 6] = [
+    ("activity", "Recent activity"),
+    ("name", "Name"),
+    ("created", "Date created"),
+    ("newest", "Newest photo"),
+    ("oldest", "Oldest photo"),
+    ("count", "Most items"),
+];
+
+fn sort_albums(list: &mut [Album], how: &str) {
+    match how {
+        "name" => list.sort_by_key(|a| a.album_name.to_lowercase()),
+        "created" => list.sort_by(|a, b| b.created_at.cmp(&a.created_at)),
+        "newest" => list.sort_by(|a, b| b.end_date.cmp(&a.end_date)),
+        "oldest" => list.sort_by(|a, b| a.start_date.cmp(&b.start_date)),
+        "count" => list.sort_by(|a, b| b.asset_count.cmp(&a.asset_count)),
+        _ => list.sort_by(|a, b| b.last_modified_asset_timestamp.clone().unwrap_or(b.updated_at.clone()).cmp(&a.last_modified_asset_timestamp.clone().unwrap_or(a.updated_at.clone()))),
+    }
+}
+
+fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(150).css_classes(["album-cover"]).overflow(gtk::Overflow::Hidden).build();
+    if let Some(id) = &a.album_thumbnail_asset_id {
+        let p = pic.downgrade();
+        thumbs::load(client, id, thumbs::Size::Thumb, move |t| {
+            if let (Some(p), Some(t)) = (p.upgrade(), t) {
+                p.set_paintable(Some(&t));
             }
         });
     }
-    page.upcast()
+    col.append(&pic);
+    col.append(&gtk::Label::builder().label(&a.album_name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build());
+    col.append(&gtk::Label::builder().label(format!("{} items{}", a.asset_count, if a.shared { " · Shared" } else { "" })).xalign(0.0).css_classes(["dim-label", "caption"]).build());
+    let b = gtk::Button::builder().child(&col).css_classes(["flat"]).build();
+    let (win, client) = (win.clone(), client.clone());
+    b.connect_clicked(move |_| crate::ui::album::open(&win, client.clone(), a.id.clone(), a.album_name.clone()));
+    b.upcast()
 }
 
 fn tile(label: &str, icon: &str) -> gtk::Button {
@@ -186,9 +317,7 @@ fn album_row(win: &Window, client: &Client, a: Album) -> adw::ActionRow {
     let frame = gtk::Frame::builder().child(&pic).css_classes(["album-thumb"]).valign(gtk::Align::Center).overflow(gtk::Overflow::Hidden).build();
     row.add_prefix(&frame);
     let (win, client) = (win.clone(), client.clone());
-    row.connect_activated(move |_| {
-        open_collection(&win, client.clone(), &a.album_name, TimelineQuery { album_id: Some(a.id.clone()), ..Default::default() });
-    });
+    row.connect_activated(move |_| crate::ui::album::open(&win, client.clone(), a.id.clone(), a.album_name.clone()));
     row
 }
 
@@ -305,7 +434,7 @@ pub fn ask_name(win: &Window, title: &str, then: impl Fn(String) + 'static) {
 }
 
 /// The locked folder needs the PIN set on the server (auth/session/unlock).
-fn unlock_then(win: &Window, client: Client, then: impl Fn() + 'static) {
+pub fn unlock_then(win: &Window, client: Client, then: impl Fn() + 'static) {
     let entry = gtk::Entry::builder().placeholder_text("PIN").activates_default(true).visibility(false).input_purpose(gtk::InputPurpose::Pin).build();
     let d = adw::AlertDialog::new(Some("Locked folder"), Some("Enter your PIN to open the locked folder."));
     d.set_extra_child(Some(&entry));
@@ -330,41 +459,3 @@ fn unlock_then(win: &Window, client: Client, then: impl Fn() + 'static) {
     d.present(Some(win.widget()));
 }
 
-#[cfg(feature = "maps")]
-pub fn map_page(win: &Window, client: Client) {
-    use shumate::prelude::*;
-    let registry = shumate::MapSourceRegistry::with_defaults();
-    let source = registry.by_id(shumate::MAP_SOURCE_OSM_MAPNIK).expect("OSM source");
-    let map = shumate::SimpleMap::new();
-    map.set_map_source(Some(&source));
-    let layer = shumate::MarkerLayer::new(&map.viewport().unwrap());
-    map.add_overlay_layer(&layer);
-    if let Some(vp) = map.viewport() {
-        vp.set_zoom_level(3.0);
-    }
-    win.push(&util::toolbar_page("Map", &adw::HeaderBar::new(), &map));
-    let (win, map2) = (win.clone(), map.clone());
-    rt::spawn_local(async move {
-        let c = client.clone();
-        let Ok(markers) = rt::run(async move { c.map_markers().await }).await else { return };
-        let mut first = true;
-        for m in markers.into_iter().take(3000) {
-            let dot = gtk::Button::builder().css_classes(["map-dot"]).build();
-            let marker = shumate::Marker::new();
-            marker.set_child(Some(&dot));
-            marker.set_location(m.lat, m.lon);
-            if first {
-                if let Some(map) = map2.map() {
-                    map.center_on(m.lat, m.lon);
-                }
-                first = false;
-            }
-            let (win, client, id) = (win.clone(), client.clone(), m.id.clone());
-            dot.connect_clicked(move |_| {
-                let a = crate::api::models::Asset { id: id.clone(), is_image: true, is_favorite: false, duration: None, created: String::new() };
-                crate::ui::viewer::open(&win, client.clone(), vec![a], 0, false);
-            });
-            layer.add_marker(&marker);
-        }
-    });
-}

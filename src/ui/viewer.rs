@@ -14,6 +14,10 @@ use crate::data::thumbs;
 use crate::rt;
 use crate::ui::{util, window::Window};
 
+thread_local! {
+    static LIVE: std::cell::RefCell<Option<gtk::Button>> = const { std::cell::RefCell::new(None) };
+}
+
 struct State {
     win: Window,
     client: Client,
@@ -49,6 +53,7 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
         detail: RefCell::new(None),
     });
 
+    let read_only = crate::data::prefs::load().read_only;
     // The floating glass island with the actions.
     let island = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     island.add_css_class("ctrl-island");
@@ -60,19 +65,44 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     let delete = mk(if trash { "edit-undo-symbolic" } else { "user-trash-symbolic" }, if trash { "Restore" } else { "Move to trash" });
     let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").css_classes(["flat", "circular"]).build();
     island.append(&share);
-    if !trash {
+    if !trash && !read_only {
         island.append(&fav);
     }
     island.append(&info);
-    island.append(&delete);
+    if !read_only {
+        island.append(&delete);
+    }
     if !trash {
         island.append(&more);
     }
     let menu = gio::Menu::new();
-    menu.append(Some("Add to album"), Some("viewer.album"));
-    menu.append(Some("Archive"), Some("viewer.archive"));
-    menu.append(Some("Download original"), Some("viewer.download"));
+    let view_section = gio::Menu::new();
+    view_section.append(Some("Slideshow"), Some("viewer.slideshow"));
+    view_section.append(Some("Copy text"), Some("viewer.ocr"));
+    view_section.append(Some("People in this photo"), Some("viewer.faces"));
+    view_section.append(Some("Stack"), Some("viewer.stack"));
+    menu.append_section(None, &view_section);
+    if !read_only {
+        let change = gio::Menu::new();
+        change.append(Some("Edit"), Some("viewer.edit"));
+        change.append(Some("Trim video"), Some("viewer.trim"));
+        change.append(Some("Change date and time"), Some("viewer.date"));
+        change.append(Some("Change location"), Some("viewer.location"));
+        change.append(Some("Add to album"), Some("viewer.album"));
+        change.append(Some("Archive"), Some("viewer.archive"));
+        menu.append_section(None, &change);
+    }
+    let share_section = gio::Menu::new();
+    share_section.append(Some("Share a link"), Some("viewer.link"));
+    share_section.append(Some("Download original"), Some("viewer.download"));
+    menu.append_section(None, &share_section);
     more.set_menu_model(Some(&menu));
+    // Live photos: hold LIVE to play the moving part.
+    let live = gtk::Button::builder().label("LIVE").css_classes(["flat", "pill", "live-badge"]).visible(false).build();
+    {
+        let st_live = live.clone();
+        LIVE.with(|l| l.replace(Some(st_live)));
+    }
 
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stage));
@@ -111,9 +141,13 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     }
     overlay.add_controller(keys);
 
+    header.pack_end(&live);
     let page = util::toolbar_page("Photo", &header, &overlay);
     let actions = gio::SimpleActionGroup::new();
-    for (name, what) in [("album", "album"), ("archive", "archive"), ("download", "download")] {
+    for (name, what) in [
+        ("album", "album"), ("archive", "archive"), ("download", "download"), ("slideshow", "slideshow"), ("ocr", "ocr"),
+        ("faces", "faces"), ("stack", "stack"), ("edit", "edit"), ("trim", "trim"), ("date", "date"), ("location", "location"), ("link", "link"),
+    ] {
         let a = gio::SimpleAction::new(name, None);
         let st = st.clone();
         a.connect_activate(move |_, _| st.action(what));
@@ -134,7 +168,19 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     }
     {
         let st = st.clone();
-        share.connect_clicked(move |_| st.action("save"));
+        share.connect_clicked(move |_| {
+            if let Some(a) = st.current() {
+                crate::ui::viewer_extra::share(&st.win, st.client.clone(), a);
+            }
+        });
+    }
+    {
+        let st = st.clone();
+        let press = gtk::GestureLongPress::new();
+        let st2 = st.clone();
+        press.connect_pressed(move |_, _, _| st2.play_live());
+        live.add_controller(press);
+        live.connect_clicked(move |_| st.play_live());
     }
     win.push(&page);
     st.show(index, gtk::StackTransitionType::None);
@@ -153,6 +199,20 @@ impl State {
         self.title.set_subtitle(&format!("{} of {}", i + 1, self.assets.borrow().len()));
         self.set_fav(a.is_favorite);
         self.detail.replace(None);
+        LIVE.with(|l| l.borrow().as_ref().map(|b| b.set_visible(false)));
+        // The full details (size, stack, live photo) for the menu actions.
+        {
+            let (st, client, id) = (self.clone(), self.client.clone(), a.id.clone());
+            rt::spawn_local(async move {
+                let id2 = id.clone();
+                if let Ok(d) = rt::run(async move { client.asset(&id2).await }).await {
+                    if st.current().is_some_and(|c| c.id == id) {
+                        LIVE.with(|l| l.borrow().as_ref().map(|b| b.set_visible(d.live_photo_video_id.is_some())));
+                        st.detail.replace(Some(d));
+                    }
+                }
+            });
+        }
         let child = if a.is_image { self.photo(&a) } else { self.video(&a) };
         let name = format!("a{i}-{}", a.id);
         self.stage.add_named(&child, Some(&name));
@@ -271,7 +331,9 @@ impl State {
             match res {
                 Ok(()) => {
                     let video = gtk::Video::for_filename(Some(&path));
-                    video.set_autoplay(true);
+                    let p = crate::data::prefs::load();
+                    video.set_autoplay(p.auto_play_videos);
+                    video.set_loop(p.loop_videos);
                     stack2.add_named(&video, Some("video"));
                     stack2.set_visible_child_name("video");
                 }
@@ -284,6 +346,61 @@ impl State {
     fn action(self: &Rc<Self>, what: &'static str) {
         let Some(a) = self.current() else { return };
         let ids = vec![a.id.clone()];
+        let detail = self.detail.borrow().clone();
+        let refresh = {
+            let st = self.clone();
+            move || st.show(st.index.get(), gtk::StackTransitionType::None)
+        };
+        match what {
+            "slideshow" => return crate::ui::viewer_extra::slideshow(&self.win, self.client.clone(), self.assets.borrow().clone(), self.index.get()),
+            "ocr" => return crate::ui::viewer_extra::copy_text(&self.win, self.client.clone(), a.id.clone()),
+            "faces" => return crate::ui::viewer_extra::faces(&self.win, self.client.clone(), a.id.clone(), refresh),
+            "link" => return crate::ui::viewer_extra::shared_link_dialog(&self.win, self.client.clone(), None, Some(ids)),
+            "date" => {
+                let when = detail.as_ref().map(|d| d.file_created_at.clone()).unwrap_or_else(|| a.created.clone());
+                return crate::ui::viewer_extra::change_date(&self.win, self.client.clone(), ids, &when, refresh);
+            }
+            "location" => return crate::ui::viewer_extra::change_location(&self.win, self.client.clone(), ids, refresh),
+            "stack" => {
+                match detail.and_then(|d| d.stack) {
+                    Some(s) => crate::ui::viewer_extra::open_stack(&self.win, self.client.clone(), s.id),
+                    None => self.win.toast("This photo isn't in a stack"),
+                }
+                return;
+            }
+            "edit" => {
+                if !a.is_image {
+                    return self.win.toast("Videos can be trimmed, not edited");
+                }
+                let (w, h) = detail.as_ref().map(|d| {
+                    let e = d.exif_info.clone().unwrap_or_default();
+                    (e.exif_image_width.map(|x| x as f64).or(d.width).unwrap_or(0.0), e.exif_image_height.map(|x| x as f64).or(d.height).unwrap_or(0.0))
+                }).unwrap_or((0.0, 0.0));
+                return crate::ui::viewer_extra::editor(&self.win, self.client.clone(), a.clone(), w, h, refresh);
+            }
+            "trim" => {
+                if a.is_image {
+                    return self.win.toast("Only videos can be trimmed");
+                }
+                let secs = a.duration.as_deref().map(parse_duration).unwrap_or(0.0);
+                return crate::ui::viewer_extra::trim(&self.win, self.client.clone(), a.clone(), secs);
+            }
+            "delete" if crate::data::prefs::load().confirm_delete && !CONFIRMED.with(|c| c.replace(false)) => {
+                let d = adw::AlertDialog::new(Some("Move to the trash?"), Some("You can restore it from the trash."));
+                d.add_responses(&[("cancel", "Cancel"), ("ok", "Move to trash")]);
+                d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
+                let st = self.clone();
+                d.connect_response(None, move |_, r| {
+                    if r == "ok" {
+                        CONFIRMED.with(|c| c.set(true));
+                        st.action("delete");
+                    }
+                });
+                d.present(Some(self.win.widget()));
+                return;
+            }
+            _ => {}
+        }
         if what == "album" {
             crate::ui::library::pick_album(&self.win, self.client.clone(), ids, || {});
             return;
@@ -334,6 +451,17 @@ impl State {
                 }
             }
         });
+    }
+
+    /// Plays the moving part of a live photo over the still.
+    fn play_live(self: &Rc<Self>) {
+        let Some(vid) = self.detail.borrow().as_ref().and_then(|d| d.live_photo_video_id.clone()) else { return };
+        let a = Asset { id: vid, is_image: false, is_favorite: false, duration: None, created: String::new() };
+        let child = self.video(&a);
+        let name = format!("live-{}", a.id);
+        self.stage.add_named(&child, Some(&name));
+        self.stage.set_transition_type(gtk::StackTransitionType::Crossfade);
+        self.stage.set_visible_child_name(&name);
     }
 
     /// Saves the original into Downloads (the Linux stand-in for Android's share sheet).
@@ -412,5 +540,20 @@ impl State {
             dialog.present(Some(st.win.widget()));
             st.detail.replace(Some(d));
         });
+    }
+}
+
+thread_local! {
+    static CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// "0:01:23.456" → seconds.
+fn parse_duration(d: &str) -> f64 {
+    let p: Vec<f64> = d.split(':').filter_map(|x| x.parse().ok()).collect();
+    match p.len() {
+        3 => p[0] * 3600.0 + p[1] * 60.0 + p[2],
+        2 => p[0] * 60.0 + p[1],
+        1 => p[0],
+        _ => 0.0,
     }
 }

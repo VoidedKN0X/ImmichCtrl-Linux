@@ -19,6 +19,9 @@ pub struct TimelineQuery {
     pub visibility: Option<String>,
     pub with_partners: Option<bool>,
     pub with_stacked: Option<bool>,
+    /// "createdAt" sorts by upload date (Immich 3); None means date taken.
+    pub order_by: Option<String>,
+    pub user_id: Option<String>,
 }
 
 impl TimelineQuery {
@@ -33,6 +36,8 @@ impl TimelineQuery {
         put("personId", &self.person_id);
         put("tagId", &self.tag_id);
         put("visibility", &self.visibility);
+        put("orderBy", &self.order_by);
+        put("userId", &self.user_id);
         for (k, b) in [("isFavorite", self.is_favorite), ("isTrashed", self.is_trashed), ("withPartners", self.with_partners), ("withStacked", self.with_stacked)] {
             if let Some(b) = b {
                 v.push((k, b.to_string()));
@@ -139,4 +144,198 @@ impl Client {
     pub async fn unlock_session(&self, pin: &str) -> Result<()> {
         self.send_unit(Method::POST, "/auth/session/unlock", Some(&json!({"pinCode": pin}))).await
     }
+}
+
+impl Client {
+    pub async fn ocr(&self, id: &str) -> Result<Vec<OcrBox>> {
+        self.get(&format!("/assets/{id}/ocr"), &[]).await
+    }
+    pub async fn faces(&self, asset: &str) -> Result<Vec<Face>> {
+        self.get("/faces", &[("id", asset.to_string())]).await
+    }
+    pub async fn reassign_face(&self, face: &str, person: &str) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/faces/{face}"), Some(&json!({"id": person}))).await
+    }
+    pub async fn create_person(&self, name: &str) -> Result<Person> {
+        self.send(Method::POST, "/people", &json!({"name": name})).await
+    }
+    pub async fn update_person(&self, id: &str, fields: Value) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/people/{id}"), Some(&fields)).await
+    }
+    pub async fn merge_people(&self, into: &str, ids: &[String]) -> Result<()> {
+        self.send_unit(Method::POST, &format!("/people/{into}/merge"), Some(&json!({"ids": ids}))).await
+    }
+    pub async fn stack(&self, id: &str) -> Result<Stack> {
+        self.get(&format!("/stacks/{id}"), &[]).await
+    }
+    pub async fn create_stack(&self, ids: &[String]) -> Result<Stack> {
+        self.send(Method::POST, "/stacks", &json!({"assetIds": ids})).await
+    }
+    pub async fn set_stack_primary(&self, id: &str, asset: &str) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/stacks/{id}"), Some(&json!({"primaryAssetId": asset}))).await
+    }
+    pub async fn delete_stack(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/stacks/{id}"), None).await
+    }
+    pub async fn edits(&self, id: &str) -> Result<Edits> {
+        self.get(&format!("/assets/{id}/edits"), &[]).await
+    }
+    pub async fn set_edits(&self, id: &str, edits: &[Edit]) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/assets/{id}/edits"), Some(&json!({"edits": edits}))).await
+    }
+    pub async fn revert_edits(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/assets/{id}/edits"), None).await
+    }
+    pub async fn shared_links(&self) -> Result<Vec<SharedLink>> {
+        self.get("/shared-links", &[]).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_shared_link(&self, album: Option<&str>, assets: Option<&[String]>, description: Option<&str>, expires_at: Option<&str>, allow_download: bool, allow_upload: bool, show_metadata: bool, password: Option<&str>) -> Result<SharedLink> {
+        let mut body = json!({
+            "type": if album.is_some() { "ALBUM" } else { "INDIVIDUAL" },
+            "allowDownload": allow_download,
+            "allowUpload": allow_upload && album.is_some(),
+            "showMetadata": show_metadata,
+        });
+        if let Some(a) = album { body["albumId"] = json!(a); }
+        if let Some(a) = assets { body["assetIds"] = json!(a); }
+        if let Some(d) = description.filter(|d| !d.is_empty()) { body["description"] = json!(d); }
+        if let Some(e) = expires_at { body["expiresAt"] = json!(e); }
+        if let Some(p) = password.filter(|p| !p.is_empty()) { body["password"] = json!(p); }
+        self.send(Method::POST, "/shared-links", &body).await
+    }
+    pub async fn update_shared_link(&self, id: &str, fields: Value) -> Result<()> {
+        self.send_unit(Method::PATCH, &format!("/shared-links/{id}"), Some(&fields)).await
+    }
+    pub async fn delete_shared_link(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/shared-links/{id}"), None).await
+    }
+    pub async fn album_full(&self, id: &str) -> Result<AlbumFull> {
+        self.get(&format!("/albums/{id}"), &[("withoutAssets", "true".into())]).await
+    }
+    pub async fn update_album(&self, id: &str, fields: Value) -> Result<()> {
+        self.send_unit(Method::PATCH, &format!("/albums/{id}"), Some(&fields)).await
+    }
+    pub async fn users(&self) -> Result<Vec<User>> {
+        self.get("/users", &[]).await
+    }
+    pub async fn add_album_users(&self, id: &str, users: &[String], role: &str) -> Result<()> {
+        let list: Vec<Value> = users.iter().map(|u| json!({"userId": u, "role": role})).collect();
+        self.send_unit(Method::PUT, &format!("/albums/{id}/users"), Some(&json!({"albumUsers": list}))).await
+    }
+    pub async fn remove_album_user(&self, id: &str, user: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/albums/{id}/user/{user}"), None).await
+    }
+    pub async fn activities(&self, album: &str, asset: Option<&str>) -> Result<Vec<Activity>> {
+        let mut q = vec![("albumId", album.to_string())];
+        if let Some(a) = asset { q.push(("assetId", a.to_string())); }
+        self.get("/activities", &q).await
+    }
+    pub async fn add_activity(&self, album: &str, asset: Option<&str>, comment: Option<&str>) -> Result<Activity> {
+        let mut body = json!({"albumId": album, "type": if comment.is_some() { "comment" } else { "like" }});
+        if let Some(a) = asset { body["assetId"] = json!(a); }
+        if let Some(c) = comment { body["comment"] = json!(c); }
+        self.send(Method::POST, "/activities", &body).await
+    }
+    pub async fn delete_activity(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/activities/{id}"), None).await
+    }
+    pub async fn duplicates(&self) -> Result<Vec<DuplicateGroup>> {
+        self.get("/duplicates", &[]).await
+    }
+    pub async fn partners(&self, direction: &str) -> Result<Vec<Partner>> {
+        self.get("/partners", &[("direction", direction.to_string())]).await
+    }
+    pub async fn update_partner(&self, id: &str, in_timeline: bool) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/partners/{id}"), Some(&json!({"inTimeline": in_timeline}))).await
+    }
+    pub async fn tags(&self) -> Result<Vec<Tag>> {
+        self.get("/tags", &[]).await
+    }
+    pub async fn tag_assets(&self, tags: &[String], ids: &[String]) -> Result<()> {
+        self.send_unit(Method::PUT, "/tags/assets", Some(&json!({"tagIds": tags, "assetIds": ids}))).await
+    }
+    pub async fn create_tag(&self, name: &str) -> Result<Tag> {
+        self.send(Method::POST, "/tags", &json!({"name": name})).await
+    }
+    pub async fn folder_paths(&self) -> Result<Vec<String>> {
+        self.get("/view/folder/unique-paths", &[]).await
+    }
+    pub async fn folder_assets(&self, path: &str) -> Result<Vec<AssetDto>> {
+        self.get("/view/folder", &[("path", path.to_string())]).await
+    }
+    pub async fn places(&self, name: &str) -> Result<Vec<Place>> {
+        self.get("/search/places", &[("name", name.to_string())]).await
+    }
+    pub async fn suggestions(&self, kind: &str) -> Result<Vec<String>> {
+        self.get("/search/suggestions", &[("type", kind.to_string())]).await
+    }
+    pub async fn random(&self, count: u32) -> Result<Vec<AssetDto>> {
+        self.send(Method::POST, "/search/random", &json!({"size": count})).await
+    }
+    pub async fn sessions(&self) -> Result<Vec<Session>> {
+        self.get("/sessions", &[]).await
+    }
+    pub async fn delete_session(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/sessions/{id}"), None).await
+    }
+    pub async fn delete_other_sessions(&self) -> Result<()> {
+        self.send_unit(Method::DELETE, "/sessions", None).await
+    }
+    pub async fn api_keys(&self) -> Result<Vec<ApiKey>> {
+        self.get("/api-keys", &[]).await
+    }
+    pub async fn create_api_key(&self, name: &str, permissions: &[String]) -> Result<ApiKeyCreated> {
+        self.send(Method::POST, "/api-keys", &json!({"name": name, "permissions": permissions})).await
+    }
+    pub async fn rename_api_key(&self, id: &str, name: &str) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/api-keys/{id}"), Some(&json!({"name": name}))).await
+    }
+    pub async fn delete_api_key(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/api-keys/{id}"), None).await
+    }
+    pub async fn notifications(&self) -> Result<Vec<Notification>> {
+        self.get("/notifications", &[]).await
+    }
+    pub async fn mark_notifications_read(&self, ids: &[String]) -> Result<()> {
+        self.send_unit(Method::PUT, "/notifications", Some(&json!({"ids": ids, "readAt": now_iso()}))).await
+    }
+    pub async fn delete_notifications(&self, ids: &[String]) -> Result<()> {
+        self.send_unit(Method::DELETE, "/notifications", Some(&json!({"ids": ids}))).await
+    }
+    pub async fn server_stats(&self) -> Result<ServerStats> {
+        self.get("/server/statistics", &[]).await
+    }
+    pub async fn version_check(&self) -> Result<VersionCheck> {
+        self.get("/server/version-check", &[]).await
+    }
+    pub async fn queues(&self) -> Result<Vec<Queue>> {
+        self.get("/queues", &[]).await
+    }
+    pub async fn queue_command(&self, name: &str, command: &str, force: bool) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/jobs/{name}"), Some(&json!({"command": command, "force": force}))).await
+    }
+    pub async fn change_password(&self, old: &str, new: &str) -> Result<()> {
+        self.send_unit(Method::POST, "/auth/change-password", Some(&json!({"password": old, "newPassword": new}))).await
+    }
+    pub async fn update_me(&self, name: &str) -> Result<()> {
+        self.send_unit(Method::PUT, "/users/me", Some(&json!({"name": name}))).await
+    }
+    pub async fn set_profile_image(&self, bytes: Vec<u8>, name: &str) -> Result<()> {
+        let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let resp = self.request(Method::POST, "/users/profile-image").multipart(form).send().await?;
+        anyhow::ensure!(resp.status().is_success(), "upload failed ({})", resp.status());
+        Ok(())
+    }
+    pub async fn setup_pin(&self, pin: &str) -> Result<()> {
+        self.send_unit(Method::POST, "/auth/pin-code", Some(&json!({"pinCode": pin}))).await
+    }
+    pub async fn auth_status(&self) -> Result<Value> {
+        self.get("/auth/status", &[]).await
+    }
+}
+
+pub fn now_iso() -> String {
+    gtk::glib::DateTime::now_utc().ok().and_then(|d| d.format_iso8601().ok()).map(|s| s.to_string()).unwrap_or_default()
 }

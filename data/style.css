@@ -34,3 +34,4 @@ entry, .entry { border-radius: 14px; }
 .ctrl-tile { padding: 14px; border-radius: 22px; }
 .album-thumb { border-radius: 14px; }
 .map-dot { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; background: var(--accent-bg-color); border: 2px solid white; }
+.live-badge { font-weight: 800; font-size: 0.8em; padding: 2px 10px; background: alpha(white, 0.15); color: white; }

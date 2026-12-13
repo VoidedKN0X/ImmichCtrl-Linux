@@ -154,6 +154,13 @@ pub struct AssetDto {
     pub exif_info: Option<Exif>,
     pub people: Option<Vec<PersonRef>>,
     pub owner_id: String,
+    pub stack: Option<StackRef>,
+    pub is_edited: bool,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub checksum: String,
+    pub file_modified_at: String,
+    pub created_at: String,
 }
 
 impl AssetDto {
@@ -180,6 +187,9 @@ pub struct Album {
     pub start_date: Option<String>,
     pub end_date: Option<String>,
     pub updated_at: String,
+    pub created_at: String,
+    pub last_modified_asset_timestamp: Option<String>,
+    pub owner_id: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -249,4 +259,224 @@ pub struct BulkCheckResult {
 #[serde(rename_all = "camelCase", default)]
 pub struct BulkCheck {
     pub results: Vec<BulkCheckResult>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StackRef {
+    pub id: String,
+    pub primary_asset_id: String,
+    pub asset_count: usize,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Stack {
+    pub id: String,
+    pub primary_asset_id: String,
+    pub assets: Vec<AssetDto>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Face {
+    pub id: String,
+    pub bounding_box_x1: i64,
+    pub bounding_box_y1: i64,
+    pub bounding_box_x2: i64,
+    pub bounding_box_y2: i64,
+    pub image_width: i64,
+    pub image_height: i64,
+    pub person: Option<Person>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OcrBox {
+    pub id: String,
+    pub text: String,
+    pub y1: f64,
+    pub x1: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Edit {
+    pub action: String,
+    pub parameters: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Edits {
+    pub asset_id: String,
+    pub edits: Vec<Edit>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct User {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AlbumUser {
+    pub user: User,
+    pub role: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AlbumFull {
+    pub id: String,
+    pub album_name: String,
+    pub description: String,
+    pub asset_count: usize,
+    pub album_users: Vec<AlbumUser>,
+    pub owner: Option<User>,
+    pub owner_id: String,
+    pub shared: bool,
+    pub is_activity_enabled: bool,
+    pub order: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SharedLink {
+    pub id: String,
+    pub key: String,
+    pub slug: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub description: Option<String>,
+    pub expires_at: Option<String>,
+    pub created_at: String,
+    pub allow_download: bool,
+    pub allow_upload: bool,
+    pub show_metadata: bool,
+    pub password: Option<String>,
+    pub album: Option<Album>,
+    pub assets: Vec<AssetDto>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Activity {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub created_at: String,
+    pub comment: Option<String>,
+    pub asset_id: Option<String>,
+    pub user: User,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DuplicateGroup {
+    pub duplicate_id: String,
+    pub assets: Vec<AssetDto>,
+    pub suggested_keep_asset_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Partner {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub in_timeline: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub value: String,
+    pub color: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Session {
+    pub id: String,
+    pub current: bool,
+    pub device_type: String,
+    #[serde(rename = "deviceOS")]
+    pub device_os: String,
+    pub app_version: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ApiKey {
+    pub id: String,
+    pub name: String,
+    pub permissions: Vec<String>,
+    pub created_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ApiKeyCreated {
+    pub secret: String,
+    pub api_key: ApiKey,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Notification {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub level: String,
+    pub created_at: Option<String>,
+    pub read_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Place {
+    pub name: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub admin1name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServerStats {
+    pub photos: i64,
+    pub videos: i64,
+    pub usage: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VersionCheck {
+    pub release_version: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QueueStats {
+    pub active: i64,
+    pub completed: i64,
+    pub failed: i64,
+    pub delayed: i64,
+    pub waiting: i64,
+    pub paused: i64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Queue {
+    pub name: String,
+    pub is_paused: bool,
+    pub statistics: QueueStats,
 }

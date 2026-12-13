@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub mod album;
 pub mod backup_page;
+pub mod collections;
 pub mod grid;
 pub mod home;
 pub mod library;
+pub mod local;
 pub mod photos;
 pub mod search;
 pub mod signin;
 pub mod util;
 pub mod viewer;
+pub mod viewer_extra;
 pub mod window;
 pub mod you;
