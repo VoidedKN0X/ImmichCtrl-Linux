@@ -269,7 +269,7 @@ pub fn map(win: &Window, client: Client) {
                         q.push(("fileCreatedAfter", after.to_string()));
                     }
                 }
-                let (c, layer, map, win2) = (client.clone(), layer.clone(), map.clone(), win.clone());
+                let (c, layer, map, win2, client) = (client.clone(), layer.clone(), map.clone(), win.clone(), client.clone());
                 let q2: Vec<(&'static str, String)> = q.into_iter().map(|(k, v)| (match k { "withPartners" => "withPartners", "withSharedAlbums" => "withSharedAlbums", "isFavorite" => "isFavorite", _ => "fileCreatedAfter" }, v)).collect();
                 run(&win, async move { c.get::<Vec<crate::api::models::MapMarker>>("/map/markers", &q2).await }, move |markers| {
                     layer.remove_all();
@@ -287,7 +287,7 @@ pub fn map(win: &Window, client: Client) {
                         }
                         let (w, c, id) = (win2.clone(), client.clone(), m.id.clone());
                         dot.connect_clicked(move |_| {
-                            let a = Asset { id: id.clone(), is_image: true, is_favorite: false, duration: None, created: String::new() };
+                            let a = Asset::remote(id.clone(), true);
                             crate::ui::viewer::open(&w, c.clone(), vec![a], 0, false);
                         });
                         layer.add_marker(&marker);

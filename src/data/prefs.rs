@@ -48,6 +48,11 @@ pub struct Prefs {
     pub app_lock: bool,
     /// Lock again after this many seconds away (0 = straight away).
     pub app_lock_timeout: u32,
+    pub app_lock_fingerprint: bool,
+    /// Remember the locked-folder PIN, released by the fingerprint.
+    pub locked_folder_fingerprint: bool,
+    /// Solid panels instead of glass.
+    pub reduce_transparency: bool,
     pub show_maps: bool,
     // Admin
     pub admin_alerts: bool,
@@ -101,6 +106,9 @@ impl Default for Prefs {
             phone_only: false,
             app_lock: false,
             app_lock_timeout: 0,
+            app_lock_fingerprint: false,
+            locked_folder_fingerprint: false,
+            reduce_transparency: false,
             show_maps: true,
             admin_alerts: true,
             admin_disk_percent: 90,

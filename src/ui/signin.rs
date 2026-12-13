@@ -175,6 +175,20 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             }
         });
     }
+    // No server: the photos and videos on this phone, as a gallery. A server can be added later.
+    let pg = adw::PreferencesGroup::new();
+    let phone = gtk::Button::builder().label("Use without a server").css_classes(["pill"]).build();
+    pg.add(&phone);
+    page.add(&pg);
+    {
+        let w = win.clone();
+        phone.connect_clicked(move |_| {
+            let mut p = crate::data::prefs::load();
+            p.phone_only = true;
+            crate::data::prefs::save(&p);
+            crate::ui::local::phone_home(&w);
+        });
+    }
     util::toolbar_page("Sign in", &adw::HeaderBar::new(), &page)
 }
 

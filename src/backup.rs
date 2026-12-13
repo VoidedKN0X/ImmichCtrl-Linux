@@ -100,13 +100,36 @@ pub fn start(win: &Window) {
     });
 }
 
+/// Wi-Fi (an unmetered network) and charging, for the backup rules.
+pub fn on_wifi() -> bool {
+    !gio::NetworkMonitor::default().is_network_metered()
+}
+
+pub fn charging() -> bool {
+    let Ok(conn) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) else { return true };
+    conn.call_sync(Some("org.freedesktop.UPower"), "/org/freedesktop/UPower", "org.freedesktop.DBus.Properties", "Get", Some(&("org.freedesktop.UPower", "OnBattery").to_variant()), None, gio::DBusCallFlags::NONE, 2000, gio::Cancellable::NONE)
+        .ok()
+        .and_then(|v| v.child_value(0).as_variant())
+        .and_then(|v| v.get::<bool>())
+        .map(|on_battery| !on_battery)
+        .unwrap_or(true)
+}
+
 pub fn run_now(win: &Window) {
     if status().running {
         return;
     }
+    let p = prefs::load();
+    if p.backup_wifi_only && !on_wifi() {
+        publish(Status { error: Some("Waiting for Wi-Fi".into()), ..status() });
+        return;
+    }
+    if p.backup_charging_only && !charging() {
+        publish(Status { error: Some("Waiting until the phone is charging".into()), ..status() });
+        return;
+    }
     let Some(client) = win.client() else { return };
     let app = win.app().clone();
-    let p = prefs::load();
     let (tx, rx) = async_channel::unbounded::<Status>();
     publish(Status { running: true, ..Default::default() });
     rt::rt().spawn(async move {
@@ -200,12 +223,22 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
         if is_video(&f) && p.backup_max_video_mb > 0 && md.len() > p.backup_max_video_mb * 1024 * 1024 {
             continue;
         }
+        if is_video(&f) && p.backup_videos_wifi_only && !on_wifi() {
+            continue;
+        }
+        if !p.backup_since.is_empty() {
+            let since = glib::DateTime::from_iso8601(&format!("{}T00:00:00Z", p.backup_since), None).map(|d| d.to_unix()).unwrap_or(0);
+            if mtime < since {
+                continue;
+            }
+        }
         todo.push((f, md.len(), mtime, md.modified().unwrap_or(std::time::UNIX_EPOCH)));
     }
     let total = todo.len();
     let mut st = Status { running: true, total, ..Default::default() };
     let _ = tx.send(st.clone()).await;
     let device_id = format!("immichctrl-linux-{}", glib::host_name());
+    let mut synced: HashMap<PathBuf, Vec<String>> = HashMap::new();
     for chunk in todo.chunks(50) {
         // Checksums, then ask the server which ones it already has.
         let mut sums = vec![];
@@ -216,6 +249,12 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
         let check_items: Vec<(String, String)> = chunk.iter().zip(&sums).map(|((f, ..), s)| (f.display().to_string(), s.clone())).collect();
         let check = client.bulk_upload_check(&check_items).await?;
         let accepted: std::collections::HashSet<String> = check.results.iter().filter(|r| r.action == "accept").map(|r| r.id.clone()).collect();
+        // Already on the server: still goes into its folder's album.
+        for r in check.results.iter().filter(|r| r.action != "accept") {
+            if let (Some(id), Some(folder)) = (&r.asset_id, Path::new(&r.id).parent()) {
+                synced.entry(folder.to_path_buf()).or_default().push(id.clone());
+            }
+        }
         let mut uploads = vec![];
         for ((f, size, mtime, modified), sum) in chunk.iter().zip(&sums) {
             let key = f.display().to_string();
@@ -240,8 +279,11 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
             st.done += 1;
             st.current = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             match r {
-                Ok(()) => {
+                Ok(id) => {
                     st.uploaded += 1;
+                    if let Some(folder) = f.parent() {
+                        synced.entry(folder.to_path_buf()).or_default().push(id);
+                    }
                     db.files.insert(f.display().to_string(), Done { size, mtime, checksum: sum });
                 }
                 Err(e) => st.error = Some(format!("{}: {e:#}", st.current)),
@@ -251,10 +293,42 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
         save_db(&db);
     }
     save_db(&db);
+    // Album sync: each phone folder becomes an Immich album of the same name.
+    if p.album_sync && !synced.is_empty() {
+        let albums = client.albums(None).await.unwrap_or_default();
+        for (folder, ids) in synced {
+            let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if name.is_empty() || ids.is_empty() {
+                continue;
+            }
+            match albums.iter().find(|a| a.album_name == name) {
+                Some(a) => { let _ = client.add_to_album(&a.id, &ids).await; }
+                None => { let _ = client.create_album(&name, &ids).await; }
+            }
+        }
+    }
     Ok(())
 }
 
-async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str) -> Result<()> {
+/// Backed-up files still on the phone (for Free up space), with their total size.
+pub fn freeable() -> (Vec<PathBuf>, u64) {
+    let db = load_db();
+    let mut size = 0;
+    let files: Vec<PathBuf> = db
+        .files
+        .iter()
+        .filter_map(|(k, d)| {
+            let p = PathBuf::from(k);
+            std::fs::metadata(&p).ok().filter(|m| m.len() == d.size).map(|m| {
+                size += m.len();
+                p
+            })
+        })
+        .collect();
+    (files, size)
+}
+
+async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str) -> Result<String> {
     let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
     let file = tokio::fs::File::open(f).await?;
     let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::from(file), size).file_name(name.clone());
@@ -270,7 +344,8 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
     if !resp.status().is_success() {
         anyhow::bail!("upload failed ({})", resp.status());
     }
-    Ok(())
+    let v: serde_json::Value = resp.json().await.unwrap_or_default();
+    Ok(v["id"].as_str().unwrap_or_default().to_string())
 }
 
 /// Uploads one file now (a trimmed video, or something shared with ImmichCtrl).
@@ -279,7 +354,7 @@ pub async fn upload_file(client: &Client, path: &Path) -> Result<()> {
     let p2 = path.to_path_buf();
     let sum = tokio::task::spawn_blocking(move || sha1_file(&p2)).await??;
     let device_id = format!("immichctrl-linux-{}", glib::host_name());
-    upload(client, &device_id, path, md.len(), md.modified().unwrap_or(std::time::SystemTime::now()), &sum).await
+    upload(client, &device_id, path, md.len(), md.modified().unwrap_or(std::time::SystemTime::now()), &sum).await.map(|_| ())
 }
 
 /// Every phone file that's backed up (or found on the server), for "On this device".

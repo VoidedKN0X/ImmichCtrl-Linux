@@ -50,6 +50,18 @@ impl Window {
                 gtk::glib::Propagation::Proceed
             }
         });
+        // The app lock: note when the window loses focus, and lock again when it comes back.
+        win.connect_is_active_notify(|w| {
+            if !w.is_active() {
+                crate::data::lock::left_app();
+            } else if crate::data::lock::needs_unlock() {
+                if let Some(me) = Window::current() {
+                    if me.0.nav.visible_page().and_then(|p| p.tag()).as_deref() != Some("lock") {
+                        crate::ui::lock::lock_screen(&me, || {});
+                    }
+                }
+            }
+        });
         let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, account: RefCell::new(None), oauth: RefCell::new(None) }));
         CURRENT.with(|c| c.replace(Some(this.clone())));
         this
@@ -97,6 +109,7 @@ impl Window {
         rt::spawn_local(async move {
             match rt::run(account::load()).await {
                 Ok(Some(a)) => this.signed_in(a),
+                Ok(None) if crate::data::prefs::load().phone_only => crate::ui::local::phone_home(&this),
                 Ok(None) => this.show_sign_in(),
                 Err(e) => {
                     this.toast(&util::humanize(&e));
@@ -110,10 +123,18 @@ impl Window {
         self.0.nav.replace(&[signin::page(self)]);
     }
 
+    pub fn set_account(&self, a: Account) {
+        self.0.account.replace(Some(a));
+    }
+
     pub fn signed_in(&self, a: Account) {
         self.0.account.replace(Some(a));
         self.0.nav.replace(&[home::page(self)]);
         crate::backup::start(self);
+        crate::ui::admin::start_alerts(self);
+        if crate::data::lock::needs_unlock() {
+            crate::ui::lock::lock_screen(self, || {});
+        }
     }
 
     pub fn signed_out(&self) {

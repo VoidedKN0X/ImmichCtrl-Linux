@@ -239,6 +239,11 @@ impl State {
 
     fn photo(self: &Rc<Self>, a: &Asset) -> gtk::Widget {
         let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).can_shrink(true).hexpand(true).vexpand(true).build();
+        if let Some(path) = &a.local {
+            // Only on this phone: straight from the file.
+            pic.set_file(Some(&gio::File::for_path(path)));
+            return gtk::ScrolledWindow::builder().child(&pic).hexpand(true).vexpand(true).build().upcast();
+        }
         // The small thumbnail first, then the full preview.
         {
             let p = pic.downgrade();
@@ -266,9 +271,24 @@ impl State {
             let b2 = base.clone();
             let st2 = st.clone();
             zoom.connect_begin(move |_, _| b2.set(st2.zoom.get()));
+            let original_loaded = Rc::new(Cell::new(false));
             zoom.connect_scale_changed(move |_, s| {
                 let z = (base.get() * s).clamp(1.0, 6.0);
                 st.zoom.set(z);
+                // Sharper zoomed-in photos: the original, when that's on.
+                if z > 1.5 && !original_loaded.replace(true) && crate::data::prefs::load().load_original {
+                    if let Some(a) = st.current() {
+                        let (c, p) = (st.client.clone(), pic.downgrade());
+                        rt::spawn_local(async move {
+                            let bytes = rt::run(async move { c.bytes(&format!("/assets/{}/original", a.id), &[]).await.ok() }).await;
+                            if let (Some(b), Some(p)) = (bytes, p.upgrade()) {
+                                if let Ok(t) = gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)) {
+                                    p.set_paintable(Some(&t));
+                                }
+                            }
+                        });
+                    }
+                }
                 let (w, h) = (sc.width() as f64, sc.height() as f64);
                 pic.set_size_request((w * z) as i32, (h * z) as i32);
             });
@@ -295,6 +315,11 @@ impl State {
     }
 
     fn video(self: &Rc<Self>, a: &Asset) -> gtk::Widget {
+        if let Some(path) = &a.local {
+            let v = gtk::Video::for_file(Some(&gio::File::for_path(path)));
+            v.set_autoplay(crate::data::prefs::load().auto_play_videos);
+            return v.upcast();
+        }
         let stack = gtk::Stack::new();
         let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).build();
         {
@@ -345,6 +370,19 @@ impl State {
 
     fn action(self: &Rc<Self>, what: &'static str) {
         let Some(a) = self.current() else { return };
+        // A photo that's only on this phone: the one thing to do is back it up.
+        if let Some(path) = a.local.clone() {
+            let (c, w) = (self.client.clone(), self.win.clone());
+            w.toast("Uploading…");
+            rt::spawn_local(async move {
+                let w2 = w.clone();
+                match rt::run(async move { crate::backup::upload_file(&c, std::path::Path::new(&path)).await }).await {
+                    Ok(()) => w2.toast("Backed up to Immich"),
+                    Err(e) => w2.toast(&util::humanize(&e)),
+                }
+            });
+            return;
+        }
         let ids = vec![a.id.clone()];
         let detail = self.detail.borrow().clone();
         let refresh = {
@@ -456,7 +494,7 @@ impl State {
     /// Plays the moving part of a live photo over the still.
     fn play_live(self: &Rc<Self>) {
         let Some(vid) = self.detail.borrow().as_ref().and_then(|d| d.live_photo_video_id.clone()) else { return };
-        let a = Asset { id: vid, is_image: false, is_favorite: false, duration: None, created: String::new() };
+        let a = Asset::remote(vid, false);
         let child = self.video(&a);
         let name = format!("live-{}", a.id);
         self.stage.add_named(&child, Some(&name));

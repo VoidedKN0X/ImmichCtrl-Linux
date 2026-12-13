@@ -55,11 +55,63 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     maxv.set_title("Skip videos larger than (MB)");
     maxv.set_subtitle("0 backs up every video");
     maxv.set_value(p.backup_max_video_mb as f64);
+    let wifi = adw::SwitchRow::builder().title("Only on Wi-Fi").subtitle("Not on mobile data").active(p.backup_wifi_only).build();
+    let charge = adw::SwitchRow::builder().title("Only while charging").active(p.backup_charging_only).build();
+    let vwifi = adw::SwitchRow::builder().title("Videos only on Wi-Fi").active(p.backup_videos_wifi_only).build();
+    let since = adw::EntryRow::builder().title("Only what was taken since (YYYY-MM-DD, empty for everything)").text(&p.backup_since).show_apply_button(true).build();
+    let sync = adw::SwitchRow::builder().title("Album sync").subtitle("Each phone folder becomes a matching Immich album").active(p.album_sync).build();
     settings.add(&auto);
     settings.add(&bg);
+    settings.add(&wifi);
+    settings.add(&charge);
+    settings.add(&vwifi);
     settings.add(&parallel);
     settings.add(&maxv);
+    settings.add(&since);
+    settings.add(&sync);
     page.add(&settings);
+    wifi.connect_active_notify(|r| { let mut p = prefs::load(); p.backup_wifi_only = r.is_active(); prefs::save(&p); });
+    charge.connect_active_notify(|r| { let mut p = prefs::load(); p.backup_charging_only = r.is_active(); prefs::save(&p); });
+    vwifi.connect_active_notify(|r| { let mut p = prefs::load(); p.backup_videos_wifi_only = r.is_active(); prefs::save(&p); });
+    sync.connect_active_notify(|r| { let mut p = prefs::load(); p.album_sync = r.is_active(); prefs::save(&p); });
+    {
+        let w = win.clone();
+        since.connect_apply(move |e| {
+            let t = e.text().trim().to_string();
+            if !t.is_empty() && gtk::glib::DateTime::from_iso8601(&format!("{t}T00:00:00Z"), None).is_err() {
+                return w.toast("Use the date like 2026-01-31");
+            }
+            let mut p = prefs::load();
+            p.backup_since = t;
+            prefs::save(&p);
+        });
+    }
+
+    // Free up space: backed-up photos go to the trash on this phone.
+    let free = adw::PreferencesGroup::builder().title("Free up space").build();
+    let (files, size) = backup::freeable();
+    let free_row = adw::ButtonRow::builder().title(format!("Remove {} backed-up photos and videos ({}) from this phone", files.len(), util::bytes(size as i64))).sensitive(!files.is_empty()).build();
+    free.add(&free_row);
+    free.set_description(Some("They stay safe on your Immich server, and go to this phone's trash first."));
+    page.add(&free);
+    {
+        let w = win.clone();
+        free_row.connect_activated(move |row| {
+            let d = adw::AlertDialog::new(Some("Free up space?"), Some(&format!("{} photos and videos that are safely on the server go to this phone's trash.", files.len())));
+            d.add_responses(&[("cancel", "Cancel"), ("ok", "Free up space")]);
+            d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
+            let (files, w2, row) = (files.clone(), w.clone(), row.clone());
+            d.connect_response(None, move |_, r| {
+                if r != "ok" {
+                    return;
+                }
+                let n = files.iter().filter(|f| gtk::gio::File::for_path(f).trash(gtk::gio::Cancellable::NONE).is_ok()).count();
+                w2.toast(&format!("{n} moved to this phone's trash"));
+                row.set_sensitive(false);
+            });
+            d.present(Some(w.widget()));
+        });
+    }
     {
         let win = win.clone();
         auto.connect_active_notify(move |r| {

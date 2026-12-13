@@ -32,14 +32,35 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         tv.set_content(Some(&pages[i]));
         stack.add_titled_with_icon(&tv, Some(name), titles[i], icon);
     }
-    let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
+    let read_only = crate::data::prefs::load().read_only;
+    if read_only {
+        // Read-only mode: just the timeline, nothing can be changed.
+        for name in ["search", "library"] {
+            if let Some(c) = stack.child_by_name(name) {
+                stack.remove(&c);
+            }
+        }
+    }
+    let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Narrow).build();
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     bar.add_css_class("ctrl-tabbar");
     bar.set_halign(gtk::Align::Center);
     bar.set_valign(gtk::Align::End);
     bar.append(&switcher);
+    bar.set_visible(!read_only);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stack));
     overlay.add_overlay(&bar);
+    // Tablets and foldables: the tabs move to the header, the floating bar goes.
+    let wide = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MinWidth, 700.0, adw::LengthUnit::Sp));
+    wide.add_setter(&bar, "visible", Some(&false.to_value()));
+    for h in &headers {
+        let top = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).visible(false).build();
+        h.pack_start(&top);
+        if !read_only {
+            wide.add_setter(&top, "visible", Some(&true.to_value()));
+        }
+    }
+    win.widget().add_breakpoint(wide);
     adw::NavigationPage::builder().title("ImmichCtrl").tag("home").child(&overlay).build()
 }

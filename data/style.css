@@ -6,7 +6,7 @@ entry, .entry { border-radius: 14px; }
 .dim-label, .caption-muted { color: var(--ctrl-muted); opacity: 1; }
 /* The floating tab bar: flat glass (92%) with a hairline border, no blur or shadow. */
 .ctrl-tabbar {
-  margin: 0 20px 14px 20px;
+  margin: 0 12px 12px 12px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--card-bg-color) 92%, transparent);
   border: 1px solid var(--ctrl-border);
@@ -35,3 +35,5 @@ entry, .entry { border-radius: 14px; }
 .album-thumb { border-radius: 14px; }
 .map-dot { min-width: 14px; min-height: 14px; padding: 0; border-radius: 999px; background: var(--accent-bg-color); border: 2px solid white; }
 .live-badge { font-weight: 800; font-size: 0.8em; padding: 2px 10px; background: alpha(white, 0.15); color: white; }
+.grid-day { font-weight: 600; font-size: 0.9em; padding: 10px 12px 4px 12px; color: var(--ctrl-muted); }
+.scroll-bubble { margin-right: 10px; padding: 6px 12px; border-radius: 999px; font-weight: 700; background: var(--accent-bg-color); color: var(--accent-fg-color); }

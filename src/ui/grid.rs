@@ -1,41 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The photo grid used everywhere (AssetGrid.kt): the timeline by month, albums,
-//! favourites, search results. Months load as they scroll into view; pinch for 2 to 7
-//! photos per row; long-press to select.
+//! The photo grid used everywhere (AssetGrid.kt): the timeline by day or month, albums,
+//! favourites, search results. Months load as they scroll into view (cached on disk,
+//! so the timeline opens instantly), this phone's photos that aren't backed up are
+//! merged in, changes from other devices appear by themselves, a month bubble shows
+//! while scrolling, pinch for 2 to 7 photos per row, long-press to select.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 
 use crate::api::calls::TimelineQuery;
-use crate::api::models::Asset;
+use crate::api::models::{Asset, TimeBucket};
 use crate::api::Client;
 use crate::data::{prefs, thumbs};
 use crate::rt;
 use crate::ui::{util, viewer, window::Window};
 
 pub enum Source {
-    /// The server's timeline with filters (Photos, albums, favourites, archive, trash, a person).
+    /// The server's timeline with filters (albums, favourites, archive, trash, a person).
     Timeline(TimelineQuery),
+    /// The main Photos timeline: cached, with this phone's photos merged in.
+    Photos(TimelineQuery),
     /// A fixed list (search results, a memory).
     List(Vec<Asset>),
 }
 
 #[derive(Clone)]
 enum Row {
-    Header(String),
+    Header { label: String, day: bool, bucket: usize },
     Cells { bucket: usize, start: usize, len: usize },
+}
+
+impl Row {
+    fn bucket(&self) -> usize {
+        match self {
+            Row::Header { bucket, .. } | Row::Cells { bucket, .. } => *bucket,
+        }
+    }
 }
 
 struct Bucket {
     key: String,
     label: String,
-    count: usize,
+    /// Assets on the server in this month.
+    server_count: usize,
+    /// This phone's photos from this month that aren't backed up.
+    local: Vec<Asset>,
     assets: Option<Vec<Asset>>,
     loading: bool,
+}
+
+impl Bucket {
+    fn count(&self) -> usize {
+        self.assets.as_ref().map(|a| a.len()).unwrap_or(self.server_count + self.local.len())
+    }
 }
 
 pub struct Grid {
@@ -48,6 +69,7 @@ struct Inner {
     win: Window,
     client: Client,
     query: Option<TimelineQuery>,
+    photos: bool,
     buckets: RefCell<Vec<Bucket>>,
     rows: gio::ListStore,
     columns: Cell<u32>,
@@ -59,13 +81,72 @@ struct Inner {
 }
 
 fn month_label(key: &str) -> String {
-    // "2024-05-01T00:00:00.000Z" → "May 2024"
     let date = key.get(..10).unwrap_or(key);
     glib::DateTime::from_iso8601(&format!("{date}T12:00:00Z"), None)
         .ok()
         .and_then(|d| d.format("%B %Y").ok())
         .map(|s| s.to_string())
         .unwrap_or_else(|| key.to_string())
+}
+
+/// The local calendar day of an asset ("2026-05-14"), and its heading ("Thu 14 May").
+fn day_of(created: &str) -> (String, String) {
+    let d = glib::DateTime::from_iso8601(created, Some(&glib::TimeZone::utc())).ok().and_then(|d| d.to_local().ok());
+    match d {
+        Some(d) => (
+            d.format("%Y-%m-%d").map(|s| s.to_string()).unwrap_or_default(),
+            {
+                let today = glib::DateTime::now_local().ok().map(|n| n.format("%Y-%m-%d").map(|s| s.to_string()).unwrap_or_default());
+                let key = d.format("%Y-%m-%d").map(|s| s.to_string()).unwrap_or_default();
+                if today.as_deref() == Some(key.as_str()) {
+                    "Today".to_string()
+                } else {
+                    d.format("%a %e %B").map(|s| s.to_string().replace("  ", " ")).unwrap_or_default()
+                }
+            },
+        ),
+        None => (String::new(), String::new()),
+    }
+}
+
+fn month_key(created: &str) -> String {
+    format!("{}-01", created.get(..7).unwrap_or("1970-01"))
+}
+
+fn cache_dir() -> std::path::PathBuf {
+    glib::user_cache_dir().join("immichctrl").join("timeline")
+}
+
+fn query_key(q: &TimelineQuery) -> String {
+    use sha1::Digest;
+    hex::encode(&sha1::Sha1::digest(format!("{q:?}").as_bytes())[..8])
+}
+
+/// This phone's photos and videos that aren't backed up, newest first.
+fn local_assets() -> Vec<Asset> {
+    let p = prefs::load();
+    let backed = crate::backup::backed_up_paths();
+    let mut out = vec![];
+    for folder in &p.backup_folders {
+        for f in crate::backup::media_in(std::path::Path::new(folder)) {
+            let key = f.display().to_string();
+            if backed.contains(&key) {
+                continue;
+            }
+            let created = std::fs::metadata(&f)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| glib::DateTime::from_unix_utc(d.as_secs() as i64).ok())
+                .and_then(|d| d.format_iso8601().ok())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            out.push(Asset { id: format!("local:{key}"), is_image: !["mp4", "mov", "mkv", "webm", "3gp", "avi", "m4v"].contains(&ext.as_str()), created, local: Some(key), ..Default::default() });
+        }
+    }
+    out.sort_by(|a, b| b.created.cmp(&a.created));
+    out
 }
 
 impl Grid {
@@ -76,9 +157,10 @@ impl Grid {
             win: win.clone(),
             client,
             query: match &source {
-                Source::Timeline(q) => Some(q.clone()),
+                Source::Timeline(q) | Source::Photos(q) => Some(q.clone()),
                 Source::List(_) => None,
             },
+            photos: matches!(source, Source::Photos(_)),
             buckets: RefCell::new(vec![]),
             rows: gio::ListStore::new::<glib::BoxedAnyObject>(),
             columns: Cell::new(prefs::load().columns.clamp(2, 7)),
@@ -99,21 +181,55 @@ impl Grid {
                 li.set_child(Some(&inner.build_row(&row)));
             });
         }
-        let list = gtk::ListView::builder()
-            .model(&gtk::NoSelection::new(Some(inner.rows.clone())))
-            .factory(&factory)
-            .css_classes(["asset-grid"])
-            .build();
+        let list = gtk::ListView::builder().model(&gtk::NoSelection::new(Some(inner.rows.clone()))).factory(&factory).css_classes(["asset-grid"]).build();
         list.set_margin_bottom(90);
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+
+        // The month bubble while scrolling (fast scroll).
+        let bubble = gtk::Label::builder().css_classes(["scroll-bubble"]).halign(gtk::Align::End).valign(gtk::Align::Start).visible(false).build();
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&scrolled));
+        overlay.add_overlay(&bubble);
+        {
+            let (inner, bubble) = (inner.clone(), bubble.clone());
+            let hide_at = Rc::new(Cell::new(0i64));
+            let last = Rc::new(Cell::new(0.0f64));
+            scrolled.vadjustment().connect_value_changed(move |adj| {
+                // Rows loading move the value a little; only a real scroll shows the bubble.
+                if (adj.value() - last.replace(adj.value())).abs() < 4.0 {
+                    return;
+                }
+                let n = inner.rows.n_items();
+                if n == 0 || adj.upper() <= adj.page_size() {
+                    return;
+                }
+                let frac = adj.value() / (adj.upper() - adj.page_size()).max(1.0);
+                let idx = ((frac * n as f64) as u32).min(n - 1);
+                let bi = inner.rows.item(idx).and_downcast::<glib::BoxedAnyObject>().map(|o| o.borrow::<Row>().bucket()).unwrap_or(0);
+                if let Some(b) = inner.buckets.borrow().get(bi) {
+                    if !b.label.is_empty() {
+                        bubble.set_label(&b.label);
+                        bubble.set_margin_top(((adj.page_size() - 40.0) * frac).max(0.0) as i32);
+                        bubble.set_visible(true);
+                    }
+                }
+                let t = glib::monotonic_time();
+                hide_at.set(t);
+                let (bubble, hide_at) = (bubble.clone(), hide_at.clone());
+                glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
+                    if hide_at.get() == t {
+                        bubble.set_visible(false);
+                    }
+                });
+            });
+        }
 
         // Pinch to change how many photos fit in a row (2 to 7).
         let zoom = gtk::GestureZoom::new();
         {
             let inner = inner.clone();
             let start = Rc::new(Cell::new(4u32));
-            let s2 = start.clone();
-            let i2 = inner.clone();
+            let (s2, i2) = (start.clone(), inner.clone());
             zoom.connect_begin(move |_, _| s2.set(i2.columns.get()));
             zoom.connect_scale_changed(move |_, scale| {
                 let cols = ((start.get() as f64) / scale).round().clamp(2.0, 7.0) as u32;
@@ -130,44 +246,47 @@ impl Grid {
 
         let stack = gtk::Stack::new();
         stack.add_named(&util::loading_page("Loading photos…"), Some("loading"));
-        stack.add_named(&scrolled, Some("grid"));
-        let empty = adw::StatusPage::builder().icon_name("image-x-generic-symbolic").title("Nothing here").build();
-        stack.add_named(&empty, Some("empty"));
+        stack.add_named(&overlay, Some("grid"));
+        stack.add_named(&adw::StatusPage::builder().icon_name("image-x-generic-symbolic").title("Nothing here").build(), Some("empty"));
 
         match source {
             Source::List(items) => {
-                let n = items.len();
-                inner.buckets.replace(vec![Bucket { key: String::new(), label: String::new(), count: n, assets: Some(items), loading: false }]);
-                inner.rebuild_rows();
-                stack.set_visible_child_name(if n > 0 { "grid" } else { "empty" });
-            }
-            Source::Timeline(q) => {
-                let (inner2, stack2) = (inner.clone(), stack.clone());
-                rt::spawn_local(async move {
-                    let client = inner2.client.clone();
-                    match rt::run(async move { client.buckets(&q).await }).await {
-                        Ok(bs) => {
-                            let total: usize = bs.iter().map(|b| b.count).sum();
-                            inner2.buckets.replace(
-                                bs.into_iter()
-                                    .map(|b| Bucket { label: month_label(&b.time_bucket), key: b.time_bucket, count: b.count, assets: None, loading: false })
-                                    .collect(),
-                            );
-                            inner2.rebuild_rows();
-                            stack2.set_visible_child_name(if total > 0 { "grid" } else { "empty" });
-                        }
-                        Err(e) => {
-                            inner2.win.toast(&util::humanize(&e));
-                            stack2.set_visible_child_name("empty");
-                        }
+                let mut by_month: Vec<Bucket> = vec![];
+                for a in items {
+                    let key = month_key(&a.created);
+                    match by_month.last_mut() {
+                        Some(b) if b.key == key => b.assets.as_mut().unwrap().push(a),
+                        _ => by_month.push(Bucket { label: month_label(&key), key, server_count: 0, local: vec![], assets: Some(vec![a]), loading: false }),
                     }
+                }
+                let any = !by_month.is_empty();
+                inner.buckets.replace(by_month);
+                inner.rebuild_rows();
+                stack.set_visible_child_name(if any { "grid" } else { "empty" });
+            }
+            Source::Timeline(_) | Source::Photos(_) => {
+                // What was there last time, straight away.
+                if inner.photos {
+                    if let Some(cached) = inner.read_cache() {
+                        inner.apply_buckets(cached, vec![]);
+                        stack.set_visible_child_name("grid");
+                    }
+                }
+                inner.refresh(&stack);
+                // Changes from other devices appear by themselves.
+                let (weak, st) = (Rc::downgrade(&inner), stack.downgrade());
+                glib::timeout_add_seconds_local(60, move || {
+                    let (Some(inner), Some(stack)) = (weak.upgrade(), st.upgrade()) else { return glib::ControlFlow::Break };
+                    if inner.win.widget().is_active() {
+                        inner.refresh(&stack);
+                    }
+                    glib::ControlFlow::Continue
                 });
             }
         }
         Grid { widget: stack.upcast(), selection, inner }
     }
 
-    /// Called with the number selected whenever the selection changes (0 = selection mode ended).
     pub fn on_selection(&self, f: impl Fn(usize) + 'static) {
         self.inner.on_selection.replace(Some(Box::new(f)));
     }
@@ -177,7 +296,6 @@ impl Grid {
         self.inner.on_selection_extra.borrow_mut().push(Box::new(f));
     }
 
-    /// Starts in selection mode (the photo picker).
     pub fn start_selecting(&self) {
         self.inner.selecting.set(true);
     }
@@ -189,86 +307,211 @@ impl Grid {
         self.inner.rebuild_rows();
     }
 
-    /// Reloads everything (after a change made elsewhere).
     pub fn reload(&self) {
-        let Some(q) = self.inner.query.clone() else { return };
-        let inner = self.inner.clone();
-        rt::spawn_local(async move {
-            let client = inner.client.clone();
-            if let Ok(bs) = rt::run(async move { client.buckets(&q).await }).await {
-                inner.buckets.replace(
-                    bs.into_iter()
-                        .map(|b| Bucket { label: month_label(&b.time_bucket), key: b.time_bucket, count: b.count, assets: None, loading: false })
-                        .collect(),
-                );
-                inner.rebuild_rows();
-            }
-        });
+        let Some(stack) = self.widget.downcast_ref::<gtk::Stack>() else { return };
+        for b in self.inner.buckets.borrow_mut().iter_mut() {
+            b.assets = None;
+        }
+        self.inner.refresh(stack);
     }
 
     pub fn is_trash(&self) -> bool {
         self.inner.trash_view
     }
+
+    /// Everything loaded so far (for a slideshow of this view).
+    pub fn loaded(&self) -> Vec<Asset> {
+        self.inner.loaded_assets()
+    }
 }
 
 impl Inner {
-    fn rebuild_rows(self: &Rc<Self>) {
+    fn read_cache(&self) -> Option<Vec<TimeBucket>> {
+        let q = self.query.as_ref()?;
+        let bytes = std::fs::read(cache_dir().join(format!("{}.json", query_key(q)))).ok()?;
+        let list: Vec<(String, usize)> = serde_json::from_slice(&bytes).ok()?;
+        Some(list.into_iter().map(|(k, c)| TimeBucket { time_bucket: k, count: c }).collect())
+    }
+
+    fn write_cache(&self, bs: &[TimeBucket]) {
+        let Some(q) = &self.query else { return };
+        let _ = std::fs::create_dir_all(cache_dir());
+        let list: Vec<(&String, usize)> = bs.iter().map(|b| (&b.time_bucket, b.count)).collect();
+        let _ = std::fs::write(cache_dir().join(format!("{}.json", query_key(q))), serde_json::to_vec(&list).unwrap_or_default());
+    }
+
+    fn bucket_cache_path(&self, key: &str, count: usize) -> Option<std::path::PathBuf> {
+        let q = self.query.as_ref()?;
+        Some(cache_dir().join(format!("{}-{}-{count}.json", query_key(q), key.get(..10).unwrap_or(key))))
+    }
+
+    /// Fetches the month list; keeps loaded months whose count didn't change.
+    fn refresh(self: &Rc<Self>, stack: &gtk::Stack) {
+        let Some(q) = self.query.clone() else { return };
+        let (this, stack) = (self.clone(), stack.clone());
+        let with_local = self.photos && prefs::load().show_local;
+        rt::spawn_local(async move {
+            let client = this.client.clone();
+            let res = rt::run(async move {
+                let bs = client.buckets(&q).await?;
+                let local = if with_local { tokio::task::spawn_blocking(local_assets).await.unwrap_or_default() } else { vec![] };
+                Ok::<_, anyhow::Error>((bs, local))
+            })
+            .await;
+            match res {
+                Ok((bs, local)) => {
+                    if this.photos {
+                        this.write_cache(&bs);
+                    }
+                    let total = bs.iter().map(|b| b.count).sum::<usize>() + local.len();
+                    this.apply_buckets(bs, local);
+                    stack.set_visible_child_name(if total > 0 { "grid" } else { "empty" });
+                }
+                Err(e) => {
+                    if stack.visible_child_name().as_deref() == Some("loading") {
+                        this.win.toast(&util::humanize(&e));
+                        stack.set_visible_child_name("empty");
+                    }
+                }
+            }
+        });
+    }
+
+    fn apply_buckets(self: &Rc<Self>, bs: Vec<TimeBucket>, local: Vec<Asset>) {
+        let old: Vec<(String, usize, Option<Vec<Asset>>, usize)> = self.buckets.borrow().iter().map(|b| (b.key.clone(), b.server_count, b.assets.clone(), b.local.len())).collect();
+        let mut map: std::collections::BTreeMap<String, Bucket> = std::collections::BTreeMap::new();
+        for b in bs {
+            let key = b.time_bucket.get(..10).unwrap_or(&b.time_bucket).to_string();
+            map.insert(key.clone(), Bucket { label: month_label(&key), key: b.time_bucket, server_count: b.count, local: vec![], assets: None, loading: false });
+        }
+        for a in local {
+            let key = month_key(&a.created);
+            map.entry(key.clone()).or_insert_with(|| Bucket { label: month_label(&key), key: key.clone(), server_count: 0, local: vec![], assets: None, loading: false }).local.push(a);
+        }
+        let mut list: Vec<Bucket> = map.into_values().rev().collect();
+        // Months that didn't change keep what's loaded.
+        for b in &mut list {
+            if let Some((_, _, Some(assets), lc)) = old.iter().find(|(k, c, _, lc)| *k == b.key && *c == b.server_count && *lc == b.local.len()) {
+                let _ = lc;
+                b.assets = Some(assets.clone());
+            }
+        }
+        self.buckets.replace(list);
+        self.rebuild_rows();
+    }
+
+    fn rows_for(&self, bi: usize, b: &Bucket) -> Vec<glib::BoxedAnyObject> {
         let cols = self.columns.get() as usize;
         let mut rows = vec![];
+        if !b.label.is_empty() {
+            rows.push(glib::BoxedAnyObject::new(Row::Header { label: b.label.clone(), day: false, bucket: bi }));
+        }
+        let by_day = prefs::load().group_by == "day";
+        match (&b.assets, by_day) {
+            (Some(assets), true) => {
+                let mut i = 0;
+                while i < assets.len() {
+                    let (day, label) = day_of(&assets[i].created);
+                    let mut j = i;
+                    while j < assets.len() && day_of(&assets[j].created).0 == day {
+                        j += 1;
+                    }
+                    rows.push(glib::BoxedAnyObject::new(Row::Header { label, day: true, bucket: bi }));
+                    let mut s = i;
+                    while s < j {
+                        let len = cols.min(j - s);
+                        rows.push(glib::BoxedAnyObject::new(Row::Cells { bucket: bi, start: s, len }));
+                        s += len;
+                    }
+                    i = j;
+                }
+            }
+            _ => {
+                let n = b.count();
+                let mut s = 0;
+                while s < n {
+                    let len = cols.min(n - s);
+                    rows.push(glib::BoxedAnyObject::new(Row::Cells { bucket: bi, start: s, len }));
+                    s += len;
+                }
+            }
+        }
+        rows
+    }
+
+    fn rebuild_rows(self: &Rc<Self>) {
+        let mut rows = vec![];
         for (bi, b) in self.buckets.borrow().iter().enumerate() {
-            if !b.label.is_empty() {
-                rows.push(glib::BoxedAnyObject::new(Row::Header(b.label.clone())));
-            }
-            let mut start = 0;
-            while start < b.count {
-                let len = cols.min(b.count - start);
-                rows.push(glib::BoxedAnyObject::new(Row::Cells { bucket: bi, start, len }));
-                start += len;
-            }
+            rows.extend(self.rows_for(bi, b));
         }
         self.rows.splice(0, self.rows.n_items(), &rows);
     }
 
+    /// Replaces only one month's rows (so the view doesn't jump).
+    fn rebuild_bucket(self: &Rc<Self>, bi: usize) {
+        let (mut first, mut count) = (None, 0u32);
+        for i in 0..self.rows.n_items() {
+            let Some(obj) = self.rows.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
+            if obj.borrow::<Row>().bucket() == bi {
+                first.get_or_insert(i);
+                count += 1;
+            } else if first.is_some() {
+                break;
+            }
+        }
+        let Some(first) = first else { return };
+        let rows = { let bs = self.buckets.borrow(); bs.get(bi).map(|b| self.rows_for(bi, b)).unwrap_or_default() };
+        self.rows.splice(first, count, &rows);
+    }
+
     fn load_bucket(self: &Rc<Self>, bi: usize) {
-        let (key, q) = {
+        let (key, q, server_count, local) = {
             let mut bs = self.buckets.borrow_mut();
             let Some(b) = bs.get_mut(bi) else { return };
             if b.assets.is_some() || b.loading {
                 return;
             }
             b.loading = true;
-            (b.key.clone(), self.query.clone().unwrap_or_default())
+            (b.key.clone(), self.query.clone().unwrap_or_default(), b.server_count, b.local.clone())
         };
+        let cache = self.bucket_cache_path(&key, server_count);
         let this = self.clone();
         rt::spawn_local(async move {
             let client = this.client.clone();
-            let res = rt::run(async move { client.bucket(&q, &key).await }).await;
-            if let Err(e) = &res {
-                tracing::warn!("loading {} failed: {e:#}", this.buckets.borrow().get(bi).map(|b| b.key.clone()).unwrap_or_default());
-            }
+            let res = rt::run(async move {
+                if server_count == 0 {
+                    return Ok(vec![]);
+                }
+                if let Some(c) = &cache {
+                    if let Ok(b) = tokio::fs::read(c).await {
+                        if let Ok(v) = serde_json::from_slice::<Vec<Asset>>(&b) {
+                            return Ok(v);
+                        }
+                    }
+                }
+                let v = client.bucket(&q, &key).await?;
+                if let Some(c) = &cache {
+                    let _ = tokio::fs::create_dir_all(cache_dir()).await;
+                    let _ = tokio::fs::write(c, serde_json::to_vec(&v).unwrap_or_default()).await;
+                }
+                Ok::<_, anyhow::Error>(v)
+            })
+            .await;
             if let Some(b) = this.buckets.borrow_mut().get_mut(bi) {
                 b.loading = false;
-                if let Ok(a) = res {
-                    b.count = b.count.min(a.len()).max(a.len());
-                    b.assets = Some(a);
+                match res {
+                    Ok(mut a) => {
+                        a.extend(local);
+                        a.sort_by(|x, y| y.created.cmp(&x.created));
+                        b.assets = Some(a);
+                    }
+                    Err(e) => tracing::warn!("loading {} failed: {e:#}", b.key),
                 }
             }
-            this.refresh_bucket_rows(bi);
+            this.rebuild_bucket(bi);
         });
     }
 
-    fn refresh_bucket_rows(&self, bi: usize) {
-        for i in 0..self.rows.n_items() {
-            let Some(obj) = self.rows.item(i).and_downcast::<glib::BoxedAnyObject>() else { continue };
-            let row = obj.borrow::<Row>().clone();
-            if matches!(&row, Row::Cells { bucket, .. } if *bucket == bi) {
-                // A new object, so the list really rebuilds the row with the loaded photos.
-                self.rows.splice(i, 1, &[glib::BoxedAnyObject::new(row)]);
-            }
-        }
-    }
-
-    /// Everything loaded so far, in order, for the viewer to swipe through.
     fn loaded_assets(&self) -> Vec<Asset> {
         self.buckets.borrow().iter().filter_map(|b| b.assets.clone()).flatten().collect()
     }
@@ -285,12 +528,11 @@ impl Inner {
 
     fn build_row(self: &Rc<Self>, row: &Row) -> gtk::Widget {
         match row {
-            Row::Header(label) => gtk::Label::builder().label(label).xalign(0.0).css_classes(["grid-header"]).build().upcast(),
+            Row::Header { label, day, .. } => gtk::Label::builder().label(label).xalign(0.0).css_classes(if *day { ["grid-day"] } else { ["grid-header"] }).build().upcast(),
             Row::Cells { bucket, start, len } => {
                 let line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
                 line.set_homogeneous(true);
                 line.set_margin_bottom(2);
-                // Square cells: the row is as tall as one cell is wide.
                 let cols = self.columns.get() as i32;
                 let width = self.win.widget().width().max(self.win.widget().default_width()).max(320);
                 line.set_size_request(-1, ((width - 2 * (cols - 1)) / cols).max(40));
@@ -301,8 +543,7 @@ impl Inner {
                 for i in 0..self.columns.get() as usize {
                     let cell = gtk::AspectFrame::new(0.5, 0.5, 1.0, false);
                     if i < *len {
-                        let asset = assets.as_ref().and_then(|a| a.get(start + i).cloned());
-                        cell.set_child(Some(&self.cell(asset)));
+                        cell.set_child(Some(&self.cell(assets.as_ref().and_then(|a| a.get(start + i).cloned()))));
                     }
                     line.append(&cell);
                 }
@@ -317,22 +558,28 @@ impl Inner {
         let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
         overlay.set_child(Some(&pic));
         let Some(asset) = asset else { return overlay.upcast() };
-        {
-            let pic = pic.downgrade();
-            thumbs::load(&self.client, &asset.id, thumbs::Size::Thumb, move |t| {
-                if let (Some(pic), Some(t)) = (pic.upgrade(), t) {
-                    pic.set_paintable(Some(&t));
+        match &asset.local {
+            Some(path) => {
+                load_local_thumb(&pic, path.clone(), asset.is_image);
+                if prefs::load().storage_indicator {
+                    overlay.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text("Only on this phone").build());
                 }
-            });
+            }
+            None => {
+                let pic = pic.downgrade();
+                thumbs::load(&self.client, &asset.id, thumbs::Size::Thumb, move |t| {
+                    if let (Some(pic), Some(t)) = (pic.upgrade(), t) {
+                        pic.set_paintable(Some(&t));
+                    }
+                });
+            }
         }
         if !asset.is_image {
             let d = asset.duration.as_deref().map(util::short_duration).unwrap_or_default();
-            let badge = gtk::Label::builder().label(format!("▶ {d}")).halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-badge"]).build();
-            overlay.add_overlay(&badge);
+            overlay.add_overlay(&gtk::Label::builder().label(format!("▶ {d}")).halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-badge"]).build());
         }
         if asset.is_favorite {
-            let heart = gtk::Image::builder().icon_name("emblem-favorite-symbolic").halign(gtk::Align::Start).valign(gtk::Align::End).css_classes(["cell-heart"]).build();
-            overlay.add_overlay(&heart);
+            overlay.add_overlay(&gtk::Image::builder().icon_name("emblem-favorite-symbolic").halign(gtk::Align::Start).valign(gtk::Align::End).css_classes(["cell-heart"]).build());
         }
         let check = gtk::Image::builder().icon_name("object-select-symbolic").halign(gtk::Align::End).valign(gtk::Align::End).css_classes(["cell-check"]).build();
         let selected = self.selection.borrow().contains(&asset.id);
@@ -341,7 +588,6 @@ impl Inner {
             overlay.add_css_class("selected");
         }
         overlay.add_overlay(&check);
-
         let click = gtk::GestureClick::new();
         {
             let (this, asset, overlay, check) = (self.clone(), asset.clone(), overlay.clone(), check.clone());
@@ -356,15 +602,15 @@ impl Inner {
             });
         }
         overlay.add_controller(click);
-        let press = gtk::GestureLongPress::new();
-        {
-            let (this, asset, overlay, check) = (self.clone(), asset.clone(), overlay.clone(), check.clone());
+        if !prefs::load().read_only {
+            let press = gtk::GestureLongPress::new();
+            let (this, asset, overlay2, check) = (self.clone(), asset.clone(), overlay.clone(), check.clone());
             press.connect_pressed(move |_, _, _| {
                 this.selecting.set(true);
-                this.toggle(&asset.id, &overlay, &check);
+                this.toggle(&asset.id, &overlay2, &check);
             });
+            overlay.add_controller(press);
         }
-        overlay.add_controller(press);
         overlay.upcast()
     }
 
@@ -385,6 +631,32 @@ impl Inner {
         }
         self.notify_selection();
     }
+}
+
+/// A small decoded copy of a photo on the phone (videos show their icon).
+pub fn load_local_thumb(pic: &gtk::Picture, path: String, is_image: bool) {
+    if !is_image {
+        if let Some(d) = gdk::Display::default() {
+            pic.set_paintable(Some(&gtk::IconTheme::for_display(&d).lookup_icon("video-x-generic-symbolic", &[], 64, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())));
+        }
+        return;
+    }
+    let w = pic.downgrade();
+    rt::spawn_local(async move {
+        let px = rt::run(async move {
+            tokio::task::spawn_blocking(move || {
+                let img = image::open(&path).ok()?.thumbnail(256, 256).to_rgba8();
+                Some((img.width(), img.height(), img.into_raw()))
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+        .await;
+        if let (Some((w0, h0, data)), Some(p)) = (px, w.upgrade()) {
+            p.set_paintable(Some(&gdk::MemoryTexture::new(w0 as i32, h0 as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(data), (w0 * 4) as usize)));
+        }
+    });
 }
 
 /// The selection bar shown over a grid: count, and actions on the selected photos.

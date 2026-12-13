@@ -27,7 +27,9 @@ fn main() -> gtk::glib::ExitCode {
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
-        theme::init("/com/vknxworks/ImmichCtrl", &data::prefs::load().theme);
+        let p = data::prefs::load();
+        theme::init("/com/vknxworks/ImmichCtrl", &p.theme);
+        theme::set_options(p.system_accent, p.reduce_transparency);
         let quit = gio::SimpleAction::new("quit", None);
         let a = app.clone();
         quit.connect_activate(move |_, _| a.quit());
@@ -37,11 +39,27 @@ fn main() -> gtk::glib::ExitCode {
     // The browser hands OAuth sign-in back as app.immich:///oauth-callback?…
     app.connect_open(|app, files, _| {
         activate(app, true);
+        let mut paths = vec![];
         for f in files {
             let uri = f.uri().to_string();
             if uri.starts_with("app.immich:") {
                 if let Some(w) = ui::window::Window::current() {
                     w.oauth_returned(uri);
+                }
+            } else if let Some(p) = f.path() {
+                paths.push(p);
+            }
+        }
+        // Photos opened with (or shared to) ImmichCtrl: view them, and upload from there.
+        if !paths.is_empty() {
+            if let Some(w) = ui::window::Window::current() {
+                let assets = paths.iter().map(|p| {
+                    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    api::models::Asset { id: format!("local:{}", p.display()), is_image: !["mp4", "mov", "webm", "mkv"].contains(&ext.as_str()), local: Some(p.display().to_string()), ..Default::default() }
+                }).collect();
+                match w.client() {
+                    Some(c) => ui::viewer::open(&w, c, assets, 0, false),
+                    None => w.toast("Sign in to upload to Immich"),
                 }
             }
         }

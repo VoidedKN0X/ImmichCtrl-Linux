@@ -82,13 +82,22 @@ pub struct TimeBucketAssets {
 }
 
 /// An asset as the grid knows it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Asset {
     pub id: String,
     pub is_image: bool,
     pub is_favorite: bool,
     pub duration: Option<String>,
     pub created: String,
+    /// A file on this phone that isn't on the server (yet).
+    #[serde(default)]
+    pub local: Option<String>,
+}
+
+impl Asset {
+    pub fn remote(id: String, is_image: bool) -> Self {
+        Self { id, is_image, ..Default::default() }
+    }
 }
 
 impl TimeBucketAssets {
@@ -101,6 +110,7 @@ impl TimeBucketAssets {
                 is_favorite: self.is_favorite.get(i).copied().unwrap_or(false),
                 duration: self.duration.get(i).cloned().flatten().and_then(|d| d.as_str().map(str::to_owned)),
                 created: self.file_created_at.get(i).cloned().unwrap_or_default(),
+                local: None,
             })
             .collect()
     }
@@ -171,6 +181,7 @@ impl AssetDto {
             is_favorite: self.is_favorite,
             duration: self.duration.as_ref().and_then(|d| d.as_str().map(str::to_owned)),
             created: self.file_created_at.clone(),
+            local: None,
         }
     }
 }

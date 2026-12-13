@@ -113,3 +113,34 @@ fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
     stack.add_controller(swipe);
     win.push(&util::toolbar_page("Photo", &adw::HeaderBar::new(), &stack));
 }
+
+/// "Use without a server": this phone's photos and videos as a gallery, by date.
+pub fn phone_home(win: &Window) {
+    let p = crate::data::prefs::load();
+    let mut files: Vec<PathBuf> = p.backup_folders.iter().flat_map(|f| crate::backup::media_in(std::path::Path::new(f))).collect();
+    files.sort_by_key(|f| std::cmp::Reverse(std::fs::metadata(f).and_then(|m| m.modified()).ok()));
+    let flow = gtk::FlowBox::builder().min_children_per_line(3).max_children_per_line(7).selection_mode(gtk::SelectionMode::None).homogeneous(true).column_spacing(2).row_spacing(2).build();
+    let files = Rc::new(files);
+    for (i, f) in files.iter().enumerate().take(5000) {
+        let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(110).build();
+        load_local(&pic, f.clone());
+        let b = gtk::Button::builder().child(&pic).css_classes(["flat", "asset-cell"]).build();
+        let (w, files) = (win.clone(), files.clone());
+        b.connect_clicked(move |_| view(&w, files.clone(), i));
+        flow.append(&b);
+    }
+    let header = adw::HeaderBar::new();
+    let connect = gtk::Button::builder().label("Add a server").build();
+    header.pack_end(&connect);
+    {
+        let w = win.clone();
+        connect.connect_clicked(move |_| {
+            let mut p = crate::data::prefs::load();
+            p.phone_only = false;
+            crate::data::prefs::save(&p);
+            w.show_sign_in();
+        });
+    }
+    let page = util::toolbar_page("Photos", &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build());
+    win.nav().replace(&[page]);
+}

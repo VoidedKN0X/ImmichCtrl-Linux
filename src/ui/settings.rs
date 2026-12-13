@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Settings (SettingsScreens.kt), section by section as on Android.
+
+use adw::prelude::*;
+
+use crate::data::prefs::{self, Prefs};
+use crate::ui::{lock, util, window::Window};
+
+fn switch(group: &adw::PreferencesGroup, title: &str, subtitle: &str, get: fn(&Prefs) -> bool, set: fn(&mut Prefs, bool)) -> adw::SwitchRow {
+    let row = adw::SwitchRow::builder().title(title).subtitle(subtitle).active(get(&prefs::load())).build();
+    row.connect_active_notify(move |r| {
+        let mut p = prefs::load();
+        set(&mut p, r.is_active());
+        prefs::save(&p);
+    });
+    group.add(&row);
+    row
+}
+
+fn combo(group: &adw::PreferencesGroup, title: &str, choices: &[(&'static str, &'static str)], get: fn(&Prefs) -> String, set: fn(&mut Prefs, &str)) -> adw::ComboRow {
+    let names: Vec<&str> = choices.iter().map(|c| c.1).collect();
+    let row = adw::ComboRow::builder().title(title).model(&gtk::StringList::new(&names)).build();
+    let cur = get(&prefs::load());
+    row.set_selected(choices.iter().position(|c| c.0 == cur).unwrap_or(0) as u32);
+    let keys: Vec<&'static str> = choices.iter().map(|c| c.0).collect();
+    row.connect_selected_notify(move |r| {
+        let mut p = prefs::load();
+        set(&mut p, keys[r.selected() as usize]);
+        prefs::save(&p);
+    });
+    group.add(&row);
+    row
+}
+
+fn spin(group: &adw::PreferencesGroup, title: &str, subtitle: &str, min: f64, max: f64, step: f64, get: fn(&Prefs) -> u32, set: fn(&mut Prefs, u32)) {
+    let row = adw::SpinRow::with_range(min, max, step);
+    row.set_title(title);
+    row.set_subtitle(subtitle);
+    row.set_value(get(&prefs::load()) as f64);
+    row.connect_value_notify(move |r| {
+        let mut p = prefs::load();
+        set(&mut p, r.value() as u32);
+        prefs::save(&p);
+    });
+    group.add(&row);
+}
+
+pub fn page(win: &Window) -> adw::NavigationPage {
+    let page = adw::PreferencesPage::new();
+    let admin = win.account().is_some();
+
+    // Notifications (admin alerts).
+    if admin {
+        let g = adw::PreferencesGroup::builder().title("Notifications").description("Server alerts are checked about once an hour. Only shown on admin accounts.").build();
+        switch(&g, "Notify me about the server", "Failed jobs, low disk space and new Immich releases", |p| p.admin_alerts, |p, v| p.admin_alerts = v);
+        spin(&g, "Warn when the disk is", "% full", 50.0, 99.0, 1.0, |p| p.admin_disk_percent, |p, v| p.admin_disk_percent = v);
+        page.add(&g);
+    }
+
+    // Appearance.
+    let g = adw::PreferencesGroup::builder().title("Appearance").build();
+    let theme = combo(&g, "Theme", &crate::theme::CHOICES, |p| p.theme.clone(), |p, v| p.theme = v.to_string());
+    theme.connect_selected_notify(|r| crate::theme::apply(crate::theme::CHOICES[r.selected() as usize].0));
+    switch(&g, "Colour from the system", "Use the phone's accent colour instead of this app's own", |p| p.system_accent, |p, v| p.system_accent = v).connect_active_notify(|_| { let p = prefs::load(); crate::theme::set_options(p.system_accent, p.reduce_transparency); });
+    switch(&g, "Reduce transparency", "Solid panels instead of glass", |p| p.reduce_transparency, |p, v| p.reduce_transparency = v).connect_active_notify(|_| { let p = prefs::load(); crate::theme::set_options(p.system_accent, p.reduce_transparency); });
+    page.add(&g);
+
+    // Privacy and security.
+    let g = adw::PreferencesGroup::builder()
+        .title("Privacy and security")
+        .description("ImmichCtrl has no analytics or tracking. It only talks to your own Immich server (and its map tiles when maps are on).")
+        .build();
+    let lock_row = adw::SwitchRow::builder().title("App lock").subtitle("Ask for an app PIN (and optionally your fingerprint) when opening ImmichCtrl").active(prefs::load().app_lock).build();
+    {
+        let w = win.clone();
+        lock_row.connect_active_notify(move |r| {
+            let on = r.is_active();
+            if on == prefs::load().app_lock {
+                return;
+            }
+            if on {
+                let r2 = r.clone();
+                lock::choose_pin(&w, move |ok| {
+                    let mut p = prefs::load();
+                    p.app_lock = ok;
+                    prefs::save(&p);
+                    if !ok {
+                        r2.set_active(false);
+                    } else {
+                        crate::data::lock::unlocked();
+                    }
+                });
+            } else {
+                crate::data::lock::clear_pin();
+                let mut p = prefs::load();
+                p.app_lock = false;
+                prefs::save(&p);
+            }
+        });
+    }
+    g.add(&lock_row);
+    let change = adw::ActionRow::builder().title("Change app PIN").activatable(true).build();
+    {
+        let w = win.clone();
+        change.connect_activated(move |_| lock::choose_pin(&w, |_| {}));
+    }
+    g.add(&change);
+    switch(&g, "Unlock with fingerprint", "Through the phone's fingerprint reader (fprintd). The PIN still works.", |p| p.app_lock_fingerprint, |p, v| p.app_lock_fingerprint = v);
+    combo(&g, "Lock again", &[("0", "As soon as you leave the app"), ("60", "After 1 minute away"), ("300", "After 5 minutes away"), ("900", "After 15 minutes away"), ("3600", "After 1 hour away"), ("4294967295", "Only when the app restarts")], |p| p.app_lock_timeout.to_string(), |p, v| p.app_lock_timeout = v.parse().unwrap_or(0));
+    switch(&g, "Fingerprint for the locked folder", "Remembers your locked-folder PIN on this phone, released by the fingerprint", |p| p.locked_folder_fingerprint, |p, v| p.locked_folder_fingerprint = v);
+    switch(&g, "Read-only mode", "Only the timeline, nothing can be changed. Good for handing the phone to a child.", |p| p.read_only, |p, v| p.read_only = v);
+    switch(&g, "Show maps", "Map tiles come from OpenStreetMap, which sees your IP address and the area shown", |p| p.show_maps, |p, v| p.show_maps = v);
+    page.add(&g);
+
+    // Photos.
+    let g = adw::PreferencesGroup::builder().title("Photos").description("Pinch the grid to change how many photos fit in a row.").build();
+    spin(&g, "Photos per row", "", 2.0, 7.0, 1.0, |p| p.columns, |p, v| p.columns = v);
+    combo(&g, "Group by", &[("day", "Day"), ("month", "Month")], |p| p.group_by.clone(), |p, v| p.group_by = v.to_string());
+    switch(&g, "Memories", "\"On this day\" at the top of Photos", |p| p.show_memories, |p, v| p.show_memories = v);
+    switch(&g, "Partners' photos in Photos", "For partners you've chosen to show there", |p| p.with_partners, |p, v| p.with_partners = v);
+    switch(&g, "Ask before moving to the trash", "", |p| p.confirm_delete, |p, v| p.confirm_delete = v);
+    page.add(&g);
+
+    // Viewer.
+    let g = adw::PreferencesGroup::builder().title("Viewer").build();
+    switch(&g, "Load originals when zooming", "Sharper zoomed-in photos, uses more data", |p| p.load_original, |p, v| p.load_original = v);
+    switch(&g, "Play videos automatically", "", |p| p.auto_play_videos, |p, v| p.auto_play_videos = v);
+    switch(&g, "Loop videos", "", |p| p.loop_videos, |p, v| p.loop_videos = v);
+    page.add(&g);
+
+    // On this phone.
+    let g = adw::PreferencesGroup::builder().title("On this phone").build();
+    switch(&g, "Show this phone's photos", "Photos on the phone that aren't backed up yet, in Photos", |p| p.show_local, |p, v| p.show_local = v);
+    switch(&g, "Backup indicator", "Mark what is only on the phone and what is on the server", |p| p.storage_indicator, |p, v| p.storage_indicator = v);
+    page.add(&g);
+
+    // Sharing.
+    let g = adw::PreferencesGroup::builder().title("Sharing").build();
+    combo(&g, "Size", &[("ask", "Ask every time"), ("full", "Full size"), ("smaller", "Smaller file")], |p| p.share_size.clone(), |p, v| p.share_size = v.to_string());
+    switch(&g, "Remove location when sharing", "Takes the GPS position out of photos you send to other apps", |p| p.share_strip_location, |p, v| p.share_strip_location = v);
+    page.add(&g);
+
+    // Slideshow.
+    let g = adw::PreferencesGroup::builder().title("Slideshow").build();
+    spin(&g, "Seconds per photo", "", 2.0, 60.0, 1.0, |p| p.slide_seconds, |p, v| p.slide_seconds = v);
+    switch(&g, "Shuffle", "", |p| p.slide_shuffle, |p, v| p.slide_shuffle = v);
+    switch(&g, "Loop", "", |p| p.slide_loop, |p, v| p.slide_loop = v);
+    page.add(&g);
+
+    // Storage.
+    let g = adw::PreferencesGroup::builder().title("Storage").build();
+    spin(&g, "Image cache (MB)", "Thumbnails and previews kept on the phone", 128.0, 8192.0, 128.0, |p| p.cache_mb, |p, v| p.cache_mb = v);
+    let clear = adw::ButtonRow::builder().title("Clear the cache").build();
+    {
+        let w = win.clone();
+        clear.connect_activated(move |_| {
+            let _ = std::fs::remove_dir_all(gtk::glib::user_cache_dir().join("immichctrl"));
+            w.toast("Cache cleared");
+        });
+    }
+    g.add(&clear);
+    page.add(&g);
+
+    // Back up and restore settings.
+    let g = adw::PreferencesGroup::builder().title("Back up and restore settings").description("Preferences only: never sign-in details, the app lock, read-only mode or whether automatic backup is on.").build();
+    let export = adw::ButtonRow::builder().title("Save settings to a file").build();
+    let import = adw::ButtonRow::builder().title("Restore settings from a file").build();
+    {
+        let w = win.clone();
+        export.connect_activated(move |_| crate::ui::account::export_settings(&w));
+    }
+    {
+        let w = win.clone();
+        import.connect_activated(move |_| crate::ui::account::import_settings(&w));
+    }
+    g.add(&export);
+    g.add(&import);
+    page.add(&g);
+    let _ = util::bytes;
+    util::toolbar_page("Settings", &adw::HeaderBar::new(), &page)
+}

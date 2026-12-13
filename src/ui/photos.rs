@@ -20,11 +20,15 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
     memories.set_margin_bottom(6);
     let mem_scroll = gtk::ScrolledWindow::builder().child(&memories).vscrollbar_policy(gtk::PolicyType::Never).visible(false).build();
     root.append(&mem_scroll);
-    let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery {
+    let p = crate::data::prefs::load();
+    let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Photos(TimelineQuery {
         visibility: Some("timeline".into()),
         with_stacked: Some(true),
+        with_partners: p.with_partners.then_some(true),
         ..Default::default()
     })));
+    mem_scroll.set_visible(false);
+    let show_memories = p.show_memories;
     root.append(&g.widget);
     let title = header.title_widget().unwrap_or_else(|| adw::WindowTitle::new("Photos", "").upcast());
     grid::selection_actions(win, &client, &g, header, &title);
@@ -59,7 +63,7 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
             click.connect_released(move |_, _, _, _| viewer::open(&win, c3.clone(), assets.clone(), 0, false));
             card.add_controller(click);
             memories.append(&card);
-            mem_scroll.set_visible(true);
+            mem_scroll.set_visible(show_memories);
         }
     });
     root.upcast()
