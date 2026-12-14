@@ -153,10 +153,23 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         }
     }
     let bar = tab_bar(&stack, &[("photos", titles[0], "image-x-generic-symbolic"), ("search", titles[1], "system-search-symbolic"), ("library", titles[2], "folder-pictures-symbolic")]);
+    // The bar floats over the photos with them blurred behind it (blurbar.rs).
+    // What the bar blurs gets the page colour, so nothing sharp shows through the blur.
+    stack.add_css_class("ctrl-blur-source");
+    let bar = crate::ui::blurbar::BlurBar::new(&bar, &stack, 999.0, false);
+    bar.set_halign(gtk::Align::Center);
+    bar.set_valign(gtk::Align::End);
     bar.set_visible(!read_only);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stack));
     overlay.add_overlay(&bar);
+    // IMMICHCTRL_TEST_FRAMES=12 (test instances): after 12 s, scrolls the timeline for 4 s and prints
+    // the frame times (with or without blur: CTRL_BLUR=0).
+    if crate::test_mode() {
+        if let Some(secs) = std::env::var("IMMICHCTRL_TEST_FRAMES").ok().and_then(|v| v.parse().ok()) {
+            crate::ui::frametest::schedule(&stack, secs);
+        }
+    }
     // Tablets and foldables: the tabs move to the header, the floating bar goes.
     let wide = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MinWidth, 700.0, adw::LengthUnit::Sp));
     wide.add_setter(&bar, "visible", Some(&false.to_value()));

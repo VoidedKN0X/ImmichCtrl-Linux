@@ -19,3 +19,5 @@ pub mod viewer;
 pub mod viewer_extra;
 pub mod window;
 pub mod you;
+pub mod blurbar;
+pub mod frametest;
