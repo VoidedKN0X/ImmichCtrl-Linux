@@ -249,7 +249,7 @@ impl Grid {
         let stack = gtk::Stack::new();
         stack.add_named(&util::loading_page("Loading photos…"), Some("loading"));
         stack.add_named(&overlay, Some("grid"));
-        stack.add_named(&adw::StatusPage::builder().icon_name("image-x-generic-symbolic").title("Nothing here").build(), Some("empty"));
+        stack.add_named(&adw::StatusPage::builder().icon_name("image-x-generic-symbolic").title(crate::i18n::t("Nothing here")).build(), Some("empty"));
 
         match source {
             Source::List(items) => {
@@ -277,12 +277,12 @@ impl Grid {
                 inner.refresh(&stack);
                 // Changes from other devices appear by themselves.
                 let (weak, st) = (Rc::downgrade(&inner), stack.downgrade());
-                glib::timeout_add_seconds_local(60, move || {
-                    let (Some(inner), Some(stack)) = (weak.upgrade(), st.upgrade()) else { return glib::ControlFlow::Break };
+                // Only while the grid is on screen: no timer with the window closed.
+                crate::ui::util::every_while_mapped(&stack, 60, move || {
+                    let (Some(inner), Some(stack)) = (weak.upgrade(), st.upgrade()) else { return };
                     if inner.win.widget().is_active() {
                         inner.refresh(&stack);
                     }
-                    glib::ControlFlow::Continue
                 });
             }
         }
@@ -523,8 +523,9 @@ impl Inner {
         if let Some(f) = self.on_selection.borrow().as_ref() {
             f(n);
         }
+        let count = self.selection.borrow().len();
         for f in self.on_selection_extra.borrow().iter() {
-            f(self.selection.borrow().len());
+            f(count);
         }
     }
 
@@ -564,7 +565,7 @@ impl Inner {
             Some(path) => {
                 load_local_thumb(&pic, path.clone(), asset.is_image);
                 if prefs::load().storage_indicator {
-                    overlay.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text("Only on this phone").build());
+                    overlay.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text(crate::i18n::t("Only on this phone")).build());
                 }
             }
             None => {
@@ -755,7 +756,7 @@ pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header:
     }
     header.pack_end(&slideshow);
     actions.set_visible(false);
-    let cancel = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Cancel").visible(false).build();
+    let cancel = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text(crate::i18n::t("Cancel")).visible(false).build();
     {
         let grid = grid.clone();
         cancel.connect_clicked(move |_| grid.clear_selection());

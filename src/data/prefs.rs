@@ -149,13 +149,16 @@ pub fn save(p: &Prefs) {
 }
 
 pub fn set_autostart(on: bool) {
+    if crate::test_mode() {
+        return; // a test instance never starts at login
+    }
     let dir = gtk::glib::user_config_dir().join("autostart");
     let file = dir.join("com.vknxworks.ImmichCtrl.Background.desktop");
     if !on {
         let _ = std::fs::remove_file(file);
         return;
     }
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "immichctrl".into());
+    let exe = crate::exe_path();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(file, format!(
         "[Desktop Entry]\nType=Application\nName=ImmichCtrl (backup)\nComment=Backs up your photos to Immich\nExec={exe} --background\nIcon=com.vknxworks.ImmichCtrl\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"

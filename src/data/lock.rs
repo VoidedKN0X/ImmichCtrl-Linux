@@ -38,7 +38,7 @@ pub fn set_pin(pin: &str) -> bool {
     rand::thread_rng().fill_bytes(&mut salt);
     let value = format!("{}:{}", hex::encode(salt), hash(&salt, pin));
     block(async {
-        let Ok(kr) = oo7::Keyring::new().await else { return false };
+        let Some(kr) = crate::keyring_open().await else { return false };
         kr.unlock().await.ok();
         kr.create_item(crate::i18n::t("ImmichCtrl app PIN"), &attrs(), value.into_bytes(), true).await.is_ok()
     })
@@ -46,7 +46,7 @@ pub fn set_pin(pin: &str) -> bool {
 
 pub fn check_pin(pin: &str) -> bool {
     let stored = block(async {
-        let kr = oo7::Keyring::new().await.ok()?;
+        let kr = crate::keyring_open().await?;
         kr.unlock().await.ok();
         let items = kr.search_items(&attrs()).await.ok()?;
         let s = items.first()?.secret().await.ok()?;
@@ -66,7 +66,7 @@ fn folder_attrs() -> HashMap<&'static str, &'static str> {
 pub fn remember_folder_pin(pin: &str) {
     let pin = pin.to_string();
     block(async move {
-        if let Ok(kr) = oo7::Keyring::new().await {
+        if let Some(kr) = crate::keyring_open().await {
             kr.unlock().await.ok();
             let _ = kr.create_item("ImmichCtrl locked folder", &folder_attrs(), pin.into_bytes(), true).await;
         }
@@ -75,7 +75,7 @@ pub fn remember_folder_pin(pin: &str) {
 
 pub fn folder_pin() -> Option<String> {
     block(async {
-        let kr = oo7::Keyring::new().await.ok()?;
+        let kr = crate::keyring_open().await?;
         kr.unlock().await.ok();
         let s = kr.search_items(&folder_attrs()).await.ok()?.first()?.secret().await.ok()?;
         String::from_utf8(s.to_vec()).ok()
@@ -84,7 +84,7 @@ pub fn folder_pin() -> Option<String> {
 
 pub fn clear_pin() {
     block(async {
-        if let Ok(kr) = oo7::Keyring::new().await {
+        if let Some(kr) = crate::keyring_open().await {
             let _ = kr.delete(&attrs()).await;
         }
     });
@@ -132,6 +132,7 @@ pub async fn verify_fingerprint() -> bool {
         return false;
     }
     let (tx, rx) = async_channel::bounded::<bool>(1);
+    #[allow(deprecated)] // subscribe_to_signal needs a 'static closure type we can't name here
     let sub = conn.signal_subscribe(Some("net.reactivated.Fprint"), Some(iface), Some("VerifyStatus"), Some(&path), None, gio::DBusSignalFlags::NONE, move |_, _, _, _, _, params| {
         if let Some((result, done)) = params.get::<(String, bool)>() {
             if done || result == "verify-match" {
@@ -145,6 +146,7 @@ pub async fn verify_fingerprint() -> bool {
     } else {
         false
     };
+    #[allow(deprecated)]
     #[allow(deprecated)]
     conn.signal_unsubscribe(sub);
     let _ = conn.call_future(Some("net.reactivated.Fprint"), &path, iface, "VerifyStop", None, None, gio::DBusCallFlags::NONE, 5000).await;

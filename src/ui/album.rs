@@ -30,7 +30,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { album_id: Some(id.clone()), ..Default::default() })));
     grid::selection_actions(win, &client, &g, &header, title.upcast_ref());
     // Remove the selected photos from this album.
-    let remove = gtk::Button::builder().icon_name("list-remove-symbolic").tooltip_text("Remove from album").visible(false).build();
+    let remove = gtk::Button::builder().icon_name("list-remove-symbolic").tooltip_text(crate::i18n::t("Remove from album")).visible(false).build();
     header.pack_end(&remove);
     {
         let (win, client, id, g) = (win.clone(), client.clone(), id.clone(), g.clone());
@@ -67,7 +67,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
     let s3 = gio::Menu::new();
     s3.append(Some("Delete album"), Some("album.delete"));
     menu.append_section(None, &s3);
-    header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).build());
+    header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).menu_model(&menu).build());
 
     let page = util::toolbar_page(&name, &header, &g.widget);
     let group = gio::SimpleActionGroup::new();
@@ -111,7 +111,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
             let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Description")).activates_default(true).build();
             let d = adw::AlertDialog::new(Some(crate::i18n::t("Description")), None);
             d.set_extra_child(Some(&entry));
-            d.add_responses(&[("cancel", "Cancel"), ("ok", "Save")]);
+            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Save"))]);
             d.set_default_response(Some("ok"));
             let (w2, c, id, title) = (w.clone(), c.clone(), id.clone(), title.clone());
             d.connect_response(None, move |_, r| {
@@ -148,7 +148,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
         let (w, c, id) = (win.clone(), client.clone(), id.clone());
         add("delete", Box::new(move || {
             let d = adw::AlertDialog::new(Some(crate::i18n::t("Delete this album?")), Some(crate::i18n::t("The photos stay in your library.")));
-            d.add_responses(&[("cancel", "Cancel"), ("ok", "Delete")]);
+            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Delete"))]);
             d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
             let (w2, c, id) = (w.clone(), c.clone(), id.clone());
             d.connect_response(None, move |_, r| {
@@ -185,7 +185,7 @@ fn pick_photos(win: &Window, client: Client, album: String, target: Rc<grid::Gri
     header.set_title_widget(Some(&t));
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { visibility: Some("timeline".into()), ..Default::default() })));
     g.start_selecting();
-    let done = gtk::Button::builder().label("Add").css_classes(["suggested-action"]).build();
+    let done = gtk::Button::builder().label(crate::i18n::t("Add")).css_classes(["suggested-action"]).build();
     header.pack_end(&done);
     let page = util::toolbar_page(crate::i18n::t("Add photos"), &header, &g.widget);
     {
@@ -226,7 +226,7 @@ fn share_people(win: &Window, client: Client, album: String) {
         let in_album: Vec<String> = a.album_users.iter().map(|u| u.user.id.clone()).collect();
         for u in &a.album_users {
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&u.user.name)).subtitle(if u.role == "editor" { crate::i18n::t("Can add and remove photos") } else { crate::i18n::t("Can view") }).build();
-            let rm = gtk::Button::builder().icon_name("list-remove-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).build();
+            let rm = gtk::Button::builder().icon_name("list-remove-symbolic").tooltip_text(crate::i18n::t("Remove")).valign(gtk::Align::Center).css_classes(["flat"]).build();
             row.add_suffix(&rm);
             let (w, c, album, uid, group, row2) = (w.clone(), c.clone(), album.clone(), u.user.id.clone(), shared.clone(), row.clone());
             rm.connect_clicked(move |_| {
@@ -258,7 +258,7 @@ fn share_people(win: &Window, client: Client, album: String) {
 fn comments(win: &Window, client: Client, album: String) {
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).build();
     let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Add a comment")).hexpand(true).build();
-    let like = gtk::Button::builder().icon_name("emblem-favorite-symbolic").tooltip_text("Like").build();
+    let like = gtk::Button::builder().icon_name("emblem-favorite-symbolic").tooltip_text(crate::i18n::t("Like")).build();
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     bar.set_margin_start(12);
     bar.set_margin_end(12);

@@ -60,13 +60,13 @@ fn thumb(client: &Client, id: &str, size: i32) -> gtk::Picture {
 pub fn people(win: &Window, client: Client) {
     let flow = gtk::FlowBox::builder().max_children_per_line(6).min_children_per_line(3).selection_mode(gtk::SelectionMode::None).homogeneous(true).margin_start(12).margin_end(12).margin_top(6).margin_bottom(12).build();
     let header = crate::ui::util::back_bar();
-    let select = gtk::ToggleButton::builder().icon_name("selection-mode-symbolic").tooltip_text("Select").build();
-    let hide = gtk::Button::builder().icon_name("view-conceal-symbolic").tooltip_text("Hide").visible(false).build();
-    let merge = gtk::Button::builder().icon_name("merge-symbolic").tooltip_text("Merge into one person").visible(false).build();
+    let select = gtk::ToggleButton::builder().icon_name("selection-mode-symbolic").tooltip_text(crate::i18n::t("Select")).build();
+    let hide = gtk::Button::builder().icon_name("view-conceal-symbolic").tooltip_text(crate::i18n::t("Hide")).visible(false).build();
+    let merge = gtk::Button::builder().icon_name("merge-symbolic").tooltip_text(crate::i18n::t("Merge into one person")).visible(false).build();
     header.pack_end(&select);
     header.pack_end(&merge);
     header.pack_end(&hide);
-    let show_hidden = gtk::ToggleButton::builder().icon_name("view-reveal-symbolic").tooltip_text("Show hidden people").build();
+    let show_hidden = gtk::ToggleButton::builder().icon_name("view-reveal-symbolic").tooltip_text(crate::i18n::t("Show hidden people")).build();
     header.pack_start(&show_hidden);
     win.push(&util::toolbar_page(crate::i18n::t("People"), &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build()));
     let chosen: Rc<RefCell<BTreeSet<String>>> = Default::default();
@@ -161,11 +161,11 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
     let t = adw::WindowTitle::new(&title, "");
     header.set_title_widget(Some(&t));
     let menu = gio::Menu::new();
-    menu.append(Some("Rename"), Some("person.rename"));
-    menu.append(Some("Hide"), Some("person.hide"));
-    menu.append(Some("Favourite"), Some("person.favorite"));
-    menu.append(Some("Merge with…"), Some("person.merge"));
-    header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).build());
+    menu.append(Some(crate::i18n::t("Rename")), Some("person.rename"));
+    menu.append(Some(crate::i18n::t("Hide")), Some("person.hide"));
+    menu.append(Some(crate::i18n::t("Favourite")), Some("person.favorite"));
+    menu.append(Some(crate::i18n::t("Merge with…")), Some("person.merge"));
+    header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).menu_model(&menu).build());
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { person_id: Some(id.clone()), ..Default::default() })));
     grid::selection_actions(win, &client, &g, &header, t.upcast_ref());
     let page = util::toolbar_page(&title, &header, &g.widget);
@@ -251,7 +251,7 @@ pub fn map(win: &Window, client: Client) {
         let layer = shumate::MarkerLayer::new(&vp);
         map.add_overlay_layer(&layer);
         let header = crate::ui::util::back_bar();
-        let fav = gtk::ToggleButton::builder().icon_name("starred-symbolic").tooltip_text("Favourites only").build();
+        let fav = gtk::ToggleButton::builder().icon_name("starred-symbolic").tooltip_text(crate::i18n::t("Favourites only")).build();
         let range = gtk::DropDown::from_strings(&[crate::i18n::t("All time"), crate::i18n::t("Last year"), crate::i18n::t("Last 30 days")]);
         header.pack_end(&fav);
         header.pack_end(&range);
@@ -336,9 +336,9 @@ pub fn shared_links(win: &Window, client: Client) {
                 .subtitle(glib::markup_escape_text(&format!("{expires}{}{}", if l.password.is_some() { crate::i18n::t(" · Password") } else { "" }, if l.allow_download { "" } else { crate::i18n::t(" · No downloads") })))
                 .build();
             let url = format!("{base}/share/{}", l.slug.clone().unwrap_or(l.key.clone()));
-            let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").valign(gtk::Align::Center).tooltip_text("Copy").css_classes(["flat"]).build();
-            let dl = gtk::Button::builder().icon_name(if l.allow_download { "folder-download-symbolic" } else { "action-unavailable-symbolic" }).valign(gtk::Align::Center).tooltip_text("Allow downloads").css_classes(["flat"]).build();
-            let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text("Delete").css_classes(["flat"]).build();
+            let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Copy")).css_classes(["flat"]).build();
+            let dl = gtk::Button::builder().icon_name(if l.allow_download { "folder-download-symbolic" } else { "action-unavailable-symbolic" }).valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Allow downloads")).css_classes(["flat"]).build();
+            let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Delete")).css_classes(["flat"]).build();
             row.add_suffix(&copy);
             row.add_suffix(&dl);
             row.add_suffix(&del);
@@ -503,7 +503,7 @@ pub fn duplicates(win: &Window, client: Client) {
                 let size = a.exif_info.as_ref().and_then(|e| e.file_size_in_byte).map(util::bytes).unwrap_or_default();
                 let dims = a.exif_info.as_ref().and_then(|e| e.exif_image_width.zip(e.exif_image_height)).map(|(w, h)| format!("{w}×{h}")).unwrap_or_default();
                 col.append(&gtk::Label::builder().label(format!("{dims}\n{size}")).justify(gtk::Justification::Center).css_classes(["caption"]).build());
-                let k = gtk::CheckButton::builder().label("Keep").active(keep.borrow().contains(&a.id)).halign(gtk::Align::Center).build();
+                let k = gtk::CheckButton::builder().label(crate::i18n::t("Keep")).active(keep.borrow().contains(&a.id)).halign(gtk::Align::Center).build();
                 let (keep, id) = (keep.clone(), a.id.clone());
                 k.connect_toggled(move |b| {
                     if b.is_active() { keep.borrow_mut().insert(id.clone()); } else { keep.borrow_mut().remove(&id); }
@@ -512,7 +512,7 @@ pub fn duplicates(win: &Window, client: Client) {
                 row.append(&col);
             }
             g.add(&gtk::ScrolledWindow::builder().child(&row).vscrollbar_policy(gtk::PolicyType::Never).build());
-            let resolve = gtk::Button::builder().label("Keep the chosen, trash the rest").css_classes(["pill"]).halign(gtk::Align::Center).margin_top(8).build();
+            let resolve = gtk::Button::builder().label(crate::i18n::t("Keep the chosen, trash the rest")).css_classes(["pill"]).halign(gtk::Align::Center).margin_top(8).build();
             g.add(&resolve);
             let (w, c, all, page2, g2, dup_id) = (w.clone(), c.clone(), dg.assets.iter().map(|a| a.id.clone()).collect::<Vec<_>>(), page.clone(), g.clone(), dg.duplicate_id.clone());
             resolve.connect_clicked(move |_| {
@@ -539,7 +539,7 @@ pub fn offline(win: &Window, client: Client) {
     page.add(&group);
     for album in crate::data::offline::list() {
         let row = adw::ActionRow::builder().title(glib::markup_escape_text(&album.name)).subtitle(crate::i18n::f("{a0} items", &[("a0", &album.files.len() as &dyn std::fmt::Display)])).activatable(true).build();
-        let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text("Remove from this phone").css_classes(["flat"]).build();
+        let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Remove from this phone")).css_classes(["flat"]).build();
         row.add_suffix(&del);
         {
             let (group, row2, id) = (group.clone(), row.clone(), album.id.clone());

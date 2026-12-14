@@ -124,7 +124,7 @@ pub fn copy_text(win: &Window, client: Client, id: String) {
         let text = boxes.iter().map(|b| b.text.clone()).collect::<Vec<_>>().join("\n");
         let view = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).editable(false).left_margin(12).right_margin(12).top_margin(12).build();
         view.buffer().set_text(&text);
-        let copy = gtk::Button::builder().label("Copy all").css_classes(["suggested-action", "pill"]).halign(gtk::Align::Center).margin_bottom(12).build();
+        let copy = gtk::Button::builder().label(crate::i18n::t("Copy all")).css_classes(["suggested-action", "pill"]).halign(gtk::Align::Center).margin_bottom(12).build();
         let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
         col.append(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build());
         col.append(&copy);
@@ -346,7 +346,7 @@ pub fn open_stack(win: &Window, client: Client, stack_id: String) {
             let ov = gtk::Overlay::new();
             ov.set_child(Some(&pic));
             if a.id == stack.primary_asset_id {
-                ov.add_overlay(&gtk::Label::builder().label("Cover").halign(gtk::Align::Start).valign(gtk::Align::Start).css_classes(["cell-badge"]).build());
+                ov.add_overlay(&gtk::Label::builder().label(crate::i18n::t("Cover")).halign(gtk::Align::Start).valign(gtk::Align::Start).css_classes(["cell-badge"]).build());
             }
             let menu = gio::Menu::new();
             menu.append(Some(crate::i18n::t("Open")), Some(&format!("stack.open::{}", a.id)));
@@ -354,7 +354,7 @@ pub fn open_stack(win: &Window, client: Client, stack_id: String) {
             let mb = gtk::MenuButton::builder().child(&ov).menu_model(&menu).css_classes(["flat"]).build();
             flow.append(&mb);
         }
-        let unstack = gtk::Button::builder().label("Unstack").css_classes(["pill"]).halign(gtk::Align::Center).margin_top(12).margin_bottom(12).build();
+        let unstack = gtk::Button::builder().label(crate::i18n::t("Unstack")).css_classes(["pill"]).halign(gtk::Align::Center).margin_top(12).margin_bottom(12).build();
         let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
         col.append(&gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build());
         col.append(&unstack);
@@ -428,9 +428,9 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
         }
     };
     update();
-    let rotate = gtk::Button::builder().icon_name("object-rotate-right-symbolic").tooltip_text("Rotate").build();
-    let mirror = gtk::Button::builder().icon_name("object-flip-horizontal-symbolic").tooltip_text("Mirror").build();
-    let flip = gtk::Button::builder().icon_name("object-flip-vertical-symbolic").tooltip_text("Flip").build();
+    let rotate = gtk::Button::builder().icon_name("object-rotate-right-symbolic").tooltip_text(crate::i18n::t("Rotate")).build();
+    let mirror = gtk::Button::builder().icon_name("object-flip-horizontal-symbolic").tooltip_text(crate::i18n::t("Mirror")).build();
+    let flip = gtk::Button::builder().icon_name("object-flip-vertical-symbolic").tooltip_text(crate::i18n::t("Flip")).build();
     let ratios = gtk::DropDown::from_strings(&[crate::i18n::t("Original"), crate::i18n::t("Square"), "4:3", "3:4", "16:9", "9:16"]);
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     tools.set_halign(gtk::Align::Center);
@@ -467,8 +467,8 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
             u();
         });
     }
-    let save = gtk::Button::builder().label("Save").css_classes(["suggested-action", "pill"]).build();
-    let undo = gtk::Button::builder().label("Undo all edits").css_classes(["pill"]).build();
+    let save = gtk::Button::builder().label(crate::i18n::t("Save")).css_classes(["suggested-action", "pill"]).build();
+    let undo = gtk::Button::builder().label(crate::i18n::t("Undo all edits")).css_classes(["pill"]).build();
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     buttons.set_halign(gtk::Align::Center);
     buttons.set_margin_bottom(12);
@@ -533,8 +533,8 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
     end.set_value(duration_s);
     start.set_draw_value(true);
     end.set_draw_value(true);
-    let save_server = gtk::Button::builder().label("Save as new video in Immich").css_classes(["suggested-action", "pill"]).build();
-    let save_phone = gtk::Button::builder().label("Save on this phone").css_classes(["pill"]).build();
+    let save_server = gtk::Button::builder().label(crate::i18n::t("Save as new video in Immich")).css_classes(["suggested-action", "pill"]).build();
+    let save_phone = gtk::Button::builder().label(crate::i18n::t("Save on this phone")).css_classes(["pill"]).build();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 10);
     col.set_margin_start(12);
     col.set_margin_end(12);
@@ -684,7 +684,7 @@ pub fn shared_link_dialog(win: &Window, client: Client, album: Option<String>, a
     }
     page.add(&g);
     let bg = adw::PreferencesGroup::new();
-    let make = gtk::Button::builder().label("Create link").css_classes(["suggested-action", "pill"]).build();
+    let make = gtk::Button::builder().label(crate::i18n::t("Create link")).css_classes(["suggested-action", "pill"]).build();
     bg.add(&make);
     page.add(&bg);
     let d = dialog(win, crate::i18n::t("Share a link"), &page, 560);

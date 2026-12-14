@@ -23,9 +23,9 @@ pub fn open_collection(win: &Window, client: Client, title: &str, query: Timelin
     grid::selection_actions(win, &client, &g, &header, t.upcast_ref());
     if trash {
         let menu = gtk::gio::Menu::new();
-        menu.append(Some("Restore everything"), Some("trash.restore"));
-        menu.append(Some("Empty trash"), Some("trash.empty"));
-        let mb = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).build();
+        menu.append(Some(crate::i18n::t("Restore everything")), Some("trash.restore"));
+        menu.append(Some(crate::i18n::t("Empty trash")), Some("trash.empty"));
+        let mb = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).menu_model(&menu).build();
         header.pack_end(&mb);
         let group = gtk::gio::SimpleActionGroup::new();
         for (name, empty) in [("restore", false), ("empty", true)] {
@@ -129,13 +129,13 @@ pub fn view(win: &Window) -> gtk::Widget {
     // Albums: find, sort, grid or list; then the ones shared with you.
     let albums = adw::PreferencesGroup::builder().title(crate::i18n::t("Albums")).build();
     let header_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New album").css_classes(["flat"]).build();
+    let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text(crate::i18n::t("New album")).css_classes(["flat"]).build();
     let sort_menu = gio::Menu::new();
     for (key, name) in ALBUM_SORTS {
         sort_menu.append(Some(name), Some(&format!("albums.sort::{key}")));
     }
-    let sort = gtk::MenuButton::builder().icon_name("view-sort-descending-symbolic").tooltip_text("Sort albums").menu_model(&sort_menu).css_classes(["flat"]).build();
-    let layout = gtk::Button::builder().icon_name(if p.album_grid { "view-list-symbolic" } else { "view-grid-symbolic" }).tooltip_text("Grid or list").css_classes(["flat"]).build();
+    let sort = gtk::MenuButton::builder().icon_name("view-sort-descending-symbolic").tooltip_text(crate::i18n::t("Sort albums")).menu_model(&sort_menu).css_classes(["flat"]).build();
+    let layout = gtk::Button::builder().icon_name(if p.album_grid { "view-list-symbolic" } else { "view-grid-symbolic" }).tooltip_text(crate::i18n::t("Grid or list")).css_classes(["flat"]).build();
     header_box.append(&layout);
     header_box.append(&sort);
     header_box.append(&new);
@@ -427,7 +427,7 @@ pub fn ask_name(win: &Window, title: &str, then: impl Fn(String) + 'static) {
     let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Album name")).activates_default(true).build();
     let d = adw::AlertDialog::new(Some(title), None);
     d.set_extra_child(Some(&entry));
-    d.add_responses(&[("cancel", "Cancel"), ("ok", "Create")]);
+    d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Create"))]);
     d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("ok"));
     d.connect_response(None, move |_, r| {

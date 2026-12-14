@@ -47,7 +47,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     let settings = adw::PreferencesGroup::builder().title(crate::i18n::t("Automatic backup")).build();
     let auto = adw::SwitchRow::builder().title(crate::i18n::t("Back up automatically")).subtitle(crate::i18n::t("New photos and videos in the folders below go to Immich")).active(p.backup_enabled).build();
-    let bg = adw::SwitchRow::builder().title(crate::i18n::t("Keep running in the background")).subtitle(crate::i18n::t("Keep backing up with the window closed, and start at login")).active(p.background).build();
+    let bg_sub = |on: bool| if on { crate::i18n::t("Keep backing up with the window closed, and start at login") } else { crate::i18n::t("Off: ImmichCtrl quits when you close it and doesn't start at login, so nothing is backed up until you open it") };
+    let bg = adw::SwitchRow::builder().title(crate::i18n::t("Run in the background")).subtitle(bg_sub(p.background)).active(p.background).build();
     let parallel = adw::SpinRow::with_range(1.0, 4.0, 1.0);
     parallel.set_title(crate::i18n::t("Uploads at the same time"));
     parallel.set_value(p.backup_parallel as f64);
@@ -98,7 +99,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let w = win.clone();
         free_row.connect_activated(move |row| {
             let d = adw::AlertDialog::new(Some(crate::i18n::t("Free up space?")), Some(&crate::i18n::f("{a0} photos and videos that are safely on the server go to this phone's trash.", &[("a0", &files.len() as &dyn std::fmt::Display)])));
-            d.add_responses(&[("cancel", "Cancel"), ("ok", "Free up space")]);
+            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Free up space"))]);
             d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
             let (files, w2, row) = (files.clone(), w.clone(), row.clone());
             d.connect_response(None, move |_, r| {
@@ -118,15 +119,18 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             let mut p = prefs::load();
             p.backup_enabled = r.is_active();
             prefs::save(&p);
+            crate::set_resident(p.background && p.backup_enabled);
             if p.backup_enabled {
                 backup::run_now(&win);
             }
         });
     }
-    bg.connect_active_notify(|r| {
+    bg.connect_active_notify(move |r| {
         let mut p = prefs::load();
         p.background = r.is_active();
         prefs::save(&p);
+        r.set_subtitle(bg_sub(p.background));
+        crate::set_resident(p.background && p.backup_enabled);
     });
     parallel.connect_value_notify(|r| {
         let mut p = prefs::load();
@@ -140,7 +144,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     });
 
     let folders = adw::PreferencesGroup::builder().title(crate::i18n::t("Folders")).description(crate::i18n::t("Photos and videos in these folders (and their subfolders) are backed up.")).build();
-    let add = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Add a folder").css_classes(["flat"]).build();
+    let add = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text(crate::i18n::t("Add a folder")).css_classes(["flat"]).build();
     folders.set_header_suffix(Some(&add));
     for f in p.backup_folders.clone() {
         folders.add(&folder_row(&folders, f));
@@ -170,7 +174,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
 fn folder_row(group: &adw::PreferencesGroup, f: String) -> adw::ActionRow {
     let row = adw::ActionRow::builder().title(gtk::glib::markup_escape_text(&f)).build();
-    let rm = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).build();
+    let rm = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(crate::i18n::t("Remove")).valign(gtk::Align::Center).css_classes(["flat"]).build();
     row.add_suffix(&rm);
     let (group, row2) = (group.clone(), row.clone());
     rm.connect_clicked(move |_| {

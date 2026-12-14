@@ -39,7 +39,7 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     let header = adw::HeaderBar::builder().title_widget(&title).build();
     let stage = gtk::Stack::builder().transition_type(gtk::StackTransitionType::SlideLeftRight).vexpand(true).build();
     stage.add_css_class("viewer");
-    let fav = gtk::Button::builder().icon_name("emblem-favorite-symbolic").tooltip_text("Favourite").css_classes(["flat", "circular"]).build();
+    let fav = gtk::Button::builder().icon_name("emblem-favorite-symbolic").tooltip_text(crate::i18n::t("Favourite")).css_classes(["flat", "circular"]).build();
     let st = Rc::new(State {
         win: win.clone(),
         client,
@@ -63,7 +63,7 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     let share = mk("send-to-symbolic", crate::i18n::t("Save a copy"));
     let info = mk("help-about-symbolic", crate::i18n::t("Details"));
     let delete = mk(if trash { "edit-undo-symbolic" } else { "user-trash-symbolic" }, if trash { crate::i18n::t("Restore") } else { crate::i18n::t("Move to trash") });
-    let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").css_classes(["flat", "circular"]).build();
+    let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).css_classes(["flat", "circular"]).build();
     island.append(&share);
     if !trash && !read_only {
         island.append(&fav);
@@ -425,7 +425,7 @@ impl State {
             }
             "delete" if crate::data::prefs::load().confirm_delete && !CONFIRMED.with(|c| c.replace(false)) => {
                 let d = adw::AlertDialog::new(Some(crate::i18n::t("Move to the trash?")), Some(crate::i18n::t("You can restore it from the trash.")));
-                d.add_responses(&[("cancel", "Cancel"), ("ok", "Move to trash")]);
+                d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Move to trash"))]);
                 d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
                 let st = self.clone();
                 d.connect_response(None, move |_, r| {

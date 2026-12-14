@@ -24,7 +24,7 @@ fn run<T: Send + 'static>(win: &Window, fut: impl std::future::Future<Output = a
 
 fn confirm(win: &Window, title: &str, body: &str, yes: &str, then: impl Fn() + 'static) {
     let d = adw::AlertDialog::new(Some(title), Some(body));
-    d.add_responses(&[("cancel", "Cancel"), ("ok", yes)]);
+    d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", yes)]);
     d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
     d.connect_response(None, move |_, r| {
         if r == "ok" {
@@ -38,7 +38,7 @@ fn confirm(win: &Window, title: &str, body: &str, yes: &str, then: impl Fn() + '
 pub fn accounts(win: &Window) {
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Servers and accounts")).build();
-    let add = adw::ButtonRow::builder().title("Add an account").start_icon_name("list-add-symbolic").build();
+    let add = adw::ButtonRow::builder().title(crate::i18n::t("Add an account")).start_icon_name("list-add-symbolic").build();
     page.add(&g);
     let ag = adw::PreferencesGroup::new();
     ag.add(&add);
@@ -72,7 +72,7 @@ pub fn devices(win: &Window, client: Client) {
     let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Devices signed in to your Immich account with a password or OAuth. Apps that use an API key are under API keys.")).build();
     page.add(&g);
     let og = adw::PreferencesGroup::new();
-    let all = adw::ButtonRow::builder().title("Sign out all other devices").css_classes(["destructive-action"]).build();
+    let all = adw::ButtonRow::builder().title(crate::i18n::t("Sign out all other devices")).css_classes(["destructive-action"]).build();
     og.add(&all);
     page.add(&og);
     {
@@ -101,7 +101,7 @@ pub fn devices(win: &Window, client: Client) {
             }
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(if s.current { crate::i18n::t("This device") } else if name.is_empty() { crate::i18n::t("Unknown device") } else { &name })).subtitle(glib::markup_escape_text(&sub)).build();
             if !s.current {
-                let out = gtk::Button::builder().icon_name("system-log-out-symbolic").valign(gtk::Align::Center).tooltip_text("Sign out this device").css_classes(["flat"]).build();
+                let out = gtk::Button::builder().icon_name("system-log-out-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Sign out this device")).css_classes(["flat"]).build();
                 let (w, c, id, g, row2) = (w.clone(), c.clone(), s.id.clone(), g.clone(), row.clone());
                 out.connect_clicked(move |_| {
                     let (c, id, g, row2) = (c.clone(), id.clone(), g.clone(), row2.clone());
@@ -134,7 +134,7 @@ const PERMISSIONS: &[(&str, &str)] = &[
 pub fn api_keys(win: &Window, client: Client) {
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder().description(crate::i18n::t("An API key lets another app or a script use your Immich account without your password. Immich never shows a key's secret again after it is made.")).build();
-    let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New API key").css_classes(["flat"]).build();
+    let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text(crate::i18n::t("New API key")).css_classes(["flat"]).build();
     g.set_header_suffix(Some(&new));
     page.add(&g);
     let reload: Rc<dyn Fn()> = Rc::new({
@@ -147,8 +147,8 @@ pub fn api_keys(win: &Window, client: Client) {
                 let _ = &mut child;
                 for k in keys {
                     let row = adw::ActionRow::builder().title(glib::markup_escape_text(if k.name.is_empty() { crate::i18n::t("Unnamed key") } else { &k.name })).subtitle(k.created_at.as_deref().map(|c| crate::i18n::f("Created {a0}", &[("a0", &util::date_label(c) as &dyn std::fmt::Display)])).unwrap_or_default()).build();
-                    let ren = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).tooltip_text("Rename").css_classes(["flat"]).build();
-                    let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text("Delete key").css_classes(["flat"]).build();
+                    let ren = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Rename")).css_classes(["flat"]).build();
+                    let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Delete key")).css_classes(["flat"]).build();
                     row.add_suffix(&ren);
                     row.add_suffix(&del);
                     {
@@ -190,7 +190,7 @@ pub fn api_keys(win: &Window, client: Client) {
                 perms.add(r);
             }
             let bg = adw::PreferencesGroup::new();
-            let make = gtk::Button::builder().label("Create key").css_classes(["suggested-action", "pill"]).build();
+            let make = gtk::Button::builder().label(crate::i18n::t("Create key")).css_classes(["suggested-action", "pill"]).build();
             bg.add(&make);
             page.add(&gg);
             page.add(&perms);
@@ -211,7 +211,7 @@ pub fn api_keys(win: &Window, client: Client) {
                     d.close();
                     reload();
                     let msg = adw::AlertDialog::new(Some(crate::i18n::t("Your new API key")), Some(&crate::i18n::f("{a0}\n\nCopy it now. Immich shows it only this once, and ImmichCtrl doesn't keep it.", &[("a0", &created.secret as &dyn std::fmt::Display)])));
-                    msg.add_responses(&[("close", "Close"), ("copy", "Copy key")]);
+                    msg.add_responses(&[("close", crate::i18n::t("Close")), ("copy", crate::i18n::t("Copy key"))]);
                     let s = created.secret.clone();
                     let w3 = w2.clone();
                     msg.connect_response(None, move |_, r| {
@@ -235,9 +235,9 @@ pub fn notifications(win: &Window, client: Client) {
     page.add(&g);
     let header = crate::ui::util::back_bar();
     let menu = gio::Menu::new();
-    menu.append(Some("Mark all as read"), Some("inbox.read"));
-    menu.append(Some("Delete all"), Some("inbox.delete"));
-    header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).build());
+    menu.append(Some(crate::i18n::t("Mark all as read")), Some("inbox.read"));
+    menu.append(Some(crate::i18n::t("Delete all")), Some("inbox.delete"));
+    header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).menu_model(&menu).build());
     let ids: Rc<std::cell::RefCell<Vec<String>>> = Default::default();
     {
         let (w, c, ids) = (win.clone(), client.clone(), ids.clone());
@@ -283,7 +283,7 @@ pub fn change_password(win: &Window, client: Client) {
     col.append(&new);
     let d = adw::AlertDialog::new(Some(crate::i18n::t("Change password")), None);
     d.set_extra_child(Some(&col));
-    d.add_responses(&[("cancel", "Cancel"), ("ok", "Change")]);
+    d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Change"))]);
     d.set_default_response(Some("ok"));
     let w = win.clone();
     d.connect_response(None, move |_, r| {
@@ -348,7 +348,7 @@ pub fn import_settings(win: &Window) {
         }
         // Show what it would change first.
         let d = adw::AlertDialog::new(Some(crate::i18n::t("Restore these settings?")), Some(&changes.join("\n")));
-        d.add_responses(&[("cancel", "Cancel"), ("ok", "Restore")]);
+        d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Restore"))]);
         let w2 = w.clone();
         d.connect_response(None, move |_, r| {
             if r == "ok" {

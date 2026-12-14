@@ -29,7 +29,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     intro.add(&status);
     page.add(&intro);
 
-    let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).description("The address you open Immich at, like photos.example.com or http://192.168.1.10:2283").build();
+    let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).description(crate::i18n::t("The address you open Immich at, like photos.example.com or http://192.168.1.10:2283")).build();
     let server = adw::EntryRow::builder().title(crate::i18n::t("Server address")).build();
     server.set_input_purpose(gtk::InputPurpose::Url);
     g.add(&server);
@@ -38,8 +38,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     // Custom headers and a client certificate, sent with every request to this server.
     let conn_group = adw::PreferencesGroup::new();
     let expander = adw::ExpanderRow::builder().title(crate::i18n::t("Connection")).subtitle(crate::i18n::t("Headers for Cloudflare Access or an auth proxy, and a client certificate")).build();
-    let headers_box = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-    let add_header = adw::ButtonRow::builder().title("Add a header").start_icon_name("list-add-symbolic").build();
+    let add_header = adw::ButtonRow::builder().title(crate::i18n::t("Add a header")).start_icon_name("list-add-symbolic").build();
     let cert_row = adw::ActionRow::builder().title(crate::i18n::t("Client certificate")).subtitle(crate::i18n::t("None")).activatable(true).build();
     cert_row.add_suffix(&gtk::Image::from_icon_name("document-open-symbolic"));
     expander.add_row(&add_header);
@@ -52,7 +51,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         add_header.connect_activated(move |_| {
             let name = adw::EntryRow::builder().title(crate::i18n::t("Header name (e.g. CF-Access-Client-Id)")).build();
             let value = adw::EntryRow::builder().title(crate::i18n::t("Value")).build();
-            let holder = adw::ActionRow::builder().title(format!("Header {}", headers.borrow().len() + 1)).build();
+            let holder = adw::ActionRow::builder().title(crate::i18n::f("Header {n}", &[("n", &(headers.borrow().len() + 1) as &dyn std::fmt::Display)])).build();
             expander.add_row(&name);
             expander.add_row(&value);
             headers.borrow_mut().push((name, value, holder));
@@ -70,7 +69,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 let pass = gtk::PasswordEntry::builder().activates_default(true).show_peek_icon(true).build();
                 let d = adw::AlertDialog::new(Some(crate::i18n::t("Certificate password")), Some(crate::i18n::t("Leave empty if the file has no password.")));
                 d.set_extra_child(Some(&pass));
-                d.add_responses(&[("cancel", "Cancel"), ("ok", "Use")]);
+                d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Use"))]);
                 d.set_default_response(Some("ok"));
                 let (win3, name) = (win2.clone(), path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
                 d.connect_response(None, move |_, resp| {
@@ -91,7 +90,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
 
     let error = gtk::Label::builder().wrap(true).xalign(0.0).css_classes(["error"]).visible(false).build();
-    let next = gtk::Button::builder().label("Next").css_classes(["suggested-action", "pill"]).build();
+    let next = gtk::Button::builder().label(crate::i18n::t("Next")).css_classes(["suggested-action", "pill"]).build();
     let spinner = adw::Spinner::builder().visible(false).build();
     let bg = adw::PreferencesGroup::new();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -132,7 +131,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                                 Some(crate::i18n::t("Connect without encryption?")),
                                 Some(&crate::i18n::f("A secure (HTTPS) connection didn't work ({a0}).\n\nOver http, your password and photos travel unencrypted. Only do this on your own network.", &[("a0", &fb.reason as &dyn std::fmt::Display)])),
                             );
-                            d.add_responses(&[("cancel", "Cancel"), ("http", "Use http")]);
+                            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("http", crate::i18n::t("Use http"))]);
                             d.set_response_appearance("http", adw::ResponseAppearance::Destructive);
                             let (addr, error2) = (fb.http_address.clone(), error.clone());
                             let retry = RETRY.with(|r| r.borrow().clone());
@@ -177,7 +176,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
     // No server: the photos and videos on this phone, as a gallery. A server can be added later.
     let pg = adw::PreferencesGroup::new();
-    let phone = gtk::Button::builder().label("Use without a server").css_classes(["pill"]).build();
+    let phone = gtk::Button::builder().label(crate::i18n::t("Use without a server")).css_classes(["pill"]).build();
     pg.add(&phone);
     page.add(&pg);
     {
@@ -201,7 +200,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
     page.add(&adw::PreferencesGroup::builder().title(glib_escape(&client.base)).build());
     if f.oauth {
         let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Sign in through your server's own sign-in page.")).build();
-        let b = gtk::Button::builder().label("Sign in with OAuth").css_classes(["suggested-action", "pill"]).build();
+        let b = gtk::Button::builder().label(crate::i18n::t("Sign in with OAuth")).css_classes(["suggested-action", "pill"]).build();
         g.add(&b);
         page.add(&g);
         let (win, client) = (win.clone(), client.clone());
@@ -217,7 +216,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
         g.add(&pass);
         page.add(&g);
         let bg = adw::PreferencesGroup::new();
-        let b = gtk::Button::builder().label("Sign in").css_classes(["suggested-action", "pill"]).build();
+        let b = gtk::Button::builder().label(crate::i18n::t("Sign in")).css_classes(["suggested-action", "pill"]).build();
         bg.add(&b);
         page.add(&bg);
         let go = {

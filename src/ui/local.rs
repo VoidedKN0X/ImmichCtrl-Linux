@@ -27,7 +27,7 @@ pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
         let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(110).build();
         ov.set_child(Some(&pic));
         if !backed.contains(&f.display().to_string()) {
-            ov.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text("Not backed up").build());
+            ov.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text(crate::i18n::t("Not backed up")).build());
         }
         load_local(&pic, f.clone());
         let b = gtk::Button::builder().child(&ov).css_classes(["flat", "asset-cell"]).build();
@@ -36,7 +36,7 @@ pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
         flow.append(&b);
     }
     let header = crate::ui::util::back_bar();
-    let upload = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text("Back up what isn't yet").build();
+    let upload = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text(crate::i18n::t("Back up what isn't yet")).build();
     header.pack_end(&upload);
     {
         let w = win.clone();

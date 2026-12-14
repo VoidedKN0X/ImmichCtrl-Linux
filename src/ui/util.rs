@@ -2,6 +2,35 @@
 use adw::prelude::*;
 use gtk::glib;
 
+/// Runs `f` every `secs` seconds while `w` is on screen (mapped); no timer at all while it's hidden,
+/// so a closed window doesn't wake the phone.
+pub fn every_while_mapped(w: &impl IsA<gtk::Widget>, secs: u32, f: impl Fn() + 'static) {
+    let f = std::rc::Rc::new(f);
+    let src: std::rc::Rc<std::cell::RefCell<Option<glib::SourceId>>> = Default::default();
+    let start = {
+        let (f, src) = (f.clone(), src.clone());
+        move || {
+            if src.borrow().is_none() {
+                let f = f.clone();
+                let id = glib::timeout_add_seconds_local(secs, move || {
+                    f();
+                    glib::ControlFlow::Continue
+                });
+                src.replace(Some(id));
+            }
+        }
+    };
+    if w.is_mapped() {
+        start();
+    }
+    w.connect_map(move |_| start());
+    w.connect_unmap(move |_| {
+        if let Some(id) = src.take() {
+            id.remove();
+        }
+    });
+}
+
 pub fn humanize(err: &anyhow::Error) -> String {
     if let Some(api) = err.downcast_ref::<crate::api::ApiError>() {
         return match api.status.as_u16() {

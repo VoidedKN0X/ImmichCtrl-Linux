@@ -132,7 +132,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let version_row = adw::ActionRow::builder().title(glib::markup_escape_text(&base)).subtitle(how.join(" · ")).build();
     server.add(&version_row);
     // Home network address: Use home address / Use public address (never switches by itself).
-    let local = adw::EntryRow::builder().title("Home network address (e.g. http://192.168.1.10:2283)").text(acc.local_server.clone().unwrap_or_default().trim_end_matches("/api")).show_apply_button(true).build();
+    let local = adw::EntryRow::builder().title(crate::i18n::t("Home network address (e.g. http://192.168.1.10:2283)")).text(acc.local_server.clone().unwrap_or_default().trim_end_matches("/api")).show_apply_button(true).build();
     let use_local = adw::SwitchRow::builder().title(if acc.use_local { crate::i18n::t("Using the home address") } else { crate::i18n::t("Using the public address") }).subtitle(crate::i18n::t("Use home address")).active(acc.use_local).sensitive(acc.local_server.is_some()).build();
     server.add(&local);
     server.add(&use_local);
@@ -211,8 +211,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     page.add(&more);
 
     let out = adw::PreferencesGroup::new();
-    let quit = adw::ButtonRow::builder().title("Quit ImmichCtrl").action_name("app.quit").build();
-    let sign_out = adw::ButtonRow::builder().title("Sign out").css_classes(["destructive-action"]).build();
+    let quit = adw::ButtonRow::builder().title(crate::i18n::t("Quit ImmichCtrl")).action_name("app.quit").build();
+    let sign_out = adw::ButtonRow::builder().title(crate::i18n::t("Sign out")).css_classes(["destructive-action"]).build();
     out.add(&quit);
     out.add(&sign_out);
     page.add(&out);
@@ -221,7 +221,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let host = base.clone();
         sign_out.connect_activated(move |r| {
             let d = adw::AlertDialog::new(Some(&crate::i18n::f("Sign out of {host}?", &[("host", &host as &dyn std::fmt::Display)])), Some(crate::i18n::t("Backup stops for this account. Your photos stay on the server.")));
-            d.add_responses(&[("cancel", "Cancel"), ("out", "Sign out")]);
+            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("out", crate::i18n::t("Sign out"))]);
             d.set_response_appearance("out", adw::ResponseAppearance::Destructive);
             let w = w.clone();
             d.connect_response(None, move |_, r| {

@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! ImmichCtrl for Linux phones: your Immich photo library and backup, on GTK4/libadwaita.
 
+/// A test or debug hook from the environment (`IMMICHCTRL_PAGE`, …): only in builds with the
+/// `testhooks` feature; release builds neither read nor contain them.
+#[macro_export]
+macro_rules! hook {
+    ($name:literal) => {{
+        #[cfg(feature = "testhooks")]
+        let v = std::env::var($name);
+        #[cfg(not(feature = "testhooks"))]
+        let v: Result<String, std::env::VarError> = Err(std::env::VarError::NotPresent);
+        v
+    }};
+}
+
+#[allow(dead_code)] // the Immich API client: the whole surface, not only what the screens use yet
 mod api;
 mod backup;
 mod i18n;
 mod data;
+#[allow(dead_code)] // shared with the other Ctrl apps
 mod rt;
+#[allow(dead_code)] // shared with the other Ctrl apps
 mod theme;
 mod ui;
 
@@ -22,17 +38,67 @@ static BACKGROUND: AtomicBool = AtomicBool::new(false);
 /// touches the ImmichCtrl you use or its accounts.
 pub fn test_mode() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| std::env::var_os("IMMICHCTRL_TEST").is_some())
+    *T.get_or_init(|| hook!("IMMICHCTRL_TEST").is_ok())
 }
 
 /// The application ID (also the keyring items' "application" attribute).
 pub fn app_id() -> &'static str {
-    if test_mode() { "com.vknxworks.ImmichCtrl.Test" } else { "com.vknxworks.ImmichCtrl" }
+    #[cfg(feature = "testhooks")]
+    if test_mode() {
+        return "com.vknxworks.ImmichCtrl.Test";
+    }
+    "com.vknxworks.ImmichCtrl"
+}
+
+/// The command that starts ImmichCtrl at login: the installed ~/.local/bin/immichctrl when it's
+/// there (never "/path (deleted)", which /proc/self/exe gives while an update replaces the binary).
+pub fn exe_path() -> String {
+    let installed = gtk::glib::home_dir().join(".local/bin/immichctrl");
+    if installed.is_file() && !test_mode() {
+        return installed.display().to_string();
+    }
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "immichctrl".into());
+    exe.strip_suffix(" (deleted)").unwrap_or(&exe).to_string()
+}
+
+thread_local! {
+    static HOLD: std::cell::RefCell<Option<gio::ApplicationHoldGuard>> = const { std::cell::RefCell::new(None) };
+}
+
+/// "Run in the background": on, ImmichCtrl stays running (backing up) with its window closed; off,
+/// it quits when the window closes.
+pub fn set_resident(on: bool) {
+    let Some(app) = gio::Application::default() else { return };
+    let old = HOLD.with(|h| {
+        let mut h = h.borrow_mut();
+        match (on, h.is_some()) {
+            (true, false) => {
+                *h = Some(app.hold());
+                None
+            }
+            (false, _) => h.take(),
+            _ => None,
+        }
+    });
+    // Released outside the borrow: dropping the last hold can quit the app.
+    drop(old);
+}
+
+/// How long a keyring (Secret Service) call may take before giving up, instead of hanging the
+/// window when the keyring is locked and its prompt never shows.
+pub const KEYRING_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The keyring, opened and unlocked, or None after [KEYRING_WAIT].
+pub async fn keyring_open() -> Option<oo7::Keyring> {
+    let kr = tokio::time::timeout(KEYRING_WAIT, oo7::Keyring::new()).await.ok()?.ok()?;
+    let _ = tokio::time::timeout(KEYRING_WAIT, kr.unlock()).await;
+    Some(kr)
 }
 
 fn main() -> gtk::glib::ExitCode {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("IMMICHCTRL_LOG").unwrap_or_else(|_| "warn,immichctrl=info".into()))
+        // Quiet by default: warnings and errors only (RUST_LOG=immichctrl=debug for more).
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .init();
     let _ = rt::rt();
     gio::resources_register_include!("immichctrl.gresource").expect("bundled resources");
@@ -99,8 +165,13 @@ fn activate(app: &adw::Application, show: bool) {
     }
     let win = ui::window::Window::new(app);
     let p = data::prefs::load();
-    if p.background && p.backup_enabled {
-        std::mem::forget(app.hold());
+    set_resident(p.background && p.backup_enabled);
+    // Rewrites the login entry, so a stale one (an old path) is fixed at every start.
+    data::prefs::set_autostart(p.background && p.backup_enabled);
+    if !show && !(p.background && p.backup_enabled) {
+        // Started at login (an old entry) with "Run in the background" off: nothing to do.
+        app.quit();
+        return;
     }
     if show {
         win.present();

@@ -51,7 +51,7 @@ fn data_key() -> Option<[u8; 32]> {
     }
     let label = crate::i18n::t("ImmichCtrl offline albums");
     let k = block(async move {
-        let kr = oo7::Keyring::new().await.ok()?;
+        let kr = crate::keyring_open().await?;
         kr.unlock().await.ok();
         let attrs = HashMap::from([("application", crate::app_id()), ("kind", "data-key")]);
         if let Some(item) = kr.search_items(&attrs).await.ok()?.first() {
@@ -72,7 +72,7 @@ fn seal(plain: &[u8]) -> Option<Vec<u8>> {
     let cipher = Aes256Gcm::new_from_slice(&key).ok()?;
     let mut nonce = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut nonce);
-    let ct = cipher.encrypt(Nonce::from_slice(&nonce), plain).ok()?;
+    let ct = cipher.encrypt(&Nonce::from(nonce), plain).ok()?;
     let mut out = MARKER.to_vec();
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ct);
@@ -87,7 +87,9 @@ fn open(bytes: &[u8]) -> Option<Vec<u8>> {
     let cipher = Aes256Gcm::new_from_slice(&key).ok()?;
     let rest = &bytes[MARKER.len()..];
     let (nonce, ct) = rest.split_at(12.min(rest.len()));
-    cipher.decrypt(Nonce::from_slice(nonce), ct).ok()
+    // A cut-off file is unreadable, not a crash.
+    let nonce = Nonce::try_from(nonce).ok()?;
+    cipher.decrypt(&nonce, ct).ok()
 }
 
 pub fn save(album: &OfflineAlbum) -> std::io::Result<()> {

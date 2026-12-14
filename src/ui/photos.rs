@@ -8,7 +8,7 @@ use adw::prelude::*;
 use crate::api::calls::TimelineQuery;
 use crate::data::thumbs;
 use crate::rt;
-use crate::ui::{grid, viewer, window::Window};
+use crate::ui::{grid, window::Window};
 
 pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
     let Some(client) = win.client() else { return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast() };

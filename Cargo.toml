@@ -9,6 +9,9 @@ description = "ImmichCtrl for Linux phones: your Immich photo library and backup
 default = []
 # The map (OpenStreetMap via libshumate). On for phone builds.
 maps = ["dep:shumate"]
+# Test and measuring hooks (IMMICHCTRL_TEST, IMMICHCTRL_TAB/PAGE, frame timing…) for checking
+# screens on a device. Off in release builds; never enabled by the release scripts.
+testhooks = []
 
 [dependencies]
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }

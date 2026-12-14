@@ -165,10 +165,9 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     overlay.add_overlay(&bar);
     // IMMICHCTRL_TEST_FRAMES=12 (test instances): after 12 s, scrolls the timeline for 4 s and prints
     // the frame times (with or without blur: CTRL_BLUR=0).
+    #[cfg(feature = "testhooks")]
     if crate::test_mode() {
-        if let Some(secs) = std::env::var("IMMICHCTRL_TEST_FRAMES").ok().and_then(|v| v.parse().ok()) {
-            crate::ui::frametest::schedule(&stack, secs);
-        }
+        crate::ui::frametest::schedule(&stack, "IMMICHCTRL_TEST_FRAMES");
     }
     // Tablets and foldables: the tabs move to the header, the floating bar goes.
     let wide = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MinWidth, 700.0, adw::LengthUnit::Sp));
@@ -183,10 +182,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     win.widget().add_breakpoint(wide);
     // For checking screens on a device: IMMICHCTRL_TAB=library, IMMICHCTRL_PAGE=you|settings|backup
     // (and egg, the easter egg, in a test instance).
-    if let Ok(t) = std::env::var("IMMICHCTRL_TAB") {
+    if let Ok(t) = crate::hook!("IMMICHCTRL_TAB") {
         stack.set_visible_child_name(&t);
     }
-    if let Ok(p) = std::env::var("IMMICHCTRL_PAGE") {
+    if let Ok(p) = crate::hook!("IMMICHCTRL_PAGE") {
         let w = win.clone();
         gtk::glib::idle_add_local_once(move || match p.as_str() {
             "settings" => w.push(&crate::ui::settings::page(&w)),

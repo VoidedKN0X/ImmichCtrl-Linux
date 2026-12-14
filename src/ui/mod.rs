@@ -19,5 +19,7 @@ pub mod viewer;
 pub mod viewer_extra;
 pub mod window;
 pub mod you;
+#[allow(dead_code)] // shared, identical in every Ctrl app
 pub mod blurbar;
+#[cfg(feature = "testhooks")]
 pub mod frametest;

@@ -16,7 +16,7 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
     let entry = pin_entry();
     let d = adw::AlertDialog::new(Some(crate::i18n::t("Choose an app PIN")), Some(&crate::i18n::f("At least {a0} digits, separate from your phone's PIN", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)])));
     d.set_extra_child(Some(&entry));
-    d.add_responses(&[("cancel", "Cancel"), ("ok", "Next")]);
+    d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Next"))]);
     d.set_default_response(Some("ok"));
     let w = win.clone();
     let done = std::rc::Rc::new(done);
@@ -32,7 +32,7 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
         let again = pin_entry();
         let d2 = adw::AlertDialog::new(Some(crate::i18n::t("Enter it again")), None);
         d2.set_extra_child(Some(&again));
-        d2.add_responses(&[("cancel", "Cancel"), ("ok", "Set PIN")]);
+        d2.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Set PIN"))]);
         d2.set_default_response(Some("ok"));
         let (w2, done) = (w.clone(), done.clone());
         d2.connect_response(None, move |_, r| {
@@ -54,11 +54,11 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
 /// The lock screen over the whole window, until the PIN or a fingerprint unlocks it.
 pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     let entry = pin_entry();
-    let status = adw::StatusPage::builder().icon_name("system-lock-screen-symbolic").title("ImmichCtrl is locked").description("Enter your app PIN").build();
+    let status = adw::StatusPage::builder().icon_name("system-lock-screen-symbolic").title(crate::i18n::t("ImmichCtrl is locked")).description(crate::i18n::t("Enter your app PIN")).build();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
     col.set_halign(gtk::Align::Center);
     col.append(&entry);
-    let finger = gtk::Button::builder().icon_name("auth-fingerprint-symbolic").label("Use fingerprint").css_classes(["pill"]).build();
+    let finger = gtk::Button::builder().icon_name("auth-fingerprint-symbolic").label(crate::i18n::t("Use fingerprint")).css_classes(["pill"]).build();
     let fp = crate::data::prefs::load();
     finger.set_visible(fp.app_lock_fingerprint);
     col.append(&finger);

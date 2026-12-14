@@ -131,7 +131,7 @@ impl Window {
         // Test instances only (IMMICHCTRL_TEST=1): IMMICHCTRL_TEST_LOGIN="server|email|password"
         // signs in without typing.
         if crate::test_mode() {
-            if let Ok(spec) = std::env::var("IMMICHCTRL_TEST_LOGIN") {
+            if let Ok(spec) = crate::hook!("IMMICHCTRL_TEST_LOGIN") {
                 signin::test_login(self, &spec);
             }
         }

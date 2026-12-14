@@ -60,7 +60,7 @@ pub fn page(win: &Window, client: Client) {
             for (label, cmd) in [(crate::i18n::t("Start missing"), "start"), (crate::i18n::t("Run on everything"), "start-all"), (crate::i18n::t("Pause"), "pause"), (crate::i18n::t("Resume"), "resume"), (crate::i18n::t("Clear failed"), "clear-failed")] {
                 menu.append(Some(label), Some(&format!("jobs.run::{}|{}", q.name, cmd)));
             }
-            row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
+            row.add_suffix(&gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).build());
             jobs.add(&row);
         }
         let _ = (w, c);

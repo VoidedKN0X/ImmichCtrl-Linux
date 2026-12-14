@@ -70,19 +70,10 @@ with the theme, and Phosh has no themed (monochrome) icons. **The Photos title a
 away once you scroll the timeline instead of scrolling with it (GTK's grid can't scroll a header with
 its rows).
 
-## Build
+## Privacy
 
-```sh
-scripts/make-sysroot.sh                            # once: the phone's libraries (Alpine aarch64)
-scripts/build-phone.sh --release --features maps   # cross-build for the phone
-PHONE=user@172.16.42.1 scripts/install-phone.sh    # build and install into the phone's ~/.local
-cargo run                                          # run on this computer for testing
-```
-
-`IMMICHCTRL_TEST=1` runs a separate test instance (its own app ID and keyring items; point
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` at a temporary folder too). `IMMICHCTRL_TEST_LOGIN='<server>|<email>|<password>'` signs a test instance in
-without typing; `IMMICHCTRL_TAB=library` and `IMMICHCTRL_PAGE=you|settings|backup` open screens (`egg` plays the easter egg in a test instance).
-`IMMICHCTRL_TEST_FRAMES=12` scrolls the timeline for 4 s after 12 s and prints the frame times
-(`CTRL_BLUR=0` turns the tab bar's blur off, `CTRL_BLUR_RADIUS=20` sets its radius).
+ImmichCtrl talks only to your own Immich server (and OpenStreetMap's tile servers when you open the
+map). Its sign-in is kept in the phone's keyring; it has no analytics and writes no log files.
+Developers: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 License: GPL-3.0-only, like ImmichCtrl.

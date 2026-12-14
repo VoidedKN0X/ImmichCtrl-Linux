@@ -54,7 +54,7 @@ fn legacy_attributes() -> HashMap<&'static str, &'static str> {
 }
 
 async fn keyring() -> Result<oo7::Keyring> {
-    oo7::Keyring::new().await.context("the keyring (Secret Service) is not available")
+    crate::keyring_open().await.context("the keyring (Secret Service) is not available")
 }
 
 /// Every signed-in account (several servers and accounts, as on Android).
@@ -124,10 +124,5 @@ pub async fn remove(a: &Account) -> Result<()> {
         store(&kr, &list).await?;
         set_active(&list[0]);
     }
-    Ok(())
-}
-
-pub async fn clear() -> Result<()> {
-    keyring().await?.delete(&attributes()).await?;
     Ok(())
 }

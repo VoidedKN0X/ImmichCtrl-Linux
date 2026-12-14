@@ -73,7 +73,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     let filters: Rc<RefCell<Filters>> = Default::default();
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let entry = gtk::SearchEntry::builder().placeholder_text(crate::i18n::t("Search your photos")).hexpand(true).build();
-    let filter_btn = gtk::Button::builder().icon_name("funnel-symbolic").tooltip_text("Filters").css_classes(["flat"]).build();
+    let filter_btn = gtk::Button::builder().icon_name("funnel-symbolic").tooltip_text(crate::i18n::t("Filters")).css_classes(["flat"]).build();
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.set_margin_start(12);
     top.set_margin_end(12);
@@ -127,7 +127,7 @@ pub fn view(win: &Window) -> gtk::Widget {
                     results.remove(&c);
                 }
                 match res {
-                    Ok(r) if r.items.is_empty() => results.append(&adw::StatusPage::builder().icon_name("system-search-symbolic").title("Nothing found").build()),
+                    Ok(r) if r.items.is_empty() => results.append(&adw::StatusPage::builder().icon_name("system-search-symbolic").title(crate::i18n::t("Nothing found")).build()),
                     Ok(r) => {
                         let g = Rc::new(grid::Grid::new(&win, client, grid::Source::List(r.items.iter().map(|a| a.to_asset()).collect())));
                         results.append(&g.widget);
@@ -213,8 +213,8 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
     let bg = adw::PreferencesGroup::new();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.set_halign(gtk::Align::Center);
-    let clear = gtk::Button::builder().label("Clear").css_classes(["pill"]).build();
-    let apply = gtk::Button::builder().label("Apply").css_classes(["suggested-action", "pill"]).build();
+    let clear = gtk::Button::builder().label(crate::i18n::t("Clear")).css_classes(["pill"]).build();
+    let apply = gtk::Button::builder().label(crate::i18n::t("Apply")).css_classes(["suggested-action", "pill"]).build();
     row.append(&clear);
     row.append(&apply);
     bg.add(&row);
