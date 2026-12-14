@@ -46,11 +46,11 @@ impl Account {
 }
 
 fn attributes() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", "com.vknxworks.ImmichCtrl"), ("kind", "accounts")])
+    HashMap::from([("application", crate::app_id()), ("kind", "accounts")])
 }
 
 fn legacy_attributes() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", "com.vknxworks.ImmichCtrl"), ("kind", "account")])
+    HashMap::from([("application", crate::app_id()), ("kind", "account")])
 }
 
 async fn keyring() -> Result<oo7::Keyring> {

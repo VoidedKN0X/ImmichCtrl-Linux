@@ -121,6 +121,13 @@ impl Window {
 
     pub fn show_sign_in(&self) {
         self.0.nav.replace(&[signin::page(self)]);
+        // Test instances only (IMMICHCTRL_TEST=1): IMMICHCTRL_TEST_LOGIN="server|email|password"
+        // signs in without typing.
+        if crate::test_mode() {
+            if let Ok(spec) = std::env::var("IMMICHCTRL_TEST_LOGIN") {
+                signin::test_login(self, &spec);
+            }
+        }
     }
 
     pub fn set_account(&self, a: Account) {

@@ -53,7 +53,7 @@ fn data_key() -> Option<[u8; 32]> {
     let k = block(async move {
         let kr = oo7::Keyring::new().await.ok()?;
         kr.unlock().await.ok();
-        let attrs = HashMap::from([("application", "com.vknxworks.ImmichCtrl"), ("kind", "data-key")]);
+        let attrs = HashMap::from([("application", crate::app_id()), ("kind", "data-key")]);
         if let Some(item) = kr.search_items(&attrs).await.ok()?.first() {
             let s = item.secret().await.ok()?;
             return s.as_ref().try_into().ok();

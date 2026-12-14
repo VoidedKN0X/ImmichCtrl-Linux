@@ -4,5 +4,10 @@
     <file alias="style.css">style.css</file>
     <file alias="theme-light.css">theme-light.css</file>
     <file alias="theme-dark.css">theme-dark.css</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/cloud-disabled-symbolic.svg">icons/scalable/actions/cloud-disabled-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/emblem-favorite-symbolic.svg">icons/scalable/actions/emblem-favorite-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/funnel-symbolic.svg">icons/scalable/actions/funnel-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/merge-symbolic.svg">icons/scalable/actions/merge-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/tag-symbolic.svg">icons/scalable/actions/tag-symbolic.svg</file>
   </gresource>
 </gresources>

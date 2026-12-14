@@ -66,4 +66,8 @@ PHONE=user@172.16.42.1 scripts/install-phone.sh    # build and install into the 
 cargo run                                          # run on this computer for testing
 ```
 
+`IMMICHCTRL_TEST=1` runs a separate test instance (its own app ID and keyring items; point
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` at a temporary folder too). `IMMICHCTRL_TEST_LOGIN='<server>|<email>|<password>'` signs a test instance in
+without typing; `IMMICHCTRL_TAB=library` and `IMMICHCTRL_PAGE=you|settings|backup` open screens.
+
 License: GPL-3.0-only, like ImmichCtrl.

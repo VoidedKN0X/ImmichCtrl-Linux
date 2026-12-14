@@ -295,6 +295,28 @@ pub fn finish_oauth(win: &Window, client: Client, url: String, state: String, ve
     });
 }
 
+/// Test instances only: signs in with "server|email|password".
+pub fn test_login(win: &Window, spec: &str) {
+    let mut it = spec.splitn(3, '|').map(str::to_string);
+    let (Some(server), Some(email), Some(pass)) = (it.next(), it.next(), it.next()) else { return };
+    let win = win.clone();
+    rt::spawn_local(async move {
+        let conn = api::Connection::default();
+        let c2 = conn.clone();
+        let res = rt::run(async move {
+            let base = api::discover(&server, &c2).await?;
+            let c = Client::with_connection(&base, None, &c2)?;
+            let r = c.login(&email, &pass).await?;
+            Ok::<_, anyhow::Error>((c, r.access_token))
+        })
+        .await;
+        match res {
+            Ok((c, token)) => complete(&win, c, AuthType::Bearer, token, conn),
+            Err(e) => win.toast(&util::humanize(&e)),
+        }
+    });
+}
+
 /// Checks the credentials, saves the account to the keyring and opens the library.
 fn complete(win: &Window, client: Client, auth: AuthType, secret: String, connection: api::Connection) {
     let win = win.clone();

@@ -17,6 +17,19 @@ use gtk::gio;
 /// Started at login with --background: back up without opening the window.
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
 
+/// IMMICHCTRL_TEST=1: a separate instance for testing (its own app ID and keyring items; point
+/// XDG_CONFIG_HOME, XDG_DATA_HOME and XDG_CACHE_HOME at a temporary folder too). It never
+/// touches the ImmichCtrl you use or its accounts.
+pub fn test_mode() -> bool {
+    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var_os("IMMICHCTRL_TEST").is_some())
+}
+
+/// The application ID (also the keyring items' "application" attribute).
+pub fn app_id() -> &'static str {
+    if test_mode() { "com.vknxworks.ImmichCtrl.Test" } else { "com.vknxworks.ImmichCtrl" }
+}
+
 fn main() -> gtk::glib::ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("IMMICHCTRL_LOG").unwrap_or_else(|_| "warn,immichctrl=info".into()))
@@ -24,11 +37,15 @@ fn main() -> gtk::glib::ExitCode {
     let _ = rt::rt();
     gio::resources_register_include!("immichctrl.gresource").expect("bundled resources");
     let app = adw::Application::builder()
-        .application_id("com.vknxworks.ImmichCtrl")
+        .application_id(app_id())
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
         let p = data::prefs::load();
+        // Icons ship inside the binary, so the phone's icon theme needn't have them.
+        if let Some(display) = gtk::gdk::Display::default() {
+            gtk::IconTheme::for_display(&display).add_resource_path("/com/vknxworks/ImmichCtrl/icons");
+        }
         theme::init("/com/vknxworks/ImmichCtrl", &p.theme);
         theme::set_options(p.system_accent, p.reduce_transparency);
         let quit = gio::SimpleAction::new("quit", None);

@@ -17,7 +17,7 @@ thread_local! {
 }
 
 fn attrs() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", "com.vknxworks.ImmichCtrl"), ("kind", "app-lock")])
+    HashMap::from([("application", crate::app_id()), ("kind", "app-lock")])
 }
 
 fn hash(salt: &[u8], pin: &str) -> String {
@@ -59,7 +59,7 @@ pub fn check_pin(pin: &str) -> bool {
 }
 
 fn folder_attrs() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", "com.vknxworks.ImmichCtrl"), ("kind", "locked-folder-pin")])
+    HashMap::from([("application", crate::app_id()), ("kind", "locked-folder-pin")])
 }
 
 /// The locked folder's PIN, remembered for fingerprint unlock (only after it worked once).
