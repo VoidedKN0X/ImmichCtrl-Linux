@@ -238,6 +238,9 @@ pub struct SearchResponse {
 #[serde(rename_all = "camelCase", default)]
 pub struct Memory {
     pub id: String,
+    /// "on_this_day" for the "N years ago" memories.
+    #[serde(default, rename = "type")]
+    pub kind: String,
     pub memory_at: String,
     pub assets: Vec<AssetDto>,
     pub data: serde_json::Value,

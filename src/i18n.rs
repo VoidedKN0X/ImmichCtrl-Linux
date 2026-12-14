@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
 
-fn language() -> &'static str {
+pub fn language() -> &'static str {
     for name in gtk::glib::language_names() {
         let n = name.as_str();
         for l in ["nl", "fr", "de"] {
@@ -47,4 +47,22 @@ pub fn f(template: &'static str, args: &[(&str, &dyn std::fmt::Display)]) -> Str
         out = out.replace(&format!("{{{name}}}"), &value.to_string());
     }
     out
+}
+
+/// A whole number with the language's thousands separator ("%,d" on Android).
+pub fn count(n: i64) -> String {
+    let sep = match language() {
+        "nl" | "de" => ".",
+        "fr" => "\u{202F}",
+        _ => ",",
+    };
+    let digits = n.abs().to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push_str(sep);
+        }
+        out.push(ch);
+    }
+    if n < 0 { format!("-{out}") } else { out }
 }

@@ -61,6 +61,8 @@ impl Bucket {
 
 pub struct Grid {
     pub widget: gtk::Widget,
+    /// The grid's scroll position (the Photos tab folds its title away once you scroll).
+    pub vadj: gtk::Adjustment,
     pub selection: Rc<RefCell<BTreeSet<String>>>,
     inner: Rc<Inner>,
 }
@@ -284,7 +286,7 @@ impl Grid {
                 });
             }
         }
-        Grid { widget: stack.upcast(), selection, inner }
+        Grid { widget: stack.upcast(), vadj: scrolled.vadjustment(), selection, inner }
     }
 
     pub fn on_selection(&self, f: impl Fn(usize) + 'static) {

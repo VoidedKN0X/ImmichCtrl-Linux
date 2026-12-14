@@ -65,7 +65,7 @@ pub fn page(win: &Window, client: Client) {
         }
         let _ = (w, c);
     });
-    let p = util::toolbar_page(crate::i18n::t("Server administration"), &adw::HeaderBar::new(), &page);
+    let p = util::toolbar_page(crate::i18n::t("Server administration"), &crate::ui::util::back_bar(), &page);
     let group = gio::SimpleActionGroup::new();
     let a = gio::SimpleAction::new("run", Some(glib::VariantTy::STRING));
     {

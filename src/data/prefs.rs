@@ -12,7 +12,10 @@ pub struct Prefs {
     /// "system", "light", "dark" or "black" (as on Android).
     pub theme: String,
     /// Use the phone's accent colour instead of the Ctrl violet (Android: dynamic colour).
-    pub system_accent: bool,
+    /// "Colour from wallpaper" (on by default since Ctrl Island): the tones come from the phone's
+    /// accent colour instead of ImmichCtrl's violet. A new key, so the old switch (off by default
+    /// before) doesn't carry over, as on Android.
+    pub wallpaper_colour: bool,
     // Photos
     /// Photos per row in the timeline (2 to 7, pinch to change).
     pub columns: u32,
@@ -83,7 +86,7 @@ impl Default for Prefs {
             .unwrap_or_else(|| gtk::glib::home_dir().join("Videos"));
         Self {
             theme: "system".into(),
-            system_accent: false,
+            wallpaper_colour: true,
             columns: 4,
             group_by: "day".into(),
             show_memories: true,

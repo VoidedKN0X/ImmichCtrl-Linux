@@ -17,6 +17,8 @@ struct Inner {
     win: adw::ApplicationWindow,
     nav: adw::NavigationView,
     toasts: adw::ToastOverlay,
+    /// Over everything (the easter egg plays here).
+    over: gtk::Overlay,
     account: RefCell<Option<Account>>,
     /// An OAuth sign-in waiting for the browser: (client, state, verifier).
     pub oauth: RefCell<Option<(Client, String, String, crate::api::Connection)>>,
@@ -31,6 +33,8 @@ impl Window {
         let nav = adw::NavigationView::new();
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&nav));
+        let over = gtk::Overlay::new();
+        over.set_child(Some(&toasts));
         let win = adw::ApplicationWindow::builder()
             .application(app)
             .title("ImmichCtrl")
@@ -38,7 +42,7 @@ impl Window {
             .default_height(800)
             .width_request(360)
             .height_request(294)
-            .content(&toasts)
+            .content(&over)
             .build();
         // With automatic backup on, closing the window keeps the backup running.
         win.connect_close_request(|w| {
@@ -62,7 +66,7 @@ impl Window {
                 }
             }
         });
-        let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, account: RefCell::new(None), oauth: RefCell::new(None) }));
+        let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None) }));
         CURRENT.with(|c| c.replace(Some(this.clone())));
         this
     }
@@ -85,6 +89,9 @@ impl Window {
     pub fn push(&self, p: &adw::NavigationPage) {
         self.0.nav.push(p);
     }
+    pub fn overlay(&self) -> &gtk::Overlay {
+        &self.0.over
+    }
     pub fn toast(&self, t: &str) {
         self.0.toasts.add_toast(adw::Toast::new(t));
     }
@@ -99,7 +106,7 @@ impl Window {
     }
 
     fn only(&self, title: &str, child: &impl IsA<gtk::Widget>) {
-        let p = util::toolbar_page(title, &adw::HeaderBar::new(), child);
+        let p = util::toolbar_page(title, &crate::ui::util::back_bar(), child);
         self.0.nav.replace(&[p]);
     }
 

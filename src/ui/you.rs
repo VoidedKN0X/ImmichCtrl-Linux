@@ -10,11 +10,34 @@ use crate::ui::{account as acct, admin, backup_page, settings, util, window::Win
 
 fn nav_row(group: &adw::PreferencesGroup, title: &str, subtitle: &str, icon: &str, f: impl Fn() + 'static) -> adw::ActionRow {
     let row = adw::ActionRow::builder().title(title).subtitle(subtitle).activatable(true).build();
-    row.add_prefix(&gtk::Image::from_icon_name(icon));
+    row.add_prefix(&util::row_tile(icon));
     row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     row.connect_activated(move |_| f());
     group.add(&row);
     row
+}
+
+/// Your picture in a 68 tile with 22 corners; without one, your initials on the accent.
+#[derive(Clone)]
+struct AvatarTile {
+    widget: gtk::Overlay,
+    pic: gtk::Picture,
+}
+
+impl AvatarTile {
+    fn new(name: &str) -> Self {
+        let initials: String = name.trim().chars().take(2).collect::<String>().to_uppercase();
+        let widget = gtk::Overlay::builder().css_classes(["avatar-tile"]).width_request(68).height_request(68).overflow(gtk::Overflow::Hidden).build();
+        widget.set_child(Some(&gtk::Label::builder().label(&initials).css_classes(["avatar-initials"]).build()));
+        let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).visible(false).build();
+        widget.add_overlay(&pic);
+        AvatarTile { widget, pic }
+    }
+
+    fn set_custom_image(&self, p: Option<&impl IsA<gdk::Paintable>>) {
+        self.pic.set_paintable(p);
+        self.pic.set_visible(p.is_some());
+    }
 }
 
 fn link(uri: &'static str, win: &Window) -> impl Fn() + 'static {
@@ -24,28 +47,58 @@ fn link(uri: &'static str, win: &Window) -> impl Fn() + 'static {
 
 pub fn page(win: &Window) -> adw::NavigationPage {
     let page = adw::PreferencesPage::new();
-    let (Some(acc), Some(client)) = (win.account(), win.client()) else { return util::toolbar_page(crate::i18n::t("You"), &adw::HeaderBar::new(), &page) };
+    let (Some(acc), Some(client)) = (win.account(), win.client()) else { return util::toolbar_page(crate::i18n::t("You"), &crate::ui::util::back_bar(), &page) };
 
-    // Profile.
+    // Profile (YouScreen.kt): your picture in a 68 tile (the accent with your initials without one),
+    // then your name, the server and your email.
     let head = adw::PreferencesGroup::new();
-    let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    let av = adw::Avatar::new(96, Some(&acc.name), true);
-    let pic_btn = gtk::MenuButton::builder().child(&av).css_classes(["flat", "circular"]).halign(gtk::Align::Center).tooltip_text("Change profile picture").build();
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    b.set_margin_start(4);
+    let av = AvatarTile::new(if acc.name.is_empty() { &acc.email } else { &acc.name });
+    let pic_btn = gtk::MenuButton::builder().child(&av.widget).css_classes(["flat", "avatar-button"]).valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Change profile picture")).build();
     let pm = gio::Menu::new();
-    pm.append(Some("Choose a new picture"), Some("you.picture"));
-    pm.append(Some("Remove picture"), Some("you.nopicture"));
+    pm.append(Some(crate::i18n::t("Choose a new picture")), Some("you.picture"));
+    pm.append(Some(crate::i18n::t("Remove picture")), Some("you.nopicture"));
     pic_btn.set_menu_model(Some(&pm));
-    let name = gtk::Label::builder().label(&acc.name).css_classes(["title-2"]).build();
-    let email = gtk::Label::builder().label(&acc.email).css_classes(["dim-label"]).build();
-    let badge = gtk::Label::builder().label("Admin").css_classes(["live-badge"]).halign(gtk::Align::Center).visible(false).build();
-    let counts = gtk::Label::builder().css_classes(["dim-label", "caption"]).build();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    col.set_valign(gtk::Align::Center);
+    col.set_hexpand(true);
+    let name = gtk::Label::builder().label(if acc.name.is_empty() { &acc.email } else { &acc.name }).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["you-name"]).build();
+    let host = acc.server.trim_end_matches("/api").trim_start_matches("https://").trim_start_matches("http://").to_string();
+    let server_l = gtk::Label::builder().label(&host).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["mono", "dim-label"]).build();
+    let email = gtk::Label::builder().label(&acc.email).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["dim-label", "caption"]).visible(!acc.email.is_empty() && acc.email != acc.name).build();
+    // "Admin" after the email (as Android's "email · Admin").
+    let badge = gtk::Label::builder().label(crate::i18n::t("Admin")).xalign(0.0).css_classes(["dim-label", "caption"]).visible(false).build();
+    let sub = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    sub.append(&email);
+    let dot = gtk::Label::builder().label(" · ").css_classes(["dim-label", "caption"]).visible(false).build();
+    sub.append(&dot);
+    sub.append(&badge);
+    {
+        let (dot, email) = (dot.clone(), email.clone());
+        badge.connect_visible_notify(move |b| dot.set_visible(b.is_visible() && email.is_visible()));
+    }
+    col.append(&name);
+    col.append(&server_l);
+    col.append(&sub);
     b.append(&pic_btn);
-    b.append(&name);
-    b.append(&email);
-    b.append(&badge);
-    b.append(&counts);
+    b.append(&col);
     head.add(&b);
     page.add(&head);
+    // The hero (CtrlHeroCard): how much is in your library.
+    let hero = adw::PreferencesGroup::new();
+    let hb = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    hb.add_css_class("hero");
+    let labels = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    labels.append(&gtk::Label::builder().label(crate::i18n::t("Photos").to_uppercase()).xalign(0.0).hexpand(true).css_classes(["ctrl-label", "strong"]).build());
+    let videos_l = gtk::Label::builder().css_classes(["ctrl-label", "strong"]).build();
+    labels.append(&videos_l);
+    let counts = gtk::Label::builder().label("0").xalign(0.0).css_classes(["big-number"]).build();
+    hb.append(&labels);
+    hb.append(&counts);
+    hero.add(&hb);
+    hero.set_visible(false);
+    page.add(&hero);
     let warning = adw::PreferencesGroup::new();
     warning.set_visible(false);
     page.add(&warning);
@@ -207,7 +260,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     // Fill in what the server knows.
     {
-        let (c, av2, badge, counts, storage, warning, admin_row, version_row, w) = (client.clone(), av.clone(), badge.clone(), counts.clone(), storage.clone(), warning.clone(), admin_row.clone(), version_row.clone(), win.clone());
+        let (c, av2, badge, counts, videos_l, hero, storage, warning, admin_row, version_row, w) = (client.clone(), av.clone(), badge.clone(), counts.clone(), videos_l.clone(), hero.clone(), storage.clone(), warning.clone(), admin_row.clone(), version_row.clone(), win.clone());
         rt::spawn_local(async move {
             let c2 = c.clone();
             let info = rt::run(async move {
@@ -241,7 +294,9 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 storage.set_subtitle(&crate::i18n::f("{a0} of {a1} used on the server", &[("a0", &s.disk_use as &dyn std::fmt::Display), ("a1", &s.disk_size as &dyn std::fmt::Display)]));
             }
             if let Some(s) = stats {
-                counts.set_label(&crate::i18n::f("{a0} photos  ·  {a1} videos", &[("a0", &s["images"].as_i64().unwrap_or(0) as &dyn std::fmt::Display), ("a1", &s["videos"].as_i64().unwrap_or(0) as &dyn std::fmt::Display)]));
+                counts.set_label(&crate::i18n::count(s["images"].as_i64().unwrap_or(0)));
+                videos_l.set_label(&format!("{} {}", crate::i18n::count(s["videos"].as_i64().unwrap_or(0)), crate::i18n::t("Videos").to_uppercase()));
+                hero.set_visible(true);
             }
             if let Some(v) = v {
                 version_row.set_subtitle(&crate::i18n::f("Immich {a0}.{a1}.{a2}{a3}", &[("a0", &v.major as &dyn std::fmt::Display), ("a1", &v.minor as &dyn std::fmt::Display), ("a2", &v.patch as &dyn std::fmt::Display), ("a3", &version_row.subtitle().map(|s| if s.is_empty() { String::new() } else { format!(" · {s}") }).unwrap_or_default() as &dyn std::fmt::Display)]));
@@ -255,7 +310,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         });
     }
 
-    let p = util::toolbar_page(crate::i18n::t("You"), &adw::HeaderBar::new(), &page);
+    let p = util::toolbar_page(crate::i18n::t("You"), &crate::ui::util::back_bar(), &page);
     let group = gio::SimpleActionGroup::new();
     let pic = gio::SimpleAction::new("picture", None);
     {

@@ -46,8 +46,8 @@ fn main() -> gtk::glib::ExitCode {
         if let Some(display) = gtk::gdk::Display::default() {
             gtk::IconTheme::for_display(&display).add_resource_path("/com/vknxworks/ImmichCtrl/icons");
         }
-        theme::init("/com/vknxworks/ImmichCtrl", &p.theme);
-        theme::set_options(p.system_accent, p.reduce_transparency);
+        theme::init("/com/vknxworks/ImmichCtrl", &p.theme, p.wallpaper_colour, p.reduce_transparency);
+        ui::util::tick_switches();
         let quit = gio::SimpleAction::new("quit", None);
         let a = app.clone();
         quit.connect_activate(move |_, _| a.quit());

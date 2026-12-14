@@ -165,7 +165,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         });
     }
     page.add(&folders);
-    util::toolbar_page(crate::i18n::t("Backup"), &adw::HeaderBar::new(), &page)
+    util::toolbar_page(crate::i18n::t("Backup"), &crate::ui::util::back_bar(), &page)
 }
 
 fn folder_row(group: &adw::PreferencesGroup, f: String) -> adw::ActionRow {

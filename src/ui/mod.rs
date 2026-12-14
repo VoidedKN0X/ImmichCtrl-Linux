@@ -4,6 +4,7 @@ pub mod admin;
 pub mod album;
 pub mod backup_page;
 pub mod collections;
+pub mod egg;
 pub mod grid;
 pub mod home;
 pub mod library;

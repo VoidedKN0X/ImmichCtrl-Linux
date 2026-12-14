@@ -35,7 +35,7 @@ pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
         b.connect_clicked(move |_| view(&w, files.clone(), i));
         flow.append(&b);
     }
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let upload = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text("Back up what isn't yet").build();
     header.pack_end(&upload);
     {
@@ -111,7 +111,7 @@ fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
         });
     }
     stack.add_controller(swipe);
-    win.push(&util::toolbar_page(crate::i18n::t("Photo"), &adw::HeaderBar::new(), &stack));
+    win.push(&util::toolbar_page(crate::i18n::t("Photo"), &crate::ui::util::back_bar(), &stack));
 }
 
 /// "Use without a server": this phone's photos and videos as a gallery, by date.
@@ -129,7 +129,7 @@ pub fn phone_home(win: &Window) {
         b.connect_clicked(move |_| view(&w, files.clone(), i));
         flow.append(&b);
     }
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let connect = gtk::Button::builder().label(crate::i18n::t("Add a server")).build();
     header.pack_end(&connect);
     {

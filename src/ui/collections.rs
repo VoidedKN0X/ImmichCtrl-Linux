@@ -30,14 +30,14 @@ fn run<T: Send + 'static>(win: &Window, fut: impl std::future::Future<Output = a
 
 fn list_page(win: &Window, title: &str) -> (adw::PreferencesPage, adw::HeaderBar) {
     let page = adw::PreferencesPage::new();
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     win.push(&util::toolbar_page(title, &header, &page));
     (page, header)
 }
 
 fn grid_page(win: &Window, client: Client, title: &str, assets: Vec<Asset>) {
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::List(assets)));
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let t = adw::WindowTitle::new(title, "");
     header.set_title_widget(Some(&t));
     grid::selection_actions(win, &client, &g, &header, t.upcast_ref());
@@ -59,7 +59,7 @@ fn thumb(client: &Client, id: &str, size: i32) -> gtk::Picture {
 
 pub fn people(win: &Window, client: Client) {
     let flow = gtk::FlowBox::builder().max_children_per_line(6).min_children_per_line(3).selection_mode(gtk::SelectionMode::None).homogeneous(true).margin_start(12).margin_end(12).margin_top(6).margin_bottom(12).build();
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let select = gtk::ToggleButton::builder().icon_name("selection-mode-symbolic").tooltip_text("Select").build();
     let hide = gtk::Button::builder().icon_name("view-conceal-symbolic").tooltip_text("Hide").visible(false).build();
     let merge = gtk::Button::builder().icon_name("merge-symbolic").tooltip_text("Merge into one person").visible(false).build();
@@ -157,7 +157,7 @@ pub fn people(win: &Window, client: Client) {
 /// One person's photos, with rename, hide, favourite and birth date.
 pub fn person_page(win: &Window, client: Client, id: String, name: String) {
     let title = if name.is_empty() { crate::i18n::t("Unnamed").to_string() } else { name.clone() };
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let t = adw::WindowTitle::new(&title, "");
     header.set_title_widget(Some(&t));
     let menu = gio::Menu::new();
@@ -250,7 +250,7 @@ pub fn map(win: &Window, client: Client) {
         vp.set_zoom_level(3.0);
         let layer = shumate::MarkerLayer::new(&vp);
         map.add_overlay_layer(&layer);
-        let header = adw::HeaderBar::new();
+        let header = crate::ui::util::back_bar();
         let fav = gtk::ToggleButton::builder().icon_name("starred-symbolic").tooltip_text("Favourites only").build();
         let range = gtk::DropDown::from_strings(&[crate::i18n::t("All time"), crate::i18n::t("Last year"), crate::i18n::t("Last 30 days")]);
         header.pack_end(&fav);
@@ -413,7 +413,7 @@ pub fn tags(win: &Window, client: Client) {
         }
         for t in list {
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&t.value)).activatable(true).build();
-            row.add_prefix(&gtk::Image::from_icon_name("tag-symbolic"));
+            row.add_prefix(&crate::ui::util::row_tile("tag-symbolic"));
             let (w, c, id, name) = (w.clone(), c.clone(), t.id.clone(), t.value.clone());
             row.connect_activated(move |_| library::open_collection(&w, c.clone(), &name, TimelineQuery { tag_id: Some(id.clone()), ..Default::default() }));
             group.add(&row);
@@ -444,7 +444,7 @@ pub fn folders(win: &Window, client: Client, path: String) {
         let lb = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
         for s in &subs {
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(s.rsplit('/').next().unwrap_or(s))).activatable(true).build();
-            row.add_prefix(&gtk::Image::from_icon_name("folder-symbolic"));
+            row.add_prefix(&crate::ui::util::row_tile("folder-symbolic"));
             let (w, c, s) = (w.clone(), c.clone(), s.clone());
             row.connect_activated(move |_| folders(&w, c.clone(), s.clone()));
             lb.append(&row);
@@ -454,7 +454,7 @@ pub fn folders(win: &Window, client: Client, path: String) {
         }
         let g = Rc::new(grid::Grid::new(&w, c.clone(), grid::Source::List(assets.iter().map(|a| a.to_asset()).collect())));
         col.append(&g.widget);
-        w.push(&util::toolbar_page(&title, &adw::HeaderBar::new(), &col));
+        w.push(&util::toolbar_page(&title, &crate::ui::util::back_bar(), &col));
     });
 }
 

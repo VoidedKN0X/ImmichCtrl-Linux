@@ -1,33 +1,144 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Photos, Search and Library on the floating glass tab bar; your picture opens You (AppRoot.kt).
+//! Photos, Search and Library on the floating tab bar (CtrlBottomBar); your picture opens You (AppRoot.kt).
 
 use adw::prelude::*;
 
-use crate::ui::{library, photos, search, window::Window, you};
+use crate::ui::{library, photos, search, util, window::Window, you};
+
+/// The floating tab bar (CtrlBottomBar): a pill only as wide as its tabs, centred, in the see-through
+/// bar tone with a thin edge and a soft shadow. The selected tab is a soft pill of a deeper accent tone
+/// with its icon and name; the others show just their icon.
+fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static str)]) -> gtk::Box {
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    bar.add_css_class("ctrl-tabbar");
+    bar.set_halign(gtk::Align::Center);
+    bar.set_valign(gtk::Align::End);
+    let mut parts: Vec<(&'static str, gtk::Button, gtk::Image, gtk::Label)> = vec![];
+    for (name, title, icon_name) in tabs {
+        let img = gtk::Image::from_icon_name(icon_name);
+        let label = gtk::Label::builder().label(*title).css_classes(["ctrl-tab-label"]).build();
+        let inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        inner.set_halign(gtk::Align::Center);
+        inner.append(&img);
+        inner.append(&label);
+        let b = gtk::Button::builder().child(&inner).css_classes(["ctrl-tab"]).tooltip_text(*title).build();
+        b.update_property(&[gtk::accessible::Property::Label(title)]);
+        let (st, n) = (stack.clone(), *name);
+        b.connect_clicked(move |_| {
+            if st.visible_child_name().as_deref() != Some(n) {
+                util::haptic("button-pressed");
+            }
+            st.set_visible_child_name(n);
+        });
+        bar.append(&b);
+        parts.push((name, b, img, label));
+    }
+    let update = move |st: &adw::ViewStack| {
+        let cur = st.visible_child_name();
+        for (name, b, img, label) in &parts {
+            let sel = cur.as_deref() == Some(*name);
+            if sel {
+                b.add_css_class("selected");
+            } else {
+                b.remove_css_class("selected");
+            }
+            img.set_pixel_size(if sel { 18 } else { 20 });
+            label.set_visible(sel);
+            b.set_has_tooltip(!sel);
+        }
+    };
+    update(stack);
+    stack.connect_visible_child_name_notify(update);
+    bar
+}
+
+/// The main tabs' top bar (CtrlTopBar): the "ImmichCtrl" wordmark on the left, the tab's controls and
+/// the profile button on the right, no fill. A title widget set later (a selection count) replaces the
+/// wordmark while it shows.
+fn top_bar(ends: &gtk::Box) -> adw::HeaderBar {
+    let h = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).css_classes(["ctrl-topbar"]).build();
+    let empty = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    h.set_title_widget(Some(&empty));
+    let mark = gtk::Label::builder().label("ImmichCtrl").css_classes(["wordmark"]).build();
+    h.pack_start(&mark);
+    h.pack_end(ends);
+    let ends = ends.clone();
+    h.connect_title_widget_notify(move |h| {
+        let ours = h.title_widget().is_some_and(|w| w == empty.clone().upcast::<gtk::Widget>());
+        mark.set_visible(ours);
+        ends.set_visible(ours);
+    });
+    h
+}
+
+/// The 44 square profile button (CtrlAvatarButton): your picture or initials, a thin edge and a small
+/// accent square in the corner while signed in.
+fn profile_button(win: &Window) -> gtk::Widget {
+    let me = adw::Avatar::new(32, win.account().map(|a| a.name).as_deref(), true);
+    let b = gtk::Button::builder().child(&me).css_classes(["profile-button"]).tooltip_text(crate::i18n::t("You")).valign(gtk::Align::Center).build();
+    let w = win.clone();
+    b.connect_clicked(move |_| w.push(&you::page(&w)));
+    let o = gtk::Overlay::new();
+    o.set_child(Some(&b));
+    let badge = gtk::Box::builder().css_classes(["profile-badge"]).halign(gtk::Align::End).valign(gtk::Align::End).can_target(false).build();
+    o.add_overlay(&badge);
+    o.set_valign(gtk::Align::Center);
+    o.upcast()
+}
+
+/// The Photos tab's backup button: cloud off, on, or uploading; opens Backup.
+fn backup_button(win: &Window) -> gtk::Widget {
+    let b = gtk::Button::builder().css_classes(["square-button"]).valign(gtk::Align::Center).build();
+    let w = win.clone();
+    b.connect_clicked(move |_| w.push(&crate::ui::backup_page::page(&w)));
+    let update = {
+        let b = b.downgrade();
+        move |s: &crate::backup::Status| {
+            let Some(b) = b.upgrade() else { return };
+            let on = crate::data::prefs::load().backup_enabled;
+            let (icon, tip) = if s.running {
+                ("cloud-upload-symbolic", crate::i18n::t("Backing up"))
+            } else if on {
+                ("cloud-done-symbolic", crate::i18n::t("Backup is on"))
+            } else {
+                ("cloud-disabled-symbolic", crate::i18n::t("Backup is off"))
+            };
+            b.set_icon_name(icon);
+            b.set_tooltip_text(Some(tip));
+            b.set_css_classes(&["square-button", if on || s.running { "on" } else { "off" }]);
+        }
+    };
+    update(&crate::backup::status());
+    crate::backup::on_status(update);
+    b.upcast()
+}
 
 pub fn page(win: &Window) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
     let titles = [crate::i18n::t("Photos"), crate::i18n::t("Search"), crate::i18n::t("Library")];
     // Each tab's header has its title before the tab is built (the Photos tab swaps it for a
     // selection count and back).
-    let headers: Vec<adw::HeaderBar> = titles
-        .iter()
-        .map(|t| {
-            let h = adw::HeaderBar::new();
-            h.set_title_widget(Some(&adw::WindowTitle::new(t, "")));
-            h
+    let headers: Vec<adw::HeaderBar> = (0..titles.len())
+        .map(|i| {
+            // Your profile picture at the top right opens You; on Photos the backup button sits before
+            // it (or a padlock in read-only mode). Packed first, so a tab's own buttons go before them.
+            let ends = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            if i == 0 {
+                if crate::data::prefs::load().read_only {
+                    let l = gtk::Image::builder().icon_name("changes-prevent-symbolic").tooltip_text(crate::i18n::t("Read-only mode")).css_classes(["accent-icon"]).build();
+                    ends.append(&l);
+                } else {
+                    ends.append(&backup_button(win));
+                }
+            }
+            ends.append(&profile_button(win));
+            top_bar(&ends)
         })
         .collect();
     let pages: [gtk::Widget; 3] = [photos::view(win, &headers[0]), search::view(win), library::view(win)];
     for (i, (name, icon)) in [("photos", "image-x-generic-symbolic"), ("search", "system-search-symbolic"), ("library", "folder-pictures-symbolic")].iter().enumerate() {
         let tv = adw::ToolbarView::new();
         let h = &headers[i];
-        // Your profile picture at the top right opens You.
-        let me = adw::Avatar::new(32, win.account().map(|a| a.name).as_deref(), true);
-        let b = gtk::Button::builder().child(&me).css_classes(["flat", "circular"]).tooltip_text("You").build();
-        let w = win.clone();
-        b.connect_clicked(move |_| w.push(&you::page(&w)));
-        h.pack_end(&b);
         tv.add_top_bar(h);
         tv.set_content(Some(&pages[i]));
         stack.add_titled_with_icon(&tv, Some(name), titles[i], icon);
@@ -41,12 +152,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             }
         }
     }
-    let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Narrow).build();
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    bar.add_css_class("ctrl-tabbar");
-    bar.set_halign(gtk::Align::Center);
-    bar.set_valign(gtk::Align::End);
-    bar.append(&switcher);
+    let bar = tab_bar(&stack, &[("photos", titles[0], "image-x-generic-symbolic"), ("search", titles[1], "system-search-symbolic"), ("library", titles[2], "folder-pictures-symbolic")]);
     bar.set_visible(!read_only);
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stack));
@@ -62,7 +168,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         }
     }
     win.widget().add_breakpoint(wide);
-    // For checking screens on a device: IMMICHCTRL_TAB=library, IMMICHCTRL_PAGE=you|settings|backup.
+    // For checking screens on a device: IMMICHCTRL_TAB=library, IMMICHCTRL_PAGE=you|settings|backup
+    // (and egg, the easter egg, in a test instance).
     if let Ok(t) = std::env::var("IMMICHCTRL_TAB") {
         stack.set_visible_child_name(&t);
     }
@@ -71,6 +178,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         gtk::glib::idle_add_local_once(move || match p.as_str() {
             "settings" => w.push(&crate::ui::settings::page(&w)),
             "backup" => w.push(&crate::ui::backup_page::page(&w)),
+            "egg" if crate::test_mode() => crate::ui::egg::confetti(&w, crate::i18n::t("One year ago today 🎉")),
             _ => w.push(&you::page(&w)),
         });
     }

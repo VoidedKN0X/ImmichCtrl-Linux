@@ -59,10 +59,11 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     // Appearance.
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Appearance")).build();
-    let theme = combo(&g, crate::i18n::t("Theme"), &crate::theme::CHOICES, |p| p.theme.clone(), |p, v| p.theme = v.to_string());
+    let themes = [("system", crate::i18n::t("System")), ("light", crate::i18n::t("Light")), ("dark", crate::i18n::t("Dark")), ("black", crate::i18n::t("Black"))];
+    let theme = combo(&g, crate::i18n::t("Theme"), &themes, |p| p.theme.clone(), |p, v| p.theme = v.to_string());
     theme.connect_selected_notify(|r| crate::theme::apply(crate::theme::CHOICES[r.selected() as usize].0));
-    switch(&g, crate::i18n::t("Colour from the system"), crate::i18n::t("Use the phone's accent colour instead of this app's own"), |p| p.system_accent, |p, v| p.system_accent = v).connect_active_notify(|_| { let p = prefs::load(); crate::theme::set_options(p.system_accent, p.reduce_transparency); });
-    switch(&g, crate::i18n::t("Reduce transparency"), crate::i18n::t("Solid panels instead of glass"), |p| p.reduce_transparency, |p, v| p.reduce_transparency = v).connect_active_notify(|_| { let p = prefs::load(); crate::theme::set_options(p.system_accent, p.reduce_transparency); });
+    switch(&g, crate::i18n::t("Colour from wallpaper"), crate::i18n::t("Use your wallpaper's colour as the accent instead of this app's own"), |p| p.wallpaper_colour, |p, v| p.wallpaper_colour = v).connect_active_notify(|_| { let p = prefs::load(); crate::theme::set_options(p.wallpaper_colour, p.reduce_transparency); });
+    switch(&g, crate::i18n::t("Reduce transparency"), crate::i18n::t("Solid panels instead of glass, nothing blurred"), |p| p.reduce_transparency, |p, v| p.reduce_transparency = v).connect_active_notify(|_| { let p = prefs::load(); crate::theme::set_options(p.wallpaper_colour, p.reduce_transparency); });
     page.add(&g);
 
     // Privacy and security.
@@ -177,5 +178,5 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     g.add(&import);
     page.add(&g);
     let _ = util::bytes;
-    util::toolbar_page(crate::i18n::t("Settings"), &adw::HeaderBar::new(), &page)
+    util::toolbar_page(crate::i18n::t("Settings"), &crate::ui::util::back_bar(), &page)
 }

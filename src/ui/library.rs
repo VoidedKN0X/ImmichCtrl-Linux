@@ -15,7 +15,7 @@ use crate::ui::{grid, util, window::Window};
 
 /// Opens a grid of `query` as its own page, with selection actions (and Empty trash).
 pub fn open_collection(win: &Window, client: Client, title: &str, query: TimelineQuery) {
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let t = adw::WindowTitle::new(title, "");
     header.set_title_widget(Some(&t));
     let trash = query.is_trashed == Some(true);
@@ -57,6 +57,10 @@ pub fn view(win: &Window) -> gtk::Widget {
     let p = crate::data::prefs::load();
     let page = adw::PreferencesPage::new();
     page.set_margin_bottom(80);
+    // TabTitle: the tab's name under the wordmark.
+    let title = adw::PreferencesGroup::new();
+    title.add(&gtk::Label::builder().label(crate::i18n::t("Library")).xalign(0.0).css_classes(["tab-title"]).margin_start(4).build());
+    page.add(&title);
 
     // Collections as tiles, two per row (LibraryScreen.kt order).
     let tiles = gtk::FlowBox::builder().max_children_per_line(4).min_children_per_line(2).selection_mode(gtk::SelectionMode::None).column_spacing(8).row_spacing(8).homogeneous(true).build();
@@ -65,37 +69,36 @@ pub fn view(win: &Window) -> gtk::Widget {
         f(&mut x);
         x
     };
-    let entries: Vec<(&str, &str)> = vec![
-        ("Favourites", "starred-symbolic"),
-        ("People", "system-users-symbolic"),
-        ("Places", "mark-location-symbolic"),
-        ("Map", "find-location-symbolic"),
-        ("Videos", "video-x-generic-symbolic"),
-        ("Recently added", "document-open-recent-symbolic"),
-        ("Archive", "package-x-generic-symbolic"),
-        ("Locked folder", "system-lock-screen-symbolic"),
-        ("Shared links", "folder-publicshare-symbolic"),
-        ("Partners", "avatar-default-symbolic"),
-        ("Tags", "tag-symbolic"),
-        ("Folders", "folder-symbolic"),
-        ("On this device", "phone-symbolic"),
-        ("Trash", "user-trash-symbolic"),
-        ("Duplicates", "edit-copy-symbolic"),
-        ("Available offline", "folder-download-symbolic"),
+    let entries: Vec<(&str, &str, &str)> = vec![
+        ("Favourites", crate::i18n::t("Favourites"), "starred-symbolic"),
+        ("People", crate::i18n::t("People"), "system-users-symbolic"),
+        ("Places", crate::i18n::t("Places"), "mark-location-symbolic"),
+        ("Map", crate::i18n::t("Map"), "find-location-symbolic"),
+        ("Videos", crate::i18n::t("Videos"), "video-x-generic-symbolic"),
+        ("Recently added", crate::i18n::t("Recently added"), "document-open-recent-symbolic"),
+        ("Archive", crate::i18n::t("Archive"), "package-x-generic-symbolic"),
+        ("Locked folder", crate::i18n::t("Locked folder"), "system-lock-screen-symbolic"),
+        ("Shared links", crate::i18n::t("Shared links"), "folder-publicshare-symbolic"),
+        ("Partners", crate::i18n::t("Partners"), "avatar-default-symbolic"),
+        ("Tags", crate::i18n::t("Tags"), "tag-symbolic"),
+        ("Folders", crate::i18n::t("Folders"), "folder-symbolic"),
+        ("On this device", crate::i18n::t("On this device"), "phone-symbolic"),
+        ("Trash", crate::i18n::t("Trash"), "user-trash-symbolic"),
+        ("Duplicates", crate::i18n::t("Duplicates"), "edit-copy-symbolic"),
+        ("Available offline", crate::i18n::t("Available offline"), "folder-download-symbolic"),
     ];
-    for (label, icon) in entries {
+    for (label, shown, icon) in entries {
         if label == "Map" && !p.show_maps {
             continue;
         }
         // `label` is the key; what's shown is translated.
-        let t = tile(crate::i18n::t(label), icon);
+        let t = tile(shown, icon);
         let (win, client) = (win.clone(), client.clone());
         let fav = q(&|x| x.is_favorite = Some(true));
         let arch = q(&|x| x.visibility = Some("archive".into()));
         let trash = q(&|x| x.is_trashed = Some(true));
         let locked = q(&|x| x.visibility = Some("locked".into()));
         let recent = q(&|x| x.order_by = Some("createdAt".into()));
-        let shown = crate::i18n::t(label);
         t.connect_clicked(move |_| match label {
             "Favourites" => open_collection(&win, client.clone(), shown, fav.clone()),
             "Archive" => open_collection(&win, client.clone(), shown, arch.clone()),
@@ -296,10 +299,10 @@ fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {
 
 fn tile(label: &str, icon: &str) -> gtk::Button {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    b.append(&gtk::Image::from_icon_name(icon));
+    b.append(&gtk::Image::builder().icon_name(icon).pixel_size(20).build());
     // Ellipsized, so two tiles always fit side by side on a 360 px screen (longer in Dutch).
     b.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).tooltip_text(label).build());
-    gtk::Button::builder().child(&b).css_classes(["card", "ctrl-tile"]).build()
+    gtk::Button::builder().child(&b).css_classes(["ctrl-tile"]).build()
 }
 
 fn album_row(win: &Window, client: &Client, a: Album) -> adw::ActionRow {

@@ -63,7 +63,7 @@ pub fn accounts(win: &Window) {
             g.add(&row);
         }
     });
-    win.push(&util::toolbar_page(crate::i18n::t("Servers and accounts"), &adw::HeaderBar::new(), &page));
+    win.push(&util::toolbar_page(crate::i18n::t("Servers and accounts"), &crate::ui::util::back_bar(), &page));
 }
 
 /// Where the account is signed in; sign one or all others out.
@@ -112,7 +112,7 @@ pub fn devices(win: &Window, client: Client) {
             g.add(&row);
         }
     });
-    win.push(&util::toolbar_page(crate::i18n::t("Signed-in devices"), &adw::HeaderBar::new(), &page));
+    win.push(&util::toolbar_page(crate::i18n::t("Signed-in devices"), &crate::ui::util::back_bar(), &page));
 }
 
 const PERMISSIONS: &[(&str, &str)] = &[
@@ -225,7 +225,7 @@ pub fn api_keys(win: &Window, client: Client) {
             });
         });
     }
-    win.push(&util::toolbar_page(crate::i18n::t("API keys"), &adw::HeaderBar::new(), &page));
+    win.push(&util::toolbar_page(crate::i18n::t("API keys"), &crate::ui::util::back_bar(), &page));
 }
 
 /// The server's notification inbox.
@@ -233,7 +233,7 @@ pub fn notifications(win: &Window, client: Client) {
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::new();
     page.add(&g);
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let menu = gio::Menu::new();
     menu.append(Some("Mark all as read"), Some("inbox.read"));
     menu.append(Some("Delete all"), Some("inbox.delete"));
@@ -355,6 +355,7 @@ pub fn import_settings(win: &Window) {
                 if let Ok(p) = serde_json::from_value::<prefs::Prefs>(merged.clone()) {
                     prefs::save(&p);
                     crate::theme::apply(&p.theme);
+                    crate::theme::set_options(p.wallpaper_colour, p.reduce_transparency);
                     w2.toast(crate::i18n::t("Settings restored"));
                 }
             }

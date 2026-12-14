@@ -24,7 +24,7 @@ fn run<T: Send + 'static>(win: &Window, fut: impl std::future::Future<Output = a
 }
 
 pub fn open(win: &Window, client: Client, id: String, name: String) {
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let title = adw::WindowTitle::new(&name, "");
     header.set_title_widget(Some(&title));
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { album_id: Some(id.clone()), ..Default::default() })));
@@ -180,7 +180,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
 
 /// Pick photos from the timeline to add.
 fn pick_photos(win: &Window, client: Client, album: String, target: Rc<grid::Grid>) {
-    let header = adw::HeaderBar::new();
+    let header = crate::ui::util::back_bar();
     let t = adw::WindowTitle::new(crate::i18n::t("Add photos"), crate::i18n::t("Long-press, then tap to choose"));
     header.set_title_widget(Some(&t));
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { visibility: Some("timeline".into()), ..Default::default() })));

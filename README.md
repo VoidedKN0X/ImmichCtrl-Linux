@@ -3,7 +3,7 @@
 A native GTK4/libadwaita version of [ImmichCtrl](https://github.com/VoidedKN0X/ImmichCtrl),
 the app for self-hosted [Immich](https://immich.app/) photo servers, for Linux phones
 (postmarketOS/Alpine, Phosh). Written in Rust against Immich's REST API, with the
-Ctrl series look of the Android app. No Android runtime, no emulation.
+Ctrl Tonal look of the Android app (0.20). No Android runtime, no emulation.
 
 ## Install on your phone (postmarketOS / Alpine, aarch64)
 
@@ -54,8 +54,22 @@ devices, API keys with permissions, the notifications inbox, admin storage, user
 hourly alerts, settings backup and restore, a warning for unsupported server versions, use without
 a server, tablet layout, light/dark/black themes, and English, Dutch, French and German.
 
+**Look**: Ctrl Tonal, as on Android: every screen is built from tones of one colour (the phone's
+accent colour with "Colour from wallpaper", on by default, otherwise ImmichCtrl's violet), cards as
+solid rounded blocks, the floating pill tab bar, square back buttons with left-aligned titles, the
+"ImmichCtrl" wordmark, a big library number on You, switches that tick, "Reduce transparency", and
+the system fonts. And a hidden easter egg.
+
 Not possible on Phosh: hiding the app in screenshots and in the app switcher (no such feature
 exists for apps there), and the Android battery-saver warning (Linux has no app battery limits).
+**Colour from wallpaper**: Phosh offers apps no wallpaper colours (Material You), so ImmichCtrl works
+its tones out from the accent colour chosen in the phone's settings (libadwaita's system accent), the
+same way Android does from its own colour. **The tab bar's blur**: GTK can't blur what scrolls under a
+widget, so the bar is see-through without the blur (solid with "Reduce transparency"). **The app
+icon** is the Android one on its dark tile: a desktop icon can't switch between the light and dark tile
+with the theme, and Phosh has no themed (monochrome) icons. **The Photos title and memories** fold
+away once you scroll the timeline instead of scrolling with it (GTK's grid can't scroll a header with
+its rows).
 
 ## Build
 
@@ -68,6 +82,6 @@ cargo run                                          # run on this computer for te
 
 `IMMICHCTRL_TEST=1` runs a separate test instance (its own app ID and keyring items; point
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` at a temporary folder too). `IMMICHCTRL_TEST_LOGIN='<server>|<email>|<password>'` signs a test instance in
-without typing; `IMMICHCTRL_TAB=library` and `IMMICHCTRL_PAGE=you|settings|backup` open screens.
+without typing; `IMMICHCTRL_TAB=library` and `IMMICHCTRL_PAGE=you|settings|backup` open screens (`egg` plays the easter egg in a test instance).
 
 License: GPL-3.0-only, like ImmichCtrl.

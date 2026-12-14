@@ -189,7 +189,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             crate::ui::local::phone_home(&w);
         });
     }
-    util::toolbar_page(crate::i18n::t("Sign in"), &adw::HeaderBar::new(), &page)
+    util::toolbar_page(crate::i18n::t("Sign in"), &crate::ui::util::back_bar(), &page)
 }
 
 thread_local! {
@@ -259,7 +259,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
             }
         });
     }
-    util::toolbar_page(crate::i18n::t("Sign in"), &adw::HeaderBar::new(), &page)
+    util::toolbar_page(crate::i18n::t("Sign in"), &crate::ui::util::back_bar(), &page)
 }
 
 fn start_oauth(win: &Window, client: Client, conn: api::Connection) {

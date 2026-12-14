@@ -59,3 +59,108 @@ pub fn toolbar_page(title: &str, header: &adw::HeaderBar, child: &impl IsA<gtk::
     tv.set_content(Some(child));
     adw::NavigationPage::builder().title(title).child(&tv).build()
 }
+
+thread_local! {
+    static FEEDBACK: std::cell::RefCell<Option<gtk::gio::DBusProxy>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A light haptic tick through feedbackd (the system switches' and tab bar's tick on Android).
+pub fn haptic(event: &'static str) {
+    let send = move |p: &gtk::gio::DBusProxy| {
+        let hints = glib::VariantDict::new(None).end();
+        p.call("TriggerFeedback", Some(&(crate::app_id(), event, hints, -1i32).to_variant()), gtk::gio::DBusCallFlags::NONE, 1000, gtk::gio::Cancellable::NONE, |_| {});
+    };
+    match FEEDBACK.with(|f| f.borrow().clone()) {
+        Some(p) => send(&p),
+        None => {
+            gtk::gio::DBusProxy::for_bus(gtk::gio::BusType::Session, gtk::gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES | gtk::gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS, None, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback", gtk::gio::Cancellable::NONE, move |r| {
+                if let Ok(p) = r {
+                    send(&p);
+                    FEEDBACK.with(|f| f.replace(Some(p)));
+                }
+            });
+        }
+    }
+}
+
+unsafe extern "C" fn switch_tick(_hint: *mut glib::gobject_ffi::GSignalInvocationHint, n: u32, params: *const glib::gobject_ffi::GValue, _data: glib::ffi::gpointer) -> glib::ffi::gboolean {
+    // SAFETY: GLib hands the emission's instance and arguments as `n` initialised GValues.
+    let vals = unsafe { std::slice::from_raw_parts(params as *const glib::Value, n as usize) };
+    if let (Some(Ok(sw)), Some(Ok(on))) = (vals.first().map(|v| v.get::<gtk::Switch>()), vals.get(1).map(|v| v.get::<bool>())) {
+        // Only what the user flips: a switch on screen (not rows being built).
+        if sw.is_mapped() {
+            haptic(if on { "button-pressed" } else { "button-released" });
+        }
+    }
+    glib::ffi::GTRUE
+}
+
+/// Every switch in the app ticks when flipped, like CtrlSwitch (once, at startup).
+pub fn tick_switches() {
+    use glib::translate::IntoGlib;
+    let Some(id) = glib::subclass::signal::SignalId::lookup("state-set", gtk::Switch::static_type()) else { return };
+    // SAFETY: a plain C callback without user data, for the life of the program.
+    unsafe {
+        glib::gobject_ffi::g_signal_add_emission_hook(id.into_glib(), 0, Some(switch_tick), std::ptr::null_mut(), None);
+    }
+}
+
+/// A row's icon in its small rounded tile (GroupRow: 36, 12 corners, the raised tone).
+pub fn row_tile(name: &str) -> gtk::Image {
+    let i = gtk::Image::from_icon_name(name);
+    i.add_css_class("row-tile");
+    i.set_valign(gtk::Align::Center);
+    i
+}
+
+/// A sub screen's top bar (ScreenTopBar): a 44 square back button with a thin edge, then the page's
+/// title on the left (titleLarge). The title follows the navigation page's; a title widget set later
+/// (a selection count) takes its place, an adw::WindowTitle only gives it its text. No back button on
+/// the first page.
+pub fn back_bar() -> adw::HeaderBar {
+    let hb = adw::HeaderBar::builder().show_back_button(false).show_start_title_buttons(false).show_end_title_buttons(false).css_classes(["ctrl-backbar"]).build();
+    let empty = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    hb.set_title_widget(Some(&empty));
+    let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(crate::i18n::t("Back")).css_classes(["square-button", "back"]).valign(gtk::Align::Center).action_name("navigation.pop").visible(false).build();
+    hb.pack_start(&back);
+    let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
+    let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-sub"]).visible(false).build();
+    let texts = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    texts.set_valign(gtk::Align::Center);
+    texts.append(&title);
+    texts.append(&sub);
+    hb.pack_start(&texts);
+    {
+        let (texts, title, empty) = (texts.clone(), title.clone(), empty.clone());
+        let bindings: std::cell::RefCell<Vec<glib::Binding>> = Default::default();
+        hb.connect_title_widget_notify(move |hb| {
+            let Some(w) = hb.title_widget() else { return };
+            if w == empty.clone().upcast::<gtk::Widget>() {
+                return;
+            }
+            if let Some(wt) = w.downcast_ref::<adw::WindowTitle>() {
+                // Its title and subtitle show on the left (and follow it when it changes).
+                for b in bindings.borrow_mut().drain(..) {
+                    b.unbind();
+                }
+                bindings.borrow_mut().push(wt.bind_property("title", &title, "label").sync_create().build());
+                bindings.borrow_mut().push(wt.bind_property("subtitle", &sub, "label").sync_create().build());
+                sub.set_visible(!wt.subtitle().is_empty());
+                texts.set_visible(true);
+                hb.set_title_widget(Some(&empty));
+            } else {
+                texts.set_visible(false);
+            }
+        });
+    }
+    let bound = std::cell::Cell::new(false);
+    hb.connect_map(move |hb| {
+        let Some(page) = hb.ancestor(adw::NavigationPage::static_type()).and_downcast::<adw::NavigationPage>() else { return };
+        let first = page.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>().map(|nav| nav.previous_page(&page).is_none()).unwrap_or(true);
+        back.set_visible(!first);
+        if !bound.replace(true) && title.label().is_empty() {
+            page.bind_property("title", &title, "label").sync_create().build();
+        }
+    });
+    hb
+}
