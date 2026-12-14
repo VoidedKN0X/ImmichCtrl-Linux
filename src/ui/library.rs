@@ -297,7 +297,8 @@ fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {
 fn tile(label: &str, icon: &str) -> gtk::Button {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     b.append(&gtk::Image::from_icon_name(icon));
-    b.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).build());
+    // Ellipsized, so two tiles always fit side by side on a 360 px screen (longer in Dutch).
+    b.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).tooltip_text(label).build());
     gtk::Button::builder().child(&b).css_classes(["card", "ctrl-tile"]).build()
 }
 

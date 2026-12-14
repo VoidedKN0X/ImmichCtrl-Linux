@@ -9,5 +9,6 @@
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/funnel-symbolic.svg">icons/scalable/actions/funnel-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/merge-symbolic.svg">icons/scalable/actions/merge-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/tag-symbolic.svg">icons/scalable/actions/tag-symbolic.svg</file>
+    <file alias="icons/256x256/apps/com.vknxworks.ImmichCtrl.png">icons/com.vknxworks.ImmichCtrl.png</file>
   </gresource>
 </gresources>
