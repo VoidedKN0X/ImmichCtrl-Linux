@@ -74,7 +74,7 @@ pub fn view(win: &Window) -> gtk::Widget {
         ("Recently added", "document-open-recent-symbolic"),
         ("Archive", "package-x-generic-symbolic"),
         ("Locked folder", "system-lock-screen-symbolic"),
-        ("Shared links", "emblem-shared-symbolic"),
+        ("Shared links", "folder-publicshare-symbolic"),
         ("Partners", "avatar-default-symbolic"),
         ("Tags", "tag-symbolic"),
         ("Folders", "folder-symbolic"),

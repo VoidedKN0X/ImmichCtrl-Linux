@@ -199,7 +199,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     let about = adw::PreferencesGroup::builder().title(crate::i18n::t("About")).build();
     nav_row(&about, crate::i18n::t("Report a bug"), crate::i18n::t("Found a problem or have an idea? Open an issue on GitHub"), "dialog-warning-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux/issues", win));
-    nav_row(&about, crate::i18n::t("Source code"), "github.com/VoidedKN0X/ImmichCtrl-Linux", "text-x-script-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux", win));
+    nav_row(&about, crate::i18n::t("Source code"), "github.com/VoidedKN0X/ImmichCtrl-Linux", "text-x-generic-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux", win));
     nav_row(&about, crate::i18n::t("Licence"), crate::i18n::t("GNU General Public License v3.0"), "text-x-generic-symbolic", link("https://www.gnu.org/licenses/gpl-3.0.html", win));
     nav_row(&about, crate::i18n::t("Support ImmichCtrl"), crate::i18n::t("ImmichCtrl is free and open source. Sponsor development on GitHub"), "emblem-favorite-symbolic", link("https://github.com/sponsors/VoidedKN0X", win));
     about.set_description(Some(concat!("ImmichCtrl ", env!("CARGO_PKG_VERSION"), " · VKNXWorks")));

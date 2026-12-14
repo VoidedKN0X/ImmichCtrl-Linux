@@ -58,7 +58,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
     col.set_halign(gtk::Align::Center);
     col.append(&entry);
-    let finger = gtk::Button::builder().icon_name("fingerprint-symbolic").label("Use fingerprint").css_classes(["pill"]).build();
+    let finger = gtk::Button::builder().icon_name("auth-fingerprint-symbolic").label("Use fingerprint").css_classes(["pill"]).build();
     let fp = crate::data::prefs::load();
     finger.set_visible(fp.app_lock_fingerprint);
     col.append(&finger);
