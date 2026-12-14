@@ -47,7 +47,8 @@ progressbar > trough > progress { background: var(--accent-bg-color); }
 
 /* The main tabs' top (CtrlTopBar / TabTitle): the "ImmichCtrl" wordmark (titleSmall, muted) on the left,
    the backup and profile buttons on the right, the tab's title under it. */
-headerbar.ctrl-topbar { padding: 12px 16px 0 20px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
+/* With the header bar's own 6 a side: the wordmark 20 in, the profile picture 20 from the right. */
+headerbar.ctrl-topbar { padding: 12px 14px 0 14px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
 
 .wordmark { font-weight: 600; font-size: 15px; letter-spacing: 0; color: var(--ctrl-muted); }
 /* TabTitle: headlineSmall, semibold. The Photos title: headlineLarge (40, bold, tight). */
@@ -66,7 +67,9 @@ headerbar.ctrl-topbar { padding: 12px 16px 0 20px; min-height: 48px; background:
 .profile-badge { min-width: 6px; min-height: 6px; border-radius: 2px; background: var(--accent-bg-color); border: 2px solid var(--window-bg-color); margin: 0 1px 1px 0; }
 /* Sub screen top bars (ScreenTopBar): a 44 square back button with a thin edge, then the title on the left
    (titleLarge: 20, semibold). */
-headerbar.ctrl-backbar { padding: 8px 8px 8px 20px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
+/* With the header bar's own 6 a side: the back square 20 from the left, the last action 8 from the right
+   (ScreenTopBar: start Gutter, end 8). */
+headerbar.ctrl-backbar { padding: 8px 2px 8px 14px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
 headerbar.ctrl-backbar .square-button.back { margin-right: 14px; }
 headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
 .back-title { font-size: 20px; font-weight: 600; letter-spacing: -0.2px; }
@@ -112,3 +115,7 @@ headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
 .avatar-initials { font-size: 24px; font-weight: 700; color: var(--accent-fg-color); }
 menubutton.avatar-button > button { padding: 0; border-radius: 22px; min-width: 0; min-height: 0; }
 .back-sub { font-size: 12px; color: var(--ctrl-muted); }
+
+/* Sign-in, backup, account and admin pages (preferences pages): content 20 from both edges, Android's
+   Gutter, instead of libadwaita's 12. */
+preferencespage > scrolledwindow > viewport > clamp > box { margin-left: 20px; margin-right: 20px; }
