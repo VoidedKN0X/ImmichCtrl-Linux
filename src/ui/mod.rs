@@ -23,3 +23,6 @@ pub mod you;
 pub mod blurbar;
 #[cfg(feature = "testhooks")]
 pub mod frametest;
+pub mod release;
+#[cfg(feature = "testhooks")]
+pub mod soak;

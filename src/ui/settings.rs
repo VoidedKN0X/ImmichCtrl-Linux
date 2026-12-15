@@ -139,6 +139,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Sharing")).build();
     combo(&g, crate::i18n::t("Size"), &[("ask", crate::i18n::t("Ask every time")), ("full", crate::i18n::t("Full size")), ("smaller", crate::i18n::t("Smaller file"))], |p| p.share_size.clone(), |p, v| p.share_size = v.to_string());
     switch(&g, crate::i18n::t("Remove location when sharing"), crate::i18n::t("Takes the GPS position out of photos you send to other apps"), |p| p.share_strip_location, |p, v| p.share_strip_location = v);
+    switch(&g, crate::i18n::t("Show in “Open with”"), crate::i18n::t("Other apps offer ImmichCtrl for photos and videos, to view and upload them"), |p| p.open_with, |p, v| p.open_with = v).connect_active_notify(|r| crate::data::openwith::apply(r.is_active()));
     page.add(&g);
 
     // Slideshow.

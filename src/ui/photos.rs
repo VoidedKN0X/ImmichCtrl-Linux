@@ -41,7 +41,7 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
         }
     };
     set_state(&crate::backup::status());
-    crate::backup::on_status(set_state);
+    crate::backup::on_status(&state, set_state);
     let memories = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     memories.set_margin_start(20);
     memories.set_margin_end(20);

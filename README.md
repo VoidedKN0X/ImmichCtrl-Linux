@@ -43,7 +43,9 @@ place, camera, dates, type, favourites, archived and not in any album.
 
 **Backup**: the folders you choose, no duplicates, 1 to 4 at once, Wi-Fi only, charging only,
 videos only on Wi-Fi, skip large videos, only since a date, album sync, free up space, also with
-the window closed and after a restart; open or share photos with ImmichCtrl to upload them.
+the window closed and after a restart; open or share photos with ImmichCtrl to upload them (turn
+on Settings → Sharing → Show in “Open with” first, so the phone doesn't pick ImmichCtrl for
+every photo by itself).
 
 **Privacy and control**: app lock (PIN and fingerprint through fprintd, lock-again timer),
 read-only mode, show maps switch, home network address, custom headers and client certificates,

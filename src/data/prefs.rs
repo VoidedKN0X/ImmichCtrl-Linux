@@ -57,6 +57,8 @@ pub struct Prefs {
     /// Solid panels instead of glass.
     pub reduce_transparency: bool,
     pub show_maps: bool,
+    /// Offered in other apps' Open with and Share for photos and videos (data/openwith.rs).
+    pub open_with: bool,
     // Admin
     pub admin_alerts: bool,
     pub admin_disk_percent: u32,
@@ -113,6 +115,7 @@ impl Default for Prefs {
             locked_folder_fingerprint: false,
             reduce_transparency: false,
             show_maps: true,
+            open_with: false,
             admin_alerts: true,
             admin_disk_percent: 90,
             backup_enabled: false,

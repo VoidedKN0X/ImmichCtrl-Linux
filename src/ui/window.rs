@@ -67,6 +67,8 @@ impl Window {
                 }
             });
         }
+        // Closed screens are freed (release.rs).
+        crate::ui::release::watch(&win, &nav);
         // With automatic backup on, closing the window keeps the backup running.
         win.connect_close_request(|w| {
             let p = crate::data::prefs::load();

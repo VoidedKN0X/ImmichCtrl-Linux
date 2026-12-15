@@ -39,7 +39,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         }
     };
     show(&backup::status());
-    backup::on_status(show);
+    backup::on_status(&state, show);
     {
         let win = win.clone();
         now.connect_activated(move |_| backup::run_now(&win));

@@ -66,7 +66,7 @@ pub struct Status {
 
 thread_local! {
     static STATUS: RefCell<Status> = RefCell::new(Status::default());
-    static LISTENERS: RefCell<Vec<Box<dyn Fn(&Status)>>> = RefCell::new(vec![]);
+    static LISTENERS: RefCell<Vec<std::rc::Weak<dyn Fn(&Status)>>> = RefCell::new(vec![]);
     static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -74,13 +74,25 @@ pub fn status() -> Status {
     STATUS.with(|s| s.borrow().clone())
 }
 
-pub fn on_status(f: impl Fn(&Status) + 'static) {
-    LISTENERS.with(|l| l.borrow_mut().push(Box::new(f)));
+/// `f` runs on every status change for as long as `owner`'s screen is open (release::tie: the list
+/// holds it weakly, so a closed screen isn't kept).
+pub fn on_status(owner: &impl IsA<gtk::Widget>, f: impl Fn(&Status) + 'static) {
+    let f: std::rc::Rc<dyn Fn(&Status)> = std::rc::Rc::new(f);
+    let w = crate::ui::release::tie(owner, f);
+    LISTENERS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.retain(|f| f.strong_count() > 0);
+        l.push(w);
+    });
 }
 
 fn publish(s: Status) {
     STATUS.with(|x| x.replace(s.clone()));
-    LISTENERS.with(|l| l.borrow().iter().for_each(|f| f(&s)));
+    // Collected first: a listener may register another one.
+    let all: Vec<_> = LISTENERS.with(|l| l.borrow().iter().filter_map(|f| f.upgrade()).collect());
+    for f in all {
+        f(&s);
+    }
 }
 
 /// Starts the 15-minute schedule (once per run of the app).

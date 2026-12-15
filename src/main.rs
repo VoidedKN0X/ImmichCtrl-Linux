@@ -112,6 +112,8 @@ fn main() -> gtk::glib::ExitCode {
         if let Some(display) = gtk::gdk::Display::default() {
             gtk::IconTheme::for_display(&display).add_resource_path("/com/vknxworks/ImmichCtrl/icons");
         }
+        #[cfg(feature = "testhooks")]
+        ui::soak::font("IMMICHCTRL_TEST_FONT");
         theme::init("/com/vknxworks/ImmichCtrl", &p.theme, p.wallpaper_colour, p.reduce_transparency);
         ui::util::tick_switches();
         let quit = gio::SimpleAction::new("quit", None);
@@ -168,6 +170,7 @@ fn activate(app: &adw::Application, show: bool) {
     set_resident(p.background && p.backup_enabled);
     // Rewrites the login entry, so a stale one (an old path) is fixed at every start.
     data::prefs::set_autostart(p.background && p.backup_enabled);
+    data::openwith::apply(p.open_with);
     if !show && !(p.background && p.backup_enabled) {
         // Started at login (an old entry) with "Run in the background" off: nothing to do.
         app.quit();

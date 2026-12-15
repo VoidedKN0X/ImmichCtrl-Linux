@@ -4,3 +4,4 @@ pub mod lock;
 pub mod offline;
 pub mod prefs;
 pub mod thumbs;
+pub mod openwith;

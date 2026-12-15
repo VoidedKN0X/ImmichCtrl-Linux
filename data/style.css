@@ -11,7 +11,7 @@ entry, .entry { border-radius: 16px; }
 /* Settings groups (Ui.kt Group): the label (CtrlLabel: 11, medium, upper case, muted) 16 in from the
    card's edge, the footer too. */
 preferencesgroup > box > box.header { margin-left: 16px; margin-right: 8px; }
-preferencesgroup > box > box.header > box > label.heading { font-weight: 500; font-size: 11px; letter-spacing: 0; text-transform: uppercase; color: var(--ctrl-muted); }
+preferencesgroup > box > box.header > box > label.heading { font-weight: 500; font-size: 8.25pt; letter-spacing: 0; text-transform: uppercase; color: var(--ctrl-muted); }
 /* Row icons in small rounded tiles (GroupRow: 36, corners 12, icon 18). */
 image.row-tile { min-width: 36px; min-height: 36px; border-radius: 12px; background: var(--ctrl-raised); -gtk-icon-size: 18px; color: alpha(var(--window-fg-color), 0.85); margin-right: 2px; }
 /* Switches (CtrlSwitch): 52 by 32, one solid accent when on with a white knob, the off tones when off. */
@@ -47,22 +47,22 @@ progressbar > trough > progress { background: var(--accent-bg-color); }
 .ctrl-blur-source { background-color: var(--window-bg-color); }
 .ctrl-tab { min-width: 48px; min-height: 48px; padding: 0; margin: 6px 0; border-radius: 999px; background: transparent; color: var(--ctrl-muted); box-shadow: none; transition: background 200ms, color 200ms; }
 .ctrl-tab.selected { background: var(--ctrl-tab-fill); color: var(--ctrl-tab-ink); padding: 0 18px; }
-.ctrl-tab-label { font-weight: 600; font-size: 14px; }
+.ctrl-tab-label { font-weight: 600; font-size: 10.5pt; }
 
 /* The main tabs' top (CtrlTopBar / TabTitle): the "ImmichCtrl" wordmark (titleSmall, muted) on the left,
    the backup and profile buttons on the right, the tab's title under it. */
 /* With the header bar's own 6 a side: the wordmark 20 in, the profile picture 20 from the right. */
 headerbar.ctrl-topbar { padding: 12px 14px 0 14px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
 
-.wordmark { font-weight: 600; font-size: 15px; letter-spacing: 0; color: var(--ctrl-muted); }
+.wordmark { font-weight: 600; font-size: 11.25pt; letter-spacing: 0; color: var(--ctrl-muted); }
 /* TabTitle: headlineSmall, semibold. The Photos title: headlineLarge (40, bold, tight). */
-.tab-title { font-size: 24px; font-weight: 600; letter-spacing: -0.5px; }
-.photos-title { font-size: 40px; font-weight: 700; letter-spacing: -1.4px; }
+.tab-title { font-size: 18pt; font-weight: 600; letter-spacing: -0.5px; }
+.photos-title { font-size: 30pt; font-weight: 700; letter-spacing: -1.4px; }
 .tab-head { padding: 12px 20px 6px 20px; }
 /* CtrlLabel (CtrlType.Label): 11, medium, upper case, muted. */
-.ctrl-label { font-weight: 500; font-size: 11px; letter-spacing: 0; color: var(--ctrl-muted); }
+.ctrl-label { font-weight: 500; font-size: 8.25pt; letter-spacing: 0; color: var(--ctrl-muted); }
 .ctrl-label.strong { font-weight: 600; color: var(--window-fg-color); }
-.mono { font-size: 12px; }
+.mono { font-size: 9pt; }
 /* CtrlSquareButton / CtrlAvatarButton: 44 square, surface, 14 corners, thin edge. */
 .square-button { min-width: 44px; min-height: 44px; padding: 0; border-radius: 14px; background: var(--card-bg-color); border: 1px solid var(--ctrl-border); box-shadow: none; }
 .square-button.on { color: var(--accent-color); }
@@ -76,13 +76,13 @@ headerbar.ctrl-topbar { padding: 12px 14px 0 14px; min-height: 48px; background:
 headerbar.ctrl-backbar { padding: 8px 2px 8px 14px; min-height: 48px; background: var(--window-bg-color); box-shadow: none; }
 headerbar.ctrl-backbar .square-button.back { margin-right: 14px; }
 headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
-.back-title { font-size: 20px; font-weight: 600; letter-spacing: -0.2px; }
+.back-title { font-size: 15pt; font-weight: 600; letter-spacing: -0.2px; }
 /* CtrlHeroCard: no box, the label row over the big number (CtrlType.Readout: 64, bold, tight). */
 .hero { padding: 8px 4px; }
-.big-number { font-size: 64px; font-weight: 700; letter-spacing: -3.2px; }
+.big-number { font-size: 48pt; font-weight: 700; letter-spacing: -3.2px; }
 /* You: the 68 avatar tile with 22 corners, accent fill with initials. */
 .avatar-tile { border-radius: 22px; background: var(--accent-bg-color); color: var(--accent-fg-color); min-width: 68px; min-height: 68px; padding: 0; }
-.you-name { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
+.you-name { font-size: 18pt; font-weight: 700; letter-spacing: -0.5px; }
 
 /* ImmichCtrl */
 .asset-grid { background: var(--window-bg-color); }
@@ -112,13 +112,13 @@ headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
 .scroll-bubble { margin-right: 10px; padding: 6px 12px; border-radius: 999px; font-weight: 700; background: var(--accent-bg-color); color: var(--accent-fg-color); }
 
 /* Easter egg (0.20): the bubble at the top (primary container, fully round) over the confetti. */
-.egg-bubble { margin: 18px 24px 0 24px; padding: 12px 20px; border-radius: 999px; background: var(--ctrl-tab-fill); color: var(--ctrl-tab-ink); font-size: 16px; font-weight: 600; }
+.egg-bubble { margin: 18px 24px 0 24px; padding: 12px 20px; border-radius: 999px; background: var(--ctrl-tab-fill); color: var(--ctrl-tab-ink); font-size: 12pt; font-weight: 600; }
 @keyframes egg-pop { 0% { transform: scale(0.6); } 70% { transform: scale(1.06); } 100% { transform: scale(1); } }
 .egg-bubble { animation: egg-pop 360ms ease-out; }
 .avatar-button { padding: 0; border-radius: 22px; min-width: 0; min-height: 0; }
-.avatar-initials { font-size: 24px; font-weight: 700; color: var(--accent-fg-color); }
+.avatar-initials { font-size: 18pt; font-weight: 700; color: var(--accent-fg-color); }
 menubutton.avatar-button > button { padding: 0; border-radius: 22px; min-width: 0; min-height: 0; }
-.back-sub { font-size: 12px; color: var(--ctrl-muted); }
+.back-sub { font-size: 9pt; color: var(--ctrl-muted); }
 
 /* Sign-in, backup, account and admin pages (preferences pages): content 20 from both edges, Android's
    Gutter, instead of libadwaita's 12. */

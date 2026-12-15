@@ -93,6 +93,11 @@ thread_local! {
 
 /// Hourly: failed jobs, the disk past the warning level and new Immich releases.
 pub fn start_alerts(win: &Window) {
+    // One hourly check per run of the app (signing in again, or to another account, doesn't add one).
+    thread_local! {
+        static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let first = !STARTED.with(|s| s.replace(true));
     let w = win.clone();
     let check = move || {
         let p = crate::data::prefs::load();
@@ -140,8 +145,10 @@ pub fn start_alerts(win: &Window) {
         });
     };
     check();
-    glib::timeout_add_seconds_local(3600, move || {
-        check();
-        glib::ControlFlow::Continue
-    });
+    if first {
+        glib::timeout_add_seconds_local(3600, move || {
+            check();
+            glib::ControlFlow::Continue
+        });
+    }
 }

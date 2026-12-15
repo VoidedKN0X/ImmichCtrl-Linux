@@ -16,7 +16,8 @@ fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static
     let mut parts: Vec<(&'static str, gtk::Button, gtk::Image, gtk::Label)> = vec![];
     for (name, title, icon_name) in tabs {
         let img = gtk::Image::from_icon_name(icon_name);
-        let label = gtk::Label::builder().label(*title).css_classes(["ctrl-tab-label"]).build();
+        // Shrinks (ellipsized) when a long name in large text would make the bar wider than the screen.
+        let label = gtk::Label::builder().label(*title).css_classes(["ctrl-tab-label"]).ellipsize(gtk::pango::EllipsizeMode::End).build();
         let inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         inner.set_halign(gtk::Align::Center);
         inner.append(&img);
@@ -109,7 +110,7 @@ fn backup_button(win: &Window) -> gtk::Widget {
         }
     };
     update(&crate::backup::status());
-    crate::backup::on_status(update);
+    crate::backup::on_status(&b, update);
     b.upcast()
 }
 
@@ -193,6 +194,48 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             "egg" if crate::test_mode() => crate::ui::egg::confetti(&w, crate::i18n::t("One year ago today 🎉")),
             _ => w.push(&you::page(&w)),
         });
+    }
+    // IMMICHCTRL_TEST_SOAK=<secs> (test builds): every few seconds the next tab or screen, for long runs.
+    #[cfg(feature = "testhooks")]
+    if crate::test_mode() {
+        use crate::ui::soak::Step;
+        use std::rc::Rc;
+        let mut steps: Vec<Step> = vec![];
+        for tab in ["photos", "search", "library"] {
+            let s = stack.clone();
+            steps.push((tab, Rc::new(move || s.set_visible_child_name(tab))));
+        }
+        for p in ["viewer:5", "settings", "backup", "people", "viewer:50", "you", "places", "videos", "tags", "folders", "duplicates", "shared-links", "accounts", "devices", "slideshow"] {
+            let (w, s) = (win.clone(), stack.clone());
+            steps.push((p, Rc::new(move || {
+                s.set_visible_child_name("photos");
+                if w.nav().visible_page().and_then(|p| p.tag()).as_deref() == Some("lock") {
+                    return;
+                }
+                let c = w.client();
+                let assets = || (0..96).map(|i| crate::api::models::Asset::remote(format!("a{i:03}"), true)).collect::<Vec<_>>();
+                match (p, c) {
+                    ("settings", _) => w.push(&crate::ui::settings::page(&w)),
+                    ("backup", _) => w.push(&crate::ui::backup_page::page(&w)),
+                    ("you", _) => w.push(&you::page(&w)),
+                    ("accounts", _) => crate::ui::account::accounts(&w),
+                    (_, None) => {}
+                    ("viewer:5", Some(c)) => crate::ui::viewer::open(&w, c, assets(), 5, false),
+                    ("viewer:50", Some(c)) => crate::ui::viewer::open(&w, c, assets(), 50, false),
+                    ("slideshow", Some(c)) => crate::ui::viewer_extra::slideshow(&w, c, assets(), 3),
+                    ("people", Some(c)) => crate::ui::collections::people(&w, c),
+                    ("places", Some(c)) => crate::ui::collections::places(&w, c),
+                    ("videos", Some(c)) => crate::ui::collections::videos(&w, c),
+                    ("tags", Some(c)) => crate::ui::collections::tags(&w, c),
+                    ("folders", Some(c)) => crate::ui::collections::folders(&w, c, String::new()),
+                    ("duplicates", Some(c)) => crate::ui::collections::duplicates(&w, c),
+                    ("shared-links", Some(c)) => crate::ui::collections::shared_links(&w, c),
+                    ("devices", Some(c)) => crate::ui::account::devices(&w, c),
+                    _ => {}
+                }
+            })));
+        }
+        crate::ui::soak::start(win.widget(), "IMMICHCTRL_TEST_SOAK", "IMMICHCTRL_TEST_FONT", steps);
     }
     adw::NavigationPage::builder().title("ImmichCtrl").tag("home").child(&overlay).build()
 }
