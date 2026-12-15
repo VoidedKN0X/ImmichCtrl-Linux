@@ -132,7 +132,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let version_row = adw::ActionRow::builder().title(glib::markup_escape_text(&base)).subtitle(how.join(" · ")).build();
     server.add(&version_row);
     // Home network address: Use home address / Use public address (never switches by itself).
-    let local = adw::EntryRow::builder().title(crate::i18n::t("Home network address (e.g. http://192.168.1.10:2283)")).text(acc.local_server.clone().unwrap_or_default().trim_end_matches("/api")).show_apply_button(true).build();
+    let local = adw::EntryRow::builder().title(crate::i18n::t("Home network address (e.g. http://192.168.0.10:2283)")).text(acc.local_server.clone().unwrap_or_default().trim_end_matches("/api")).show_apply_button(true).build();
     let use_local = adw::SwitchRow::builder().title(if acc.use_local { crate::i18n::t("Using the home address") } else { crate::i18n::t("Using the public address") }).subtitle(crate::i18n::t("Use home address")).active(acc.use_local).sensitive(acc.local_server.is_some()).build();
     server.add(&local);
     server.add(&use_local);

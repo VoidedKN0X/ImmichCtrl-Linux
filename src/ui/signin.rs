@@ -29,7 +29,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     intro.add(&status);
     page.add(&intro);
 
-    let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).description(crate::i18n::t("The address you open Immich at, like photos.example.com or http://192.168.1.10:2283")).build();
+    let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).description(crate::i18n::t("The address you open Immich at, like photos.example.com or http://192.168.0.10:2283")).build();
     let server = adw::EntryRow::builder().title(crate::i18n::t("Server address")).build();
     server.set_input_purpose(gtk::InputPurpose::Url);
     g.add(&server);
