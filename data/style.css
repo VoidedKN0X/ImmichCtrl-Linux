@@ -4,7 +4,7 @@
    dialogs 30, menus 16. */
 .card, list.boxed-list, .boxed-list { border-radius: 28px; background: var(--card-bg-color); border: none; box-shadow: none; }
 list.boxed-list > row { border-color: var(--ctrl-divider); }
-button:not(.circular):not(.flat):not(.pill):not(.ctrl-tab):not(.ctrl-tile) { border-radius: 14px; }
+button:not(.circular):not(.flat):not(.pill):not(.ctrl-tab):not(.ctrl-tile):not(.avatar-button):not(.map-dot) { border-radius: 14px; }
 entry, .entry { border-radius: 16px; }
 .dim-label, .caption-muted { color: var(--ctrl-muted); opacity: 1; }
 .accent-icon, .accent-text { color: var(--accent-color); }
