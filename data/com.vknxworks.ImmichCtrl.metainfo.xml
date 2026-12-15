@@ -39,6 +39,24 @@
     <control>keyboard</control>
     <control>pointing</control>
   </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/VoidedKN0X/ImmichCtrl-Linux/main/data/screenshots/1-photos.png</image>
+      <caption>Your photo timeline</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/VoidedKN0X/ImmichCtrl-Linux/main/data/screenshots/2-library.png</image>
+      <caption>Library: favourites, people, places, albums and more</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/VoidedKN0X/ImmichCtrl-Linux/main/data/screenshots/3-backup.png</image>
+      <caption>Backup to your Immich server</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/VoidedKN0X/ImmichCtrl-Linux/main/data/screenshots/4-settings.png</image>
+      <caption>Settings</caption>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="1.0.5" date="2026-12-15">

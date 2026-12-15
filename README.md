@@ -7,6 +7,14 @@ the app for self-hosted [Immich](https://immich.app/) photo servers, for Linux p
 (postmarketOS/Alpine, Phosh). Written in Rust against Immich's REST API, with the
 Ctrl Tonal look of the Android app (0.20). No Android runtime, no emulation.
 
+## Screenshots
+
+<p>
+  <img src="data/screenshots/1-photos.png" width="200" alt="Your photo timeline">
+  <img src="data/screenshots/2-library.png" width="200" alt="Library: favourites, people, places, albums and more">
+  <img src="data/screenshots/3-backup.png" width="200" alt="Backup to your Immich server">
+</p>
+
 ## Install on your phone (postmarketOS / Alpine, aarch64)
 
 **With apk (recommended).** Add the [Ctrl apk repository](https://github.com/VoidedKN0X/ctrl-apk) to the phone once (three commands, in its README), then:
