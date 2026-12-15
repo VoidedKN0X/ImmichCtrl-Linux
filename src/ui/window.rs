@@ -44,6 +44,29 @@ impl Window {
             .height_request(294)
             .content(&over)
             .build();
+        // No text field takes the focus by itself (that pops up the phone's keyboard when a page
+        // or tab opens): only after you touch the window or use its keys.
+        {
+            let touched = std::rc::Rc::new(std::cell::Cell::new(false));
+            let click = gtk::GestureClick::new();
+            click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let t = touched.clone();
+            click.connect_pressed(move |_, _, _, _| t.set(true));
+            win.add_controller(click);
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let t = touched.clone();
+            keys.connect_key_pressed(move |_, _, _, _| {
+                t.set(true);
+                gtk::glib::Propagation::Proceed
+            });
+            win.add_controller(keys);
+            win.connect_focus_widget_notify(move |w| {
+                if !touched.get() && gtk::prelude::GtkWindowExt::focus(w).is_some_and(|f| f.is::<gtk::Text>()) {
+                    gtk::prelude::GtkWindowExt::set_focus(w, None::<&gtk::Widget>);
+                }
+            });
+        }
         // With automatic backup on, closing the window keeps the backup running.
         win.connect_close_request(|w| {
             let p = crate::data::prefs::load();
