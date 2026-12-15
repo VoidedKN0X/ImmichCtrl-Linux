@@ -59,7 +59,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let wifi = adw::SwitchRow::builder().title(crate::i18n::t("Only on Wi-Fi")).subtitle(crate::i18n::t("Not on mobile data")).active(p.backup_wifi_only).build();
     let charge = adw::SwitchRow::builder().title(crate::i18n::t("Only while charging")).active(p.backup_charging_only).build();
     let vwifi = adw::SwitchRow::builder().title(crate::i18n::t("Videos only on Wi-Fi")).active(p.backup_videos_wifi_only).build();
-    let since = adw::EntryRow::builder().title(crate::i18n::t("Only what was taken since (YYYY-MM-DD, empty for everything)")).text(&p.backup_since).show_apply_button(true).build();
+    // As on Android: the row says what's chosen; tapping it asks for the date.
+    let since_sub = |v: &str| if v.is_empty() { crate::i18n::t("Everything, however old").to_string() } else { crate::i18n::f("From {a0}", &[("a0", &v)]) };
+    let since = adw::ActionRow::builder().title(crate::i18n::t("Only what was taken since")).subtitle(since_sub(&p.backup_since)).activatable(true).build();
+    since.add_suffix(&gtk::Image::from_icon_name("document-edit-symbolic"));
     let sync = adw::SwitchRow::builder().title(crate::i18n::t("Album sync")).subtitle(crate::i18n::t("Each phone folder becomes a matching Immich album")).active(p.album_sync).build();
     settings.add(&auto);
     settings.add(&bg);
@@ -77,14 +80,30 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     sync.connect_active_notify(|r| { let mut p = prefs::load(); p.album_sync = r.is_active(); prefs::save(&p); });
     {
         let w = win.clone();
-        since.connect_apply(move |e| {
-            let t = e.text().trim().to_string();
-            if !t.is_empty() && gtk::glib::DateTime::from_iso8601(&format!("{t}T00:00:00Z"), None).is_err() {
-                return w.toast(crate::i18n::t("Use the date like 2026-01-31"));
-            }
-            let mut p = prefs::load();
-            p.backup_since = t;
-            prefs::save(&p);
+        since.connect_activated(move |row| {
+            let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("YYYY-MM-DD (leave empty for everything)")).text(prefs::load().backup_since).activates_default(true).build();
+            let d = adw::AlertDialog::new(Some(crate::i18n::t("Only what was taken since")), None);
+            d.set_extra_child(Some(&entry));
+            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Save"))]);
+            d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+            d.set_default_response(Some("ok"));
+            let (w2, row) = (w.clone(), row.downgrade());
+            d.connect_response(None, move |_, r| {
+                if r != "ok" {
+                    return;
+                }
+                let t = entry.text().trim().to_string();
+                if !t.is_empty() && gtk::glib::DateTime::from_iso8601(&format!("{t}T00:00:00Z"), None).is_err() {
+                    return w2.toast(crate::i18n::t("Use the date like 2026-01-31"));
+                }
+                let mut p = prefs::load();
+                p.backup_since = t.clone();
+                prefs::save(&p);
+                if let Some(row) = row.upgrade() {
+                    row.set_subtitle(&since_sub(&t));
+                }
+            });
+            d.present(Some(w.widget()));
         });
     }
 
