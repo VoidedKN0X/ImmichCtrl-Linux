@@ -251,7 +251,7 @@ pub fn map(win: &Window, client: Client) {
         let layer = shumate::MarkerLayer::new(&vp);
         map.add_overlay_layer(&layer);
         let header = crate::ui::util::back_bar();
-        let fav = gtk::ToggleButton::builder().icon_name("starred-symbolic").tooltip_text(crate::i18n::t("Favourites only")).build();
+        let fav = gtk::ToggleButton::builder().icon_name("heart-outline-symbolic").tooltip_text(crate::i18n::t("Favourites only")).build();
         let range = gtk::DropDown::from_strings(&[crate::i18n::t("All time"), crate::i18n::t("Last year"), crate::i18n::t("Last 30 days")]);
         header.pack_end(&fav);
         header.pack_end(&range);

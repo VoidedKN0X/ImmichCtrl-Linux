@@ -254,7 +254,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     nav_row(&about, crate::i18n::t("Report a bug"), crate::i18n::t("Found a problem or have an idea? Open an issue on GitHub"), "dialog-warning-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux/issues", win));
     nav_row(&about, crate::i18n::t("Source code"), "github.com/VoidedKN0X/ImmichCtrl-Linux", "text-x-generic-symbolic", link("https://github.com/VoidedKN0X/ImmichCtrl-Linux", win));
     nav_row(&about, crate::i18n::t("Licence"), crate::i18n::t("GNU General Public License v3.0"), "text-x-generic-symbolic", link("https://www.gnu.org/licenses/gpl-3.0.html", win));
-    nav_row(&about, crate::i18n::t("Support ImmichCtrl"), crate::i18n::t("ImmichCtrl is free and open source. Sponsor development on GitHub"), "emblem-favorite-symbolic", link("https://github.com/sponsors/VoidedKN0X", win));
+    nav_row(&about, crate::i18n::t("Support ImmichCtrl"), crate::i18n::t("ImmichCtrl is free and open source. Sponsor development on GitHub"), "heart-outline-symbolic", link("https://github.com/sponsors/VoidedKN0X", win));
     about.set_description(Some(concat!("ImmichCtrl ", env!("CARGO_PKG_VERSION"), " · VKNXWorks")));
     page.add(&about);
 
@@ -290,8 +290,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     _ => {}
                 }
             }
-            if let (Some(s), true) = (st, storage.subtitle().map(|s| s == "…").unwrap_or(true)) {
+            if let (Some(s), true) = (st.filter(|s| !s.disk_use.is_empty() && !s.disk_size.is_empty()), storage.subtitle().map(|s| s == "…").unwrap_or(true)) {
                 storage.set_subtitle(&crate::i18n::f("{a0} of {a1} used on the server", &[("a0", &s.disk_use as &dyn std::fmt::Display), ("a1", &s.disk_size as &dyn std::fmt::Display)]));
+            }
+            // As on Android: no storage row when the server says nothing about it.
+            if storage.subtitle().map(|s| s == "…").unwrap_or(true) {
+                storage.set_visible(false);
             }
             if let Some(s) = stats {
                 counts.set_label(&crate::i18n::count(s["images"].as_i64().unwrap_or(0)));

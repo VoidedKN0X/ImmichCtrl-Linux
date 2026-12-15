@@ -70,7 +70,7 @@ pub fn view(win: &Window) -> gtk::Widget {
         x
     };
     let entries: Vec<(&str, &str, &str)> = vec![
-        ("Favourites", crate::i18n::t("Favourites"), "starred-symbolic"),
+        ("Favourites", crate::i18n::t("Favourites"), "heart-outline-symbolic"),
         ("People", crate::i18n::t("People"), "system-users-symbolic"),
         ("Places", crate::i18n::t("Places"), "mark-location-symbolic"),
         ("Map", crate::i18n::t("Map"), "find-location-symbolic"),
@@ -325,39 +325,6 @@ fn album_row(win: &Window, client: &Client, a: Album) -> adw::ActionRow {
     let (win, client) = (win.clone(), client.clone());
     row.connect_activated(move |_| crate::ui::album::open(&win, client.clone(), a.id.clone(), a.album_name.clone()));
     row
-}
-
-/// People with faces, as a grid of named circles; tap one for their photos.
-pub fn people_strip(win: &Window, client: Client) -> gtk::Widget {
-    let flow = gtk::FlowBox::builder().max_children_per_line(6).min_children_per_line(3).selection_mode(gtk::SelectionMode::None).homogeneous(true).margin_start(12).margin_end(12).margin_top(6).build();
-    let scroller = gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build();
-    let win = win.clone();
-    rt::spawn_local(async move {
-        let c = client.clone();
-        let Ok(p) = rt::run(async move { c.people().await }).await else { return };
-        for person in p.people.into_iter().filter(|p| !p.is_hidden).take(200) {
-            let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
-            let av = adw::Avatar::new(72, Some(if person.name.is_empty() { "?" } else { &person.name }), person.name.is_empty());
-            let name = if person.name.is_empty() { crate::i18n::t("Unnamed").to_string() } else { person.name.clone() };
-            b.append(&av);
-            b.append(&gtk::Label::builder().label(&name).ellipsize(gtk::pango::EllipsizeMode::End).build());
-            // Person thumbnails come from /people/{id}/thumbnail.
-            let (c2, id, av2) = (client.clone(), person.id.clone(), av.downgrade());
-            rt::spawn_local(async move {
-                let bytes = rt::run(async move { c2.bytes(&format!("/people/{id}/thumbnail"), &[]).await.ok() }).await;
-                if let (Some(b), Some(av)) = (bytes, av2.upgrade()) {
-                    if let Ok(t) = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)) {
-                        av.set_custom_image(Some(&t));
-                    }
-                }
-            });
-            let btn = gtk::Button::builder().child(&b).css_classes(["flat"]).build();
-            let (win, client, pid) = (win.clone(), client.clone(), person.id.clone());
-            btn.connect_clicked(move |_| open_collection(&win, client.clone(), &name, TimelineQuery { person_id: Some(pid.clone()), ..Default::default() }));
-            flow.append(&btn);
-        }
-    });
-    scroller.upcast()
 }
 
 /// Lets you pick an album (or make a new one) for `ids`.

@@ -233,7 +233,7 @@ impl State {
     }
 
     fn set_fav(&self, on: bool) {
-        self.fav.set_icon_name(if on { "starred-symbolic" } else { "non-starred-symbolic" });
+        self.fav.set_icon_name(if on { "emblem-favorite-symbolic" } else { "heart-outline-symbolic" });
         if on { self.fav.add_css_class("accent") } else { self.fav.remove_css_class("accent") }
     }
 

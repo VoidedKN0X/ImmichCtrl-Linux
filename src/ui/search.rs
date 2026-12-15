@@ -9,6 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use serde_json::{json, Value};
 
+use crate::api::calls::TimelineQuery;
 use crate::api::Client;
 use crate::rt;
 use crate::ui::{grid, library, util, viewer_extra, window::Window};
@@ -89,7 +90,6 @@ pub fn view(win: &Window) -> gtk::Widget {
     root.append(&summary);
     let results = gtk::Box::new(gtk::Orientation::Vertical, 0);
     results.set_vexpand(true);
-    results.append(&library::people_strip(win, client.clone()));
     root.append(&results);
 
     let search: Rc<dyn Fn()> = Rc::new({
@@ -140,6 +140,22 @@ pub fn view(win: &Window) -> gtk::Widget {
     {
         let search = search.clone();
         entry.connect_activate(move |_| search());
+    }
+    // Nothing searched yet: people and ways to browse (SearchScreen.kt's explore section); back
+    // to it when the search is cleared.
+    results.append(&explore(win, client.clone(), &entry, search.clone()));
+    {
+        let (win, client, results, filters, search) = (win.clone(), client.clone(), results.downgrade(), filters.clone(), Rc::downgrade(&search));
+        entry.connect_search_changed(move |e| {
+            let (Some(results), Some(search)) = (results.upgrade(), search.upgrade()) else { return };
+            if !e.text().trim().is_empty() || !filters.borrow().summary().is_empty() || results.first_child().is_some_and(|c| c.has_css_class("explore-scroll")) {
+                return;
+            }
+            while let Some(c) = results.first_child() {
+                results.remove(&c);
+            }
+            results.append(&explore(&win, client.clone(), e, search));
+        });
     }
     {
         let (win, client, filters, summary, search) = (win.clone(), client.clone(), filters.clone(), summary.clone(), search.clone());
@@ -266,3 +282,103 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
         done(f.borrow().clone());
     });
 }
+
+/// A section title with an optional "See all" (SearchScreen.kt SectionHeader).
+fn section(title: &str, all: Option<Box<dyn Fn()>>) -> gtk::Box {
+    let b = gtk::Box::builder().css_classes(["explore-head"]).build();
+    b.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).css_classes(["explore-title"]).build());
+    if let Some(f) = all {
+        let btn = gtk::Button::builder().label(crate::i18n::t("See all")).css_classes(["flat", "explore-all"]).build();
+        btn.connect_clicked(move |_| f());
+        b.append(&btn);
+    }
+    b
+}
+
+/// The search tab before a search: named people in a row, then Browse (SearchScreen.kt).
+fn explore(win: &Window, client: Client, entry: &gtk::SearchEntry, search: Rc<dyn Fn()>) -> gtk::Widget {
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    col.add_css_class("explore");
+    let people_head = section(crate::i18n::t("People"), Some(Box::new({
+        let (win, client) = (win.clone(), client.clone());
+        move || crate::ui::collections::people(&win, client.clone())
+    })));
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    row.add_css_class("explore-people");
+    let strip = gtk::ScrolledWindow::builder().child(&row).vscrollbar_policy(gtk::PolicyType::Never).hscrollbar_policy(gtk::PolicyType::External).build();
+    people_head.set_visible(false);
+    strip.set_visible(false);
+    col.append(&people_head);
+    col.append(&strip);
+    {
+        let (win, client) = (win.clone(), client.clone());
+        let (head, strip, row) = (people_head.downgrade(), strip.downgrade(), row.downgrade());
+        rt::spawn_local(async move {
+            let c = client.clone();
+            let Ok(p) = rt::run(async move { c.people().await }).await else { return };
+            let (Some(head), Some(strip), Some(row)) = (head.upgrade(), strip.upgrade(), row.upgrade()) else { return };
+            let named: Vec<_> = p.people.into_iter().filter(|p| !p.is_hidden && !p.name.trim().is_empty()).take(20).collect();
+            if named.is_empty() {
+                return;
+            }
+            for person in named {
+                let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                let av = adw::Avatar::new(68, Some(&person.name), true);
+                b.append(&av);
+                b.append(&gtk::Label::builder().label(&person.name).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(8).css_classes(["caption-heading"]).build());
+                let (c2, id, av2) = (client.clone(), person.id.clone(), av.downgrade());
+                rt::spawn_local(async move {
+                    let bytes = rt::run(async move { c2.bytes(&format!("/people/{id}/thumbnail"), &[]).await.ok() }).await;
+                    if let (Some(b), Some(av)) = (bytes, av2.upgrade()) {
+                        if let Ok(t) = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)) {
+                            av.set_custom_image(Some(&t));
+                        }
+                    }
+                });
+                let btn = gtk::Button::builder().child(&b).css_classes(["flat", "explore-person"]).tooltip_text(&person.name).build();
+                let (win, client, pid, name) = (win.clone(), client.clone(), person.id.clone(), person.name.clone());
+                btn.connect_clicked(move |_| library::open_collection(&win, client.clone(), &name, TimelineQuery { person_id: Some(pid.clone()), ..Default::default() }));
+                row.append(&btn);
+            }
+            head.set_visible(true);
+            strip.set_visible(true);
+        });
+    }
+    col.append(&section(crate::i18n::t("Browse"), None));
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    list.add_css_class("explore-browse");
+    let fav = TimelineQuery { is_favorite: Some(true), ..Default::default() };
+    let recent = TimelineQuery { order_by: Some("createdAt".into()), ..Default::default() };
+    let rows: [(&str, &str); 6] = [
+        ("heart-outline-symbolic", crate::i18n::t("Favourites")),
+        ("video-x-generic-symbolic", crate::i18n::t("Videos")),
+        ("document-open-recent-symbolic", crate::i18n::t("Recently added")),
+        ("applets-screenshooter-symbolic", crate::i18n::t("Screenshots")),
+        ("system-users-symbolic", crate::i18n::t("People")),
+        ("mark-location-symbolic", crate::i18n::t("Places")),
+    ];
+    for (i, (icon, label)) in rows.into_iter().enumerate() {
+        let b = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        b.append(&gtk::Image::builder().icon_name(icon).css_classes(["accent-icon"]).build());
+        b.append(&gtk::Label::builder().label(label).xalign(0.0).build());
+        let btn = gtk::Button::builder().child(&b).css_classes(["flat", "browse-row"]).build();
+        let (win, client, fav, recent, entry, search) = (win.clone(), client.clone(), fav.clone(), recent.clone(), entry.downgrade(), search.clone());
+        btn.connect_clicked(move |_| match i {
+            0 => library::open_collection(&win, client.clone(), label, fav.clone()),
+            1 => crate::ui::collections::videos(&win, client.clone()),
+            2 => library::open_collection(&win, client.clone(), label, recent.clone()),
+            3 => {
+                if let Some(e) = entry.upgrade() {
+                    e.set_text("screenshot");
+                    search();
+                }
+            }
+            4 => crate::ui::collections::people(&win, client.clone()),
+            _ => crate::ui::collections::places(&win, client.clone()),
+        });
+        list.append(&btn);
+    }
+    col.append(&list);
+    gtk::ScrolledWindow::builder().child(&col).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).css_classes(["explore-scroll"]).build().upcast()
+}
+

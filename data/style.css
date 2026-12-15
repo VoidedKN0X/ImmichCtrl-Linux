@@ -123,3 +123,10 @@ menubutton.avatar-button > button { padding: 0; border-radius: 22px; min-width: 
 /* Sign-in, backup, account and admin pages (preferences pages): content 20 from both edges, Android's
    Gutter, instead of libadwaita's 12. */
 preferencespage > scrolledwindow > viewport > clamp > box { margin-left: 20px; margin-right: 20px; }
+/* Search tab before a search (SearchScreen.kt): section titles (titleLarge), people row, Browse rows. */
+.explore-head { margin: 16px 8px 6px 20px; min-height: 40px; }
+.explore-title { font-size: 16.5pt; font-weight: 400; }
+.explore-people { margin: 0 20px; }
+.explore-person { padding: 0; min-width: 76px; }
+.explore-browse { margin: 0 20px 120px 20px; }
+.browse-row { padding: 14px 4px; font-size: 12pt; font-weight: 400; }
