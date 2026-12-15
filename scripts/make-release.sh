@@ -8,7 +8,7 @@ sh scripts/build-phone.sh --release --features maps
 R=target/release-pkg/ImmichCtrl-Linux-$V-aarch64-alpine
 rm -rf "$R"; mkdir -p "$R"
 cp target/aarch64-unknown-linux-musl/release/immichctrl "$R/"
-cp data/com.vknxworks.ImmichCtrl.desktop data/icons/com.vknxworks.ImmichCtrl.png LICENSE "$R/"
+cp data/com.vknxworks.ImmichCtrl.desktop data/com.vknxworks.ImmichCtrl.metainfo.xml data/icons/com.vknxworks.ImmichCtrl.png LICENSE "$R/"
 cat > "$R/install.sh" <<'INST'
 #!/bin/sh
 # Installs ImmichCtrl for the current user (no root). Run on the phone:  sh install.sh
