@@ -30,10 +30,10 @@ button.pill { border-radius: 999px; }
 progressbar > trough { background: var(--ctrl-track); }
 progressbar > trough > progress { background: var(--accent-bg-color); }
 
-/* The floating tab bar (CtrlBottomBar): a pill only as wide as its tabs, 60 tall, 28 above the bottom,
+/* The floating tab bar (CtrlBottomBar): a pill only as wide as its tabs, 60 tall, 12 above the bottom,
    in the bar tone (42% see-through, solid with "Reduce transparency") with a thin edge and a soft shadow. */
 .ctrl-tabbar {
-  margin: 0 20px 28px 20px;
+  margin: 0 20px 12px 20px;
   padding: 0 6px;
   min-height: 60px;
   border-radius: 999px;
@@ -128,5 +128,5 @@ preferencespage > scrolledwindow > viewport > clamp > box { margin-left: 20px; m
 .explore-title { font-size: 16.5pt; font-weight: 400; }
 .explore-people { margin: 0 20px; }
 .explore-person { padding: 0; min-width: 76px; }
-.explore-browse { margin: 0 20px 120px 20px; }
+.explore-browse { margin: 0 20px 104px 20px; }
 .browse-row { padding: 14px 4px; font-size: 12pt; font-weight: 400; }

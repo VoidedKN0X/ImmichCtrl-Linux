@@ -56,7 +56,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     let Some(client) = win.client() else { return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast() };
     let p = crate::data::prefs::load();
     let page = adw::PreferencesPage::new();
-    page.set_margin_bottom(80);
+    page.set_margin_bottom(64);
     // TabTitle: the tab's name under the wordmark.
     let title = adw::PreferencesGroup::new();
     title.add(&gtk::Label::builder().label(crate::i18n::t("Library")).xalign(0.0).css_classes(["tab-title"]).margin_start(4).build());

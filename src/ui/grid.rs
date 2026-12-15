@@ -184,7 +184,7 @@ impl Grid {
             });
         }
         let list = gtk::ListView::builder().model(&gtk::NoSelection::new(Some(inner.rows.clone()))).factory(&factory).css_classes(["asset-grid"]).build();
-        list.set_margin_bottom(90);
+        list.set_margin_bottom(74);
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
 
         // The month bubble while scrolling (fast scroll).
