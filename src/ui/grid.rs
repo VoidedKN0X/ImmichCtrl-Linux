@@ -86,7 +86,7 @@ fn month_label(key: &str) -> String {
     let date = key.get(..10).unwrap_or(key);
     glib::DateTime::from_iso8601(&format!("{date}T12:00:00Z"), None)
         .ok()
-        .and_then(|d| d.format("%B %Y").ok())
+        .map(|d| crate::i18n::format_date(&d, "%B %Y"))
         .map(|s| s.to_string())
         .unwrap_or_else(|| key.to_string())
 }
@@ -103,7 +103,7 @@ fn day_of(created: &str) -> (String, String) {
                 if today.as_deref() == Some(key.as_str()) {
                     crate::i18n::t("Today").to_string()
                 } else {
-                    d.format("%a %e %B").map(|s| s.to_string().replace("  ", " ")).unwrap_or_default()
+                    crate::i18n::format_date(&d, "%a %e %B").replace("  ", " ")
                 }
             },
         ),

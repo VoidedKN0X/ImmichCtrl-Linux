@@ -73,7 +73,7 @@ pub fn date_label(iso: &str) -> String {
     glib::DateTime::from_iso8601(iso, Some(&glib::TimeZone::utc()))
         .ok()
         .and_then(|d| d.to_local().ok())
-        .and_then(|d| d.format("%A %e %B %Y, %H:%M").ok())
+        .map(|d| crate::i18n::format_date(&d, "%A %e %B %Y, %H:%M"))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| iso.to_string())
 }
