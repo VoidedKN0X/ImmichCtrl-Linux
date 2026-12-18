@@ -59,6 +59,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.8" date="2026-12-18">
+      <description>
+        <p>The app lock is much harder to guess now: 6 digits at least, with a waiting time after wrong tries, and the app locks when the phone's screen locks. Your current PIN still opens the app; if it is shorter than 6 digits you are asked once to choose a new one. Your account and photos are untouched.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.8</url>
+    </release>
     <release version="1.0.7" date="2026-12-16">
       <description>
         <p>Final review on a real phone: layout and text fixes (labels no longer cut off, in all four languages), lower idle CPU use where found, and screenshots for GNOME Software. Details in the commits.</p>
