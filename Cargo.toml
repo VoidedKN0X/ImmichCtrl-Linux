@@ -31,6 +31,7 @@ rand = "0.8"
 base64 = "0.22"
 sha1 = "0.10"
 sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 hex = "0.4"
 aes-gcm = "0.11"
 p12-keystore = "0.4"

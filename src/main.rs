@@ -101,12 +101,42 @@ fn main() -> gtk::glib::ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .init();
     let _ = rt::rt();
+    data::guard::harden_process();
+    // The app's own folders are for this user only (0700): what is in them can't be read by other
+    // accounts on the phone, whatever each file's own permissions are.
+    for base in [gtk::glib::user_config_dir(), gtk::glib::user_data_dir(), gtk::glib::user_cache_dir()] {
+        let dir = base.join("immichctrl");
+        if dir.is_dir() {
+            let _ = data::guard::private_dir(&dir);
+        }
+    }
+    // The app lock's state in the keyring and in the app's files are brought in line, off the start
+    // path (it asks the keyring). A lock that was taken off by deleting a file comes back on.
+    std::thread::spawn(|| {
+        if data::lock::reconcile() {
+            gtk::glib::MainContext::default().invoke(|| {
+                data::lock::lock_now();
+                if let Some(w) = ui::window::Window::current() {
+                    w.lock_if_needed();
+                }
+            });
+        }
+    });
     gio::resources_register_include!("immichctrl.gresource").expect("bundled resources");
     let app = adw::Application::builder()
         .application_id(app_id())
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
+        // The phone locks its screen or goes to sleep: ImmichCtrl locks with it.
+        data::guard::on_screen_lock(|| {
+            if data::prefs::load().app_lock {
+                data::lock::lock_now();
+                if let Some(w) = ui::window::Window::current() {
+                    w.lock_if_needed();
+                }
+            }
+        });
         let p = data::prefs::load();
         // Icons ship inside the binary, so the phone's icon theme needn't have them.
         if let Some(display) = gtk::gdk::Display::default() {

@@ -36,9 +36,14 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
         d2.set_default_response(Some("ok"));
         let (w2, done) = (w.clone(), done.clone());
         d2.connect_response(None, move |_, r| {
-            if r == "ok" && again.text() == first.as_str() && lock::set_pin(&first) {
-                w2.toast(crate::i18n::t("App PIN set"));
-                done(true);
+            if r == "ok" && again.text() == first.as_str() {
+                // Storing the PIN is slow on purpose: off the main thread.
+                let (w3, done, pin) = (w2.clone(), done.clone(), first.clone());
+                rt::spawn_local(async move {
+                    let ok = gtk::gio::spawn_blocking(move || lock::set_pin(&pin)).await.unwrap_or(false);
+                    w3.toast(if ok { crate::i18n::t("App PIN set") } else { crate::i18n::t("Couldn't save the PIN. Is the keyring unlocked?") });
+                    done(ok);
+                });
             } else {
                 if r == "ok" {
                     w2.toast(crate::i18n::t("The PINs didn't match. Start again."));
@@ -74,16 +79,100 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             then();
         }
     };
+    // Wrong PINs: after five a wait, shown here and counted down; the field is off meanwhile.
+    let show_wait: std::rc::Rc<dyn Fn()> = {
+        let (status, entry) = (status.clone(), entry.clone());
+        std::rc::Rc::new(move || {
+            let left = lock::lockout_remaining();
+            entry.set_sensitive(left <= 0);
+            if left > 0 {
+                status.set_description(Some(&crate::i18n::f("Too many tries. Try again in {a0} s", &[("a0", &((left + 999) / 1000) as &dyn std::fmt::Display)])));
+            } else {
+                status.set_description(Some(crate::i18n::t("Enter your app PIN")));
+            }
+        })
+    };
+    show_wait();
+    {
+        let (sw, page) = (show_wait.clone(), page.downgrade());
+        gtk::glib::timeout_add_seconds_local(1, move || {
+            let Some(page) = page.upgrade() else { return gtk::glib::ControlFlow::Break };
+            // The page is gone once the app is unlocked.
+            if page.parent().is_none() {
+                return gtk::glib::ControlFlow::Break;
+            }
+            if page.is_mapped() {
+                sw();
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
     {
         let unlock = unlock.clone();
-        let w = win.clone();
+        let (w, sw) = (win.clone(), show_wait.clone());
         entry.connect_activate(move |e| {
-            if lock::check_pin(&e.text()) {
-                unlock();
-            } else {
-                e.set_text("");
-                w.toast(crate::i18n::t("Wrong PIN"));
+            let pin = e.text().to_string();
+            if pin.is_empty() || !e.is_sensitive() {
+                return;
             }
+            e.set_text("");
+            e.set_sensitive(false);
+            let (unlock, w, sw, e) = (unlock.clone(), w.clone(), sw.clone(), e.clone());
+            // Checking is slow on purpose: off the main thread.
+            rt::spawn_local(async move {
+                let r = gtk::gio::spawn_blocking(move || lock::check_pin(&pin)).await.unwrap_or(lock::PinResult::Wrong);
+                match r {
+                    lock::PinResult::Ok => unlock(),
+                    lock::PinResult::OkShort => {
+                        unlock();
+                        // A PIN from an older release that is shorter than six digits: a new one.
+                        let w2 = w.clone();
+                        w.toast(&crate::i18n::f("Your app PIN is shorter than {a0} digits. Choose a new one.", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)]));
+                        choose_pin(&w2, |_| {});
+                    }
+                    lock::PinResult::Wrong | lock::PinResult::LockedOut => {
+                        if r == lock::PinResult::Wrong && lock::lockout_remaining() <= 0 {
+                            w.toast(crate::i18n::t("Wrong PIN"));
+                        }
+                        sw();
+                        if e.is_sensitive() {
+                            e.grab_focus();
+                        }
+                    }
+                }
+            });
+        });
+    }
+    // "Forgot PIN?": the lock comes off after the phone's own password (its polkit prompt). Your
+    // sign-in and photos stay: the app PIN only covers the window.
+    let forgot = gtk::Button::builder().label(crate::i18n::t("Forgot PIN?")).css_classes(["flat"]).build();
+    col.append(&forgot);
+    {
+        let (w, unlock) = (win.clone(), unlock.clone());
+        forgot.connect_clicked(move |_| {
+            let d = adw::AlertDialog::new(Some(crate::i18n::t("Forgot your PIN?")), Some(crate::i18n::t("The PIN can't be recovered. ImmichCtrl will turn the app lock off after you confirm with your phone's password. Your sign-in and your photos stay as they are.")));
+            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Turn off the app lock"))]);
+            d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
+            let (w2, unlock) = (w.clone(), unlock.clone());
+            d.connect_response(None, move |_, r| {
+                if r != "ok" {
+                    return;
+                }
+                let (w3, unlock) = (w2.clone(), unlock.clone());
+                rt::spawn_local(async move {
+                    if !crate::data::guard::phone_password().await {
+                        w3.toast(crate::i18n::t("Couldn't show the screen lock prompt"));
+                        return;
+                    }
+                    let _ = gtk::gio::spawn_blocking(lock::clear_pin).await;
+                    let mut p = crate::data::prefs::load();
+                    p.app_lock = false;
+                    p.app_lock_fingerprint = false;
+                    crate::data::prefs::save(&p);
+                    unlock();
+                });
+            });
+            d.present(Some(w.widget()));
         });
     }
     finger.connect_clicked(move |b| {
@@ -97,5 +186,20 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             }
         });
     });
+    // Test instances only: IMMICHCTRL_PIN="1111,4826" types those PINs into the lock screen, one
+    // every 3 seconds, as the keyboard's Enter does.
+    if crate::test_mode() {
+        if let Ok(list) = crate::hook!("IMMICHCTRL_PIN") {
+            for (n, pin) in list.split(',').map(str::to_string).enumerate() {
+                let e = entry.downgrade();
+                gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(2000 + 3000 * n as u64), move || {
+                    if let Some(e) = e.upgrade().filter(|e| e.is_mapped()) {
+                        e.set_text(&pin);
+                        e.emit_activate();
+                    }
+                });
+            }
+        }
+    }
     entry.grab_focus();
 }

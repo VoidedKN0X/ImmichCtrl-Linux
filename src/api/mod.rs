@@ -43,6 +43,13 @@ impl Connection {
         let mut b = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .default_headers(headers)
+            .redirect(reqwest::redirect::Policy::custom(|a| {
+                // A redirect is only followed on the same server (scheme, host and port): an answer that
+                // points elsewhere never takes the sign-in along (keys sent as headers are not removed by
+                // the HTTP library the way a password is).
+                let same = a.previous().last().is_some_and(|p| p.origin() == a.url().origin());
+                if same && a.previous().len() <= 5 { a.follow() } else { a.stop() }
+            }))
             .connect_timeout(std::time::Duration::from_secs(15));
         if let Some(pem) = &self.client_cert_pem {
             b = b.identity(reqwest::Identity::from_pem(pem.as_bytes()).context("the client certificate couldn't be read")?);

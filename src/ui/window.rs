@@ -32,6 +32,18 @@ impl Window {
     pub fn new(app: &adw::Application) -> Self {
         let nav = adw::NavigationView::new();
         let toasts = adw::ToastOverlay::new();
+        // Also when the page changes under a message that is showing (unlocking shows one while
+        // the lock page leaves: it sat on the tab bar).
+        {
+            let t = toasts.clone();
+            nav.connect_visible_page_notify(move |nav| {
+                if nav.visible_page().and_then(|p| p.tag()).is_some_and(|tag| tag == "home") {
+                    t.add_css_class("above-bar");
+                } else {
+                    t.remove_css_class("above-bar");
+                }
+            });
+        }
         toasts.set_child(Some(&nav));
         let over = gtk::Overlay::new();
         over.set_child(Some(&toasts));
@@ -117,8 +129,17 @@ impl Window {
     pub fn overlay(&self) -> &gtk::Overlay {
         &self.0.over
     }
+    /// Messages sit above the floating tab bar while the tabs show, not on it.
+    fn lift_toasts(&self) {
+        if self.0.nav.visible_page().and_then(|p| p.tag()).is_some_and(|t| t == "home") {
+            self.0.toasts.add_css_class("above-bar");
+        } else {
+            self.0.toasts.remove_css_class("above-bar");
+        }
+    }
     pub fn toast(&self, t: &str) {
-        self.0.toasts.add_toast(adw::Toast::new(t));
+        self.lift_toasts();
+        self.0.toasts.add_toast(adw::Toast::builder().title(t).use_markup(false).build());
     }
     pub fn account(&self) -> Option<Account> {
         self.0.account.borrow().clone()
@@ -172,6 +193,13 @@ impl Window {
         crate::backup::start(self);
         crate::ui::admin::start_alerts(self);
         if crate::data::lock::needs_unlock() {
+            crate::ui::lock::lock_screen(self, || {});
+        }
+    }
+
+    /// Shows the lock screen when it is due and not there yet.
+    pub fn lock_if_needed(&self) {
+        if crate::data::lock::needs_unlock() && self.0.nav.visible_page().and_then(|p| p.tag()).as_deref() != Some("lock") {
             crate::ui::lock::lock_screen(self, || {});
         }
     }
