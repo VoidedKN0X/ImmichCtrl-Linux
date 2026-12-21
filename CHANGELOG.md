@@ -1,0 +1,41 @@
+# Changelog
+
+What changed in each release of ImmichCtrl for Linux, newest first. Every release on the [Releases page](https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases) has the same notes, with the download and its SHA-256.
+
+This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
+
+## v1.0.8 (2026-12-18)
+
+The app lock is much harder to guess now: 6 digits at least, with a waiting time after wrong tries, and the app locks when the phone's screen locks. Your current PIN still opens the app; if it is shorter than 6 digits you are asked once to choose a new one. Your account and photos are untouched.
+
+## v1.0.7 (2026-12-16)
+
+Final review on a real phone: layout and text fixes (labels no longer cut off, in all four languages), lower idle CPU use where found, and screenshots for GNOME Software. Details in the commits.
+
+## v1.0.6 (2026-12-15)
+
+The floating tab bar sits lower: 12 px above the bottom edge instead of higher up, with lists, mini player, buttons and toasts moved along.
+
+## v1.0.5 (2026-12-15)
+
+Full review: memory leaks fixed, lower idle battery use, smoother scrolling with the Android blur, text grows with the system text size, no keyboard popping up on page open, a "Run in the background" switch where the app can run in the background, translations and dates in your language, and many smaller look and stability fixes.
+
+## v1.0.4 (2026-12-14)
+
+Screens line up with the Android app: content and top bars 20 px from both edges, no doubled top bar padding.
+
+## v1.0.3 (2026-12-14)
+
+The Ctrl Tonal look of the Android app 0.20: colours from one tone (colour from the system accent by default), floating tab bar, new top bars with the backup button, new You page, cards and switches, the one-year memory easter egg, new app icon, system fonts. Theme names and Library tiles are now translated.
+
+## v1.0.2 (2026-12-14)
+
+Missing icons (favourite, tags, filter, merge, offline) are now bundled; the Library grid no longer gets cut off on the right; Recently added and Trash are translated.
+
+## v1.0.1 (2026-12-13)
+
+The app could make two encryption keys at once and lose data sealed with the first.
+
+## v1.0.0 (2026-12-13)
+
+First release.

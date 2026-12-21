@@ -1,6 +1,6 @@
 # ImmichCtrl for Linux phones
 
-[![Tests](https://github.com/VoidedKN0X/ImmichCtrl-Linux/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/VoidedKN0X/ImmichCtrl-Linux/actions/workflows/ci.yml)
+[![Tests](https://github.com/VoidedKN0X/ImmichCtrl-Linux/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/VoidedKN0X/ImmichCtrl-Linux/actions/workflows/ci.yml) [![Latest release](https://img.shields.io/github/v/release/VoidedKN0X/ImmichCtrl-Linux?label=release)](https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/latest) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 A native GTK4/libadwaita version of [ImmichCtrl](https://github.com/VoidedKN0X/ImmichCtrl),
 the app for self-hosted [Immich](https://immich.app/) photo servers, for Linux phones
@@ -14,27 +14,6 @@ Ctrl Tonal look of the Android app (0.20). No Android runtime, no emulation.
   <img src="data/screenshots/2-library.png" width="200" alt="Library: favourites, people, places, albums and more">
   <img src="data/screenshots/3-backup.png" width="200" alt="Backup to your Immich server">
 </p>
-
-## Install on your phone (postmarketOS / Alpine, aarch64)
-
-**With apk (recommended).** Add the [Ctrl apk repository](https://github.com/VoidedKN0X/ctrl-apk) to the phone once (three commands, in its README), then:
-
-```sh
-sudo apk add immichctrl
-```
-
-It installs in `/usr` with everything it needs, and updates with the rest of the system (`sudo apk upgrade`, or GNOME Software's updates).
-
-**Or by hand, from a release:**
-
-Download `ImmichCtrl-Linux-<version>-aarch64-alpine.tar.gz` from the
-[latest release](https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/latest), then on the phone:
-
-```sh
-sudo apk add gtk4.0 libadwaita libshumate gnome-keyring gst-plugins-good
-tar xzf ImmichCtrl-Linux-*-aarch64-alpine.tar.gz && cd ImmichCtrl-Linux-*-aarch64-alpine
-sh install.sh
-```
 
 ## Features
 
@@ -92,6 +71,38 @@ with the theme, and Phosh has no themed (monochrome) icons. **The Photos title a
 away once you scroll the timeline instead of scrolling with it (GTK's grid can't scroll a header with
 its rows).
 
+## Install on your phone (postmarketOS / Alpine, aarch64)
+
+**With apk (recommended).** Add the [Ctrl apk repository](https://github.com/VoidedKN0X/ctrl-apk) to the phone once (three commands, in its README), then:
+
+```sh
+sudo apk add immichctrl
+```
+
+It installs in `/usr` with everything it needs, and updates with the rest of the system (`sudo apk upgrade`, or GNOME Software's updates).
+
+**Or by hand, from a release:**
+
+Download `ImmichCtrl-Linux-<version>-aarch64-alpine.tar.gz` from the
+[latest release](https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/latest), then on the phone:
+
+```sh
+sudo apk add gtk4.0 libadwaita libshumate gnome-keyring gst-plugins-good
+tar xzf ImmichCtrl-Linux-*-aarch64-alpine.tar.gz && cd ImmichCtrl-Linux-*-aarch64-alpine
+sh install.sh
+```
+
+## Built by GitHub
+
+**Built by GitHub, not on a personal computer.** Releases are built by [GitHub Actions](.github/workflows/ci.yml)
+from the code in this repository, natively on aarch64 in Alpine edge, after the tests pass; the job that
+builds has no secrets and the job that publishes runs none of the app's code.
+
+**Check a download.** Compare `sha256sum ImmichCtrl-Linux-<version>-aarch64-alpine.tar.gz` with the SHA-256 in
+the release notes, and check where it was built with the [GitHub CLI](https://cli.github.com/):
+`gh attestation verify ImmichCtrl-Linux-<version>-aarch64-alpine.tar.gz -R VoidedKN0X/ImmichCtrl-Linux --signer-workflow VoidedKN0X/ctrl-apk/.github/workflows/app-release.yml`
+(the release workflow is shared by all Ctrl apps and lives in the Ctrl apk repository).
+
 ## Privacy
 
 ImmichCtrl talks only to your own Immich server (and OpenStreetMap's tile servers when you open the
@@ -99,6 +110,10 @@ map). Its sign-in is kept in the phone's keyring; it has no analytics and writes
 Developers: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 License: GPL-3.0-only, like ImmichCtrl.
+
+## Security
+
+Found a security problem? Please don't open a public issue: [report it privately](https://github.com/VoidedKN0X/ImmichCtrl-Linux/security/advisories/new). [SECURITY.md](SECURITY.md) says what counts, which versions get fixes and how releases are built and protected.
 
 ## The Ctrl series
 
@@ -159,13 +174,6 @@ Native apps for self-hosted services and everyday tools, all with the same desig
 | WakeCtrl | Keep the screen awake, per app or while charging | [WakeCtrl](https://github.com/VoidedKN0X/WakeCtrl) | – |
 | WrtCtrl | Manage your OpenWrt router | [WrtCtrl](https://github.com/VoidedKN0X/WrtCtrl) | [WrtCtrl-Linux](https://github.com/VoidedKN0X/WrtCtrl-Linux) |
 
-## Built by GitHub
+## License
 
-**Built by GitHub, not on a personal computer.** Releases are built by [GitHub Actions](.github/workflows/ci.yml)
-from the code in this repository, natively on aarch64 in Alpine edge, after the tests pass; the job that
-builds has no secrets and the job that publishes runs none of the app's code.
-
-**Check a download.** Compare `sha256sum ImmichCtrl-Linux-<version>-aarch64-alpine.tar.gz` with the SHA-256 in
-the release notes, and check where it was built with the [GitHub CLI](https://cli.github.com/):
-`gh attestation verify ImmichCtrl-Linux-<version>-aarch64-alpine.tar.gz -R VoidedKN0X/ImmichCtrl-Linux --signer-workflow VoidedKN0X/ctrl-apk/.github/workflows/app-release.yml`
-(the release workflow is shared by all Ctrl apps and lives in the Ctrl apk repository).
+ImmichCtrl for Linux is free software under the GNU General Public License v3 (GPL-3.0-only). See [LICENSE](LICENSE).
