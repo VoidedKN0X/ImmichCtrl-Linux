@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.9 (2026-12-22)
+
+"Free up space" now only offers files the server confirmed it has (and not in its trash) and that haven't changed since: a file the server had refused could be offered before. "Show maps" is off for new installations (your setting is kept). Tapping the tab you are on scrolls back to the top; messages at the bottom wrap instead of being cut off.
+
 ## v1.0.8 (2026-12-18)
 
 The app lock is much harder to guess now: 6 digits at least, with a waiting time after wrong tries, and the app locks when the phone's screen locks. Your current PIN still opens the app; if it is shorter than 6 digits you are asked once to choose a new one. Your account and photos are untouched.
