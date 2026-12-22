@@ -52,7 +52,7 @@ impl Connection {
             }))
             .connect_timeout(std::time::Duration::from_secs(15));
         if let Some(pem) = &self.client_cert_pem {
-            b = b.identity(reqwest::Identity::from_pem(pem.as_bytes()).context("the client certificate couldn't be read")?);
+            b = b.identity(reqwest::Identity::from_pem(pem.as_bytes()).map_err(|_| Said::t("The client certificate couldn't be read. Choose it again."))?);
         }
         Ok(b.build()?)
     }
@@ -65,8 +65,8 @@ pub fn client_cert_to_pem(bytes: &[u8], password: &str) -> Result<String> {
             return Ok(text.to_string());
         }
     }
-    let ks = p12_keystore::KeyStore::from_pkcs12(bytes, password, p12_keystore::Pkcs12ImportPolicy::Relaxed).context("couldn't open the certificate (wrong password?)")?;
-    let (_, chain) = ks.private_key_chain().context("the file has no private key")?;
+    let ks = p12_keystore::KeyStore::from_pkcs12(bytes, password, p12_keystore::Pkcs12ImportPolicy::Relaxed).map_err(|_| Said::t("The certificate couldn't be opened. Is the password right?"))?;
+    let (_, chain) = ks.private_key_chain().ok_or_else(|| Said::t("This file has no private key"))?;
     let mut out = pem::encode(&pem::Pem::new("PRIVATE KEY", chain.key().as_der().to_vec()));
     for cert in chain.certs() {
         out.push_str(&pem::encode(&pem::Pem::new("CERTIFICATE", cert.as_der().to_vec())));
@@ -81,6 +81,21 @@ pub struct Client {
     auth: Option<(AuthType, String)>,
     http: reqwest::Client,
 }
+
+/// A failure already told in plain words and in the phone's language.
+#[derive(Debug)]
+pub struct Said(pub String);
+impl Said {
+    pub fn t(s: &'static str) -> Self {
+        Self(crate::i18n::t(s).to_string())
+    }
+}
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Said {}
 
 /// An error the server answered with (401, 404, …) and its message.
 #[derive(Debug)]
@@ -200,13 +215,13 @@ impl std::error::Error for HttpFallbackNeeded {}
 pub async fn discover(input: &str, conn: &Connection) -> Result<String> {
     let raw = input.trim().trim_end_matches('/').to_string();
     if raw.is_empty() {
-        bail!("Enter your server's address");
+        bail!(Said::t("Enter your server's address"));
     }
     let explicit = raw.starts_with("http://") || raw.starts_with("https://");
     let s = if explicit { raw.clone() } else { format!("https://{raw}") };
     match discover_at(&s, conn).await {
         Ok(base) => Ok(base),
-        Err(e) if !explicit => Err(HttpFallbackNeeded { http_address: format!("http://{raw}"), reason: crate::plain::cause(&format!("{e:#}")) }.into()),
+        Err(e) if !explicit => Err(HttpFallbackNeeded { http_address: format!("http://{raw}"), reason: crate::ui::util::humanize(&e) }.into()),
         Err(e) => Err(e),
     }
 }
@@ -234,13 +249,14 @@ async fn discover_at(s: &str, conn: &Connection) -> Result<String> {
     }
     // Say why: unreachable, a certificate problem, or not an Immich server.
     match http.get(format!("{origin}/api/server/ping")).send().await {
-        Err(e) => bail!("couldn't reach {origin}: {}", root_cause(&e)),
-        Ok(r) => bail!("{origin} answered, but not as an Immich server (HTTP {})", r.status().as_u16()),
+        Err(e) => Err(Said(root_cause(&e)).into()),
+        Ok(r) => Err(Said(crate::i18n::f("There's no Immich server at this address (HTTP {a0})", &[("a0", &r.status().as_u16())])).into()),
     }
 }
 
-fn root_cause(e: &dyn std::error::Error) -> String {
-    crate::plain::error(e)
+fn root_cause(e: &reqwest::Error) -> String {
+    let why = crate::plain::error(e);
+    if why.to_lowercase().contains("certificate") { crate::i18n::t("The server's certificate isn't trusted.").into() } else { why }
 }
 
 async fn ping(http: &reqwest::Client, api: &str) -> bool {

@@ -32,11 +32,16 @@ pub fn every_while_mapped(w: &impl IsA<gtk::Widget>, secs: u32, f: impl Fn() + '
 }
 
 pub fn humanize(err: &anyhow::Error) -> String {
+    if let Some(said) = err.downcast_ref::<crate::api::Said>() {
+        return said.0.clone();
+    }
     if let Some(api) = err.downcast_ref::<crate::api::ApiError>() {
         return match api.status.as_u16() {
             401 => crate::i18n::t("Your sign-in has expired or is wrong. Sign in again.").into(),
             403 => crate::i18n::t("You don't have permission to do that.").into(),
             404 => crate::i18n::t("Not found on the server.").into(),
+            413 => crate::i18n::t("The file is too large for the server").into(),
+            s if s >= 500 => crate::i18n::f("The server has a problem (HTTP {a0}). Try again later.", &[("a0", &s)]),
             _ => api.message.clone(),
         };
     }
@@ -46,6 +51,9 @@ pub fn humanize(err: &anyhow::Error) -> String {
         crate::i18n::t("Couldn't reach the server. Check the address and your connection.").into()
     } else if l.contains("certificate") {
         crate::i18n::t("The server's certificate isn't trusted.").into()
+    } else if crate::plain::known(&t).is_none() && err.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_decode()) || c.is::<serde_json::Error>()) {
+        // Not the answer an Immich server gives (a sign-in page of a proxy, say).
+        crate::i18n::t("The server's answer wasn't understood. Check the server's address.").into()
     } else {
         crate::plain::cause(&t)
     }

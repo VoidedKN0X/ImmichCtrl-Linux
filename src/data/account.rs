@@ -54,7 +54,7 @@ fn legacy_attributes() -> HashMap<&'static str, &'static str> {
 }
 
 async fn keyring() -> Result<oo7::Keyring> {
-    crate::keyring_open().await.context("the keyring (Secret Service) is not available")
+    crate::keyring_open().await.ok_or_else(|| crate::api::Said::t("The keyring isn't available, so your sign-in can't be saved").into())
 }
 
 /// Every signed-in account (several servers and accounts, as on Android).

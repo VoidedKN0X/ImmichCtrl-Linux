@@ -104,6 +104,8 @@ pub fn load(client: &Client, id: &str, size: Size, done: impl FnOnce(Option<gdk:
         if let Some(t) = &tex {
             remember(&key.0, size, t);
         }
+        #[cfg(feature = "testhooks")]
+        crate::ui::frametest::note(|| "thumb".into());
         let waiters = PENDING.with(|p| p.borrow_mut().remove(&key)).unwrap_or_default();
         for w in waiters {
             w(tex.clone());

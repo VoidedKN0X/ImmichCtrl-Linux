@@ -734,7 +734,10 @@ fn remux_trim(src: &std::path::Path, out: &std::path::Path, start: f64, end: f64
     for msg in bus.iter_timed(gst::ClockTime::from_seconds(20)) {
         match msg.view() {
             gst::MessageView::AsyncDone(..) => break,
-            gst::MessageView::Error(e) => anyhow::bail!("couldn't read the video: {}", e.error()),
+            gst::MessageView::Error(e) => {
+                tracing::warn!("trim: {}", e.error());
+                anyhow::bail!(crate::api::Said::t("The video couldn't be read"))
+            },
             _ => {}
         }
     }
@@ -751,7 +754,10 @@ fn remux_trim(src: &std::path::Path, out: &std::path::Path, start: f64, end: f64
         for msg in bus.iter_timed(gst::ClockTime::NONE) {
             match msg.view() {
                 gst::MessageView::Eos(..) => return Ok(()),
-                gst::MessageView::Error(e) => anyhow::bail!("trimming failed: {}", e.error()),
+                gst::MessageView::Error(e) => {
+                    tracing::warn!("trim: {}", e.error());
+                    anyhow::bail!(crate::api::Said::t("The video couldn't be trimmed"))
+                },
                 _ => {}
             }
         }

@@ -180,7 +180,11 @@ impl Grid {
                 let li = li.downcast_ref::<gtk::ListItem>().unwrap();
                 let Some(obj) = li.item().and_downcast::<glib::BoxedAnyObject>() else { return };
                 let row = obj.borrow::<Row>().clone();
+                #[cfg(feature = "testhooks")]
+                let t0 = glib::monotonic_time();
                 li.set_child(Some(&inner.build_row(&row)));
+                #[cfg(feature = "testhooks")]
+                crate::ui::frametest::note(|| format!("row {:.1} ms", (glib::monotonic_time() - t0) as f64 / 1000.0));
             });
         }
         // The photos run behind the tab bar: the room under the last ones is the list's padding
@@ -368,11 +372,19 @@ impl Inner {
                     }
                     let total = bs.iter().map(|b| b.count).sum::<usize>() + local.len();
                     this.apply_buckets(bs, local);
+                    if let Some(p) = stack.child_by_name("empty").and_downcast::<adw::StatusPage>() {
+                        p.set_title(crate::i18n::t("Nothing here"));
+                        p.set_description(None);
+                    }
                     stack.set_visible_child_name(if total > 0 { "grid" } else { "empty" });
                 }
                 Err(e) => {
                     if stack.visible_child_name().as_deref() == Some("loading") {
-                        this.win.toast(&util::humanize(&e));
+                        // Not known whether there is anything: the page says why, not "Nothing here".
+                        if let Some(p) = stack.child_by_name("empty").and_downcast::<adw::StatusPage>() {
+                            p.set_title(crate::i18n::t("The photos couldn't be loaded"));
+                            p.set_description(Some(&glib::markup_escape_text(&util::humanize(&e))));
+                        }
                         stack.set_visible_child_name("empty");
                     }
                 }
@@ -464,7 +476,11 @@ impl Inner {
         }
         let Some(first) = first else { return };
         let rows = { let bs = self.buckets.borrow(); bs.get(bi).map(|b| self.rows_for(bi, b)).unwrap_or_default() };
+        #[cfg(feature = "testhooks")]
+        let t0 = glib::monotonic_time();
         self.rows.splice(first, count, &rows);
+        #[cfg(feature = "testhooks")]
+        crate::ui::frametest::note(|| format!("month {bi} rebuilt, {count} rows: {:.1} ms", (glib::monotonic_time() - t0) as f64 / 1000.0));
     }
 
     fn load_bucket(self: &Rc<Self>, bi: usize) {

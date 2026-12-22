@@ -585,5 +585,17 @@
 "Change {n} items": "{n} items wijzigen",
 "Now using the home address: {a1}": "Nu in gebruik: het thuisadres {a1}",
 "Now using the public address: {a1}": "Nu in gebruik: het publieke adres {a1}",
-"{a0} of {a1}": "{a0} van {a1}"
+"{a0} of {a1}": "{a0} van {a1}",
+"Enter your server's address": "Vul het adres van je server in",
+"There's no Immich server at this address (HTTP {a0})": "Er is geen Immich-server op dit adres (HTTP {a0})",
+"The client certificate couldn't be read. Choose it again.": "Het clientcertificaat kon niet gelezen worden. Kies het opnieuw.",
+"The certificate couldn't be opened. Is the password right?": "Het certificaat kon niet geopend worden. Klopt het wachtwoord?",
+"This file has no private key": "Dit bestand bevat geen privésleutel",
+"The file is too large for the server": "Het bestand is te groot voor de server",
+"The server has a problem (HTTP {a0}). Try again later.": "De server heeft een probleem (HTTP {a0}). Probeer het later opnieuw.",
+"The server's answer wasn't understood. Check the server's address.": "Het antwoord van de server was niet te begrijpen. Controleer het adres van de server.",
+"The keyring isn't available, so your sign-in can't be saved": "De sleutelbos is niet beschikbaar, dus je aanmelding kan niet bewaard worden",
+"The video couldn't be read": "De video kon niet gelezen worden",
+"The video couldn't be trimmed": "De video kon niet ingekort worden",
+"The photos couldn't be loaded": "De foto's konden niet geladen worden"
 }

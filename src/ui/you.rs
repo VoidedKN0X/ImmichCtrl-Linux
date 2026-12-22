@@ -139,18 +139,29 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     {
         let (w, use_local2) = (win.clone(), use_local.clone());
         local.connect_apply(move |e| {
-            let t = e.text().trim().trim_end_matches('/').to_string();
+            let t = home_address(&e.text());
             let Some(mut a) = w.account() else { return };
-            a.local_server = (!t.is_empty()).then(|| if t.ends_with("/api") { t.clone() } else { format!("{t}/api") });
+            let was_local = a.use_local;
+            a.local_server = (!t.is_empty()).then(|| format!("{t}/api"));
             if a.local_server.is_none() {
                 a.use_local = false;
             }
-            use_local2.set_sensitive(a.local_server.is_some());
-            let (w2, a2) = (w.clone(), a.clone());
+            let (w2, a2, sw) = (w.clone(), a.clone(), use_local2.clone());
             rt::spawn_local(async move {
-                if rt::run(async move { account::save(&a).await }).await.is_ok() {
-                    w2.toast(crate::i18n::t("Home address saved"));
-                    w2.set_account(a2);
+                match rt::run(async move { account::save(&a).await }).await {
+                    Ok(_) => {
+                        w2.toast(crate::i18n::t("Home address saved"));
+                        w2.set_account(a2.clone());
+                        sw.set_sensitive(a2.local_server.is_some());
+                        if a2.local_server.is_some() {
+                            sw.set_subtitle(crate::i18n::t("Use home address"));
+                        }
+                        // The address in use changed or went away: the pages use the new one.
+                        if was_local {
+                            w2.signed_in(a2);
+                        }
+                    }
+                    Err(e) => w2.toast(&crate::ui::util::humanize(&e)),
                 }
             });
         });
@@ -167,10 +178,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             let shown = if a.use_local { a.local_server.clone().unwrap_or_default() } else { a.server.clone() };
             let (w2, a2) = (w.clone(), a.clone());
             rt::spawn_local(async move {
-                if rt::run(async move { account::save(&a).await }).await.is_ok() {
-                    w2.toast(&crate::i18n::f(if a2.use_local { "Now using the home address: {a1}" } else { "Now using the public address: {a1}" }, &[("a1", &shown.trim_end_matches("/api") as &dyn std::fmt::Display)]));
-                    w2.set_account(a2.clone());
-                    w2.signed_in(a2);
+                match rt::run(async move { account::save(&a).await }).await {
+                    Ok(_) => {
+                        w2.toast(&crate::i18n::f(if a2.use_local { "Now using the home address: {a1}" } else { "Now using the public address: {a1}" }, &[("a1", &shown.trim_end_matches("/api") as &dyn std::fmt::Display)]));
+                        w2.signed_in(a2);
+                    }
+                    Err(e) => w2.toast(&crate::ui::util::humanize(&e)),
                 }
             });
         });
@@ -212,7 +225,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     let out = adw::PreferencesGroup::new();
     let quit = adw::ButtonRow::builder().title(crate::i18n::t("Quit ImmichCtrl")).action_name("app.quit").build();
-    let sign_out = adw::ButtonRow::builder().title(crate::i18n::t("Sign out")).css_classes(["destructive-action"]).build();
+    let sign_out = adw::ButtonRow::builder().title(crate::i18n::t("Sign out")).build();
+    sign_out.add_css_class("destructive-action"); // (css_classes() would drop the row's own "button" class)
     out.add(&quit);
     out.add(&sign_out);
     page.add(&out);
@@ -359,4 +373,33 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     group.add_action(&nopic);
     p.insert_action_group("you", Some(&group));
     p
+}
+
+/// The home network address as typed, without a trailing slash or /api: `http://` is added for an
+/// address inside the home network, `https://` for any other.
+fn home_address(typed: &str) -> String {
+    let t = typed.trim().trim_end_matches('/');
+    let t = t.strip_suffix("/api").unwrap_or(t).trim_end_matches('/');
+    if t.is_empty() || t.contains("://") {
+        return t.to_string();
+    }
+    let http = format!("http://{t}");
+    if crate::data::guard::plain_http_ok(&http) { http } else { format!("https://{t}") }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn home_addresses() {
+        for (typed, want) in [
+            ("192.0.2.1", "https://192.0.2.1"),
+            (" 10.0.0.2:2283/ ", "http://10.0.0.2:2283"),
+            ("nas.local:2283/api", "http://nas.local:2283"),
+            ("photos.example.org", "https://photos.example.org"),
+            ("http://10.0.0.2:2283/api/", "http://10.0.0.2:2283"),
+            ("", ""),
+        ] {
+            assert_eq!(super::home_address(typed), want, "{typed}");
+        }
+    }
 }

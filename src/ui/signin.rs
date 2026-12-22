@@ -81,7 +81,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                             cert_pem.replace(Some(pem));
                             cert_row.set_subtitle(&gtk::glib::markup_escape_text(&name));
                         }
-                        Err(e) => win3.toast(&format!("{e:#}")),
+                        Err(e) => win3.toast(&util::humanize(&e)),
                     }
                 });
                 d.present(Some(win2.widget()));

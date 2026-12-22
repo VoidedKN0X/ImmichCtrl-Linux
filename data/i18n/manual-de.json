@@ -303,5 +303,17 @@
 "· Flipped": "· Gekippt",
 "· Mirrored ": "· Gespiegelt ",
 "＋ New album": "＋ Neues Album",
-"{a0} of {a1}": "{a0} von {a1}"
+"{a0} of {a1}": "{a0} von {a1}",
+"Enter your server's address": "Gib die Adresse deines Servers ein",
+"There's no Immich server at this address (HTTP {a0})": "Unter dieser Adresse gibt es keinen Immich-Server (HTTP {a0})",
+"The client certificate couldn't be read. Choose it again.": "Das Client-Zertifikat konnte nicht gelesen werden. Wähle es erneut aus.",
+"The certificate couldn't be opened. Is the password right?": "Das Zertifikat konnte nicht geöffnet werden. Stimmt das Passwort?",
+"This file has no private key": "Diese Datei enthält keinen privaten Schlüssel",
+"The file is too large for the server": "Die Datei ist zu groß für den Server",
+"The server has a problem (HTTP {a0}). Try again later.": "Der Server hat ein Problem (HTTP {a0}). Versuche es später erneut.",
+"The server's answer wasn't understood. Check the server's address.": "Die Antwort des Servers war unverständlich. Prüfe die Adresse des Servers.",
+"The keyring isn't available, so your sign-in can't be saved": "Der Schlüsselbund ist nicht verfügbar, deshalb kann deine Anmeldung nicht gespeichert werden",
+"The video couldn't be read": "Das Video konnte nicht gelesen werden",
+"The video couldn't be trimmed": "Das Video konnte nicht gekürzt werden",
+"The photos couldn't be loaded": "Die Fotos konnten nicht geladen werden"
 }

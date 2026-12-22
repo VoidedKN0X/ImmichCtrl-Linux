@@ -325,7 +325,7 @@ impl Client {
         let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());
         let form = reqwest::multipart::Form::new().part("file", part);
         let resp = self.request(Method::POST, "/users/profile-image").multipart(form).send().await?;
-        anyhow::ensure!(resp.status().is_success(), "upload failed ({})", resp.status());
+        Self::check(resp).await?;
         Ok(())
     }
     pub async fn setup_pin(&self, pin: &str) -> Result<()> {

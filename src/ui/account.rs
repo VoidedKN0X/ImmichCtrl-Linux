@@ -72,7 +72,8 @@ pub fn devices(win: &Window, client: Client) {
     let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Devices signed in to your Immich account with a password or OAuth. Apps that use an API key are under API keys.")).build();
     page.add(&g);
     let og = adw::PreferencesGroup::new();
-    let all = adw::ButtonRow::builder().title(crate::i18n::t("Sign out all other devices")).css_classes(["destructive-action"]).build();
+    let all = adw::ButtonRow::builder().title(crate::i18n::t("Sign out all other devices")).build();
+    all.add_css_class("destructive-action"); // (css_classes() would drop the row's own "button" class)
     og.add(&all);
     page.add(&og);
     {
@@ -115,6 +116,11 @@ pub fn devices(win: &Window, client: Client) {
     win.push(&util::toolbar_page(crate::i18n::t("Signed-in devices"), &crate::ui::util::back_bar(), &page));
 }
 
+/// A row's title as plain text again (rows show markup).
+fn unescape(title: &str) -> String {
+    gtk::pango::parse_markup(title, '\0').map(|(_, text, _)| text.to_string()).unwrap_or_else(|_| title.to_string())
+}
+
 const PERMISSIONS: &[(&str, &str)] = &[
     ("all", "All permissions"),
     ("asset.read", "View photos"),
@@ -139,12 +145,18 @@ pub fn api_keys(win: &Window, client: Client) {
     page.add(&g);
     let reload: Rc<dyn Fn()> = Rc::new({
         let (w, c, g) = (win.clone(), client.clone(), g.clone());
+        // The rows shown now: replaced when the list is read again after making a key.
+        let shown: Rc<std::cell::RefCell<Vec<adw::ActionRow>>> = Rc::default();
         move || {
-            let (w, c, g) = (w.clone(), c.clone(), g.clone());
+            let (w, c, g, shown) = (w.clone(), c.clone(), g.clone(), shown.clone());
             let c2 = c.clone();
             run(&w.clone(), async move { c2.api_keys().await }, move |keys| {
-                let mut child = g.first_child();
-                let _ = &mut child;
+                for row in shown.take() {
+                    // (A deleted key's row is gone already.)
+                    if row.parent().is_some() {
+                        g.remove(&row);
+                    }
+                }
                 for k in keys {
                     let row = adw::ActionRow::builder().title(glib::markup_escape_text(if k.name.is_empty() { crate::i18n::t("Unnamed key") } else { &k.name })).subtitle(k.created_at.as_deref().map(|c| crate::i18n::f("Created {a0}", &[("a0", &util::date_label(c) as &dyn std::fmt::Display)])).unwrap_or_default()).build();
                     let ren = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Rename")).css_classes(["flat"]).build();
@@ -157,14 +169,16 @@ pub fn api_keys(win: &Window, client: Client) {
                             let (w2, c, id, row2) = (w.clone(), c.clone(), id.clone(), row2.clone());
                             crate::ui::library::ask_name(&w, crate::i18n::t("Rename"), move |n| {
                                 let (c, id, row2, n2) = (c.clone(), id.clone(), row2.clone(), n.clone());
-                                run(&w2, async move { c.rename_api_key(&id, &n).await }, move |_| row2.set_title(&n2));
+                                run(&w2, async move { c.rename_api_key(&id, &n).await }, move |_| row2.set_title(&glib::markup_escape_text(&n2)));
                             });
                         });
                     }
                     {
-                        let (w, c, id, g, row2, name) = (w.clone(), c.clone(), k.id.clone(), g.clone(), row.clone(), k.name.clone());
+                        let (w, c, id, g, row2) = (w.clone(), c.clone(), k.id.clone(), g.clone(), row.clone());
                         del.connect_clicked(move |_| {
                             let (w2, c, id, g, row2) = (w.clone(), c.clone(), id.clone(), g.clone(), row2.clone());
+                            // (The name as it is now, after a rename.)
+                            let name = unescape(&row2.title());
                             confirm(&w, &crate::i18n::f("Delete {name}?", &[("name", &name as &dyn std::fmt::Display)]), crate::i18n::t("Anything that signs in with this key stops working straight away. This can't be undone."), crate::i18n::t("Delete"), move || {
                                 let (c, id, g, row2) = (c.clone(), id.clone(), g.clone(), row2.clone());
                                 run(&w2, async move { c.delete_api_key(&id).await }, move |_| g.remove(&row2));
@@ -172,6 +186,7 @@ pub fn api_keys(win: &Window, client: Client) {
                         });
                     }
                     g.add(&row);
+                    shown.borrow_mut().push(row);
                 }
             });
         }
@@ -195,6 +210,16 @@ pub fn api_keys(win: &Window, client: Client) {
             page.add(&gg);
             page.add(&perms);
             page.add(&bg);
+            // A key that may do nothing can't be made (a message would show behind this sheet).
+            let rows: Rc<Vec<glib::WeakRef<adw::SwitchRow>>> = Rc::new(checks.iter().map(|(r, _)| r.downgrade()).collect());
+            for (r, _) in &checks {
+                let (all, make, perms) = (rows.clone(), make.clone(), perms.clone());
+                r.connect_active_notify(move |_| {
+                    let any = all.iter().filter_map(|r| r.upgrade()).any(|r| r.is_active());
+                    make.set_sensitive(any);
+                    perms.set_description((!any).then(|| crate::i18n::t("Tick at least one permission")));
+                });
+            }
             let tv = adw::ToolbarView::new();
             tv.add_top_bar(&adw::HeaderBar::new());
             tv.set_content(Some(&page));
@@ -203,9 +228,6 @@ pub fn api_keys(win: &Window, client: Client) {
             let (w, c, reload) = (w.clone(), c.clone(), reload.clone());
             make.connect_clicked(move |_| {
                 let chosen: Vec<String> = checks.iter().filter(|(r, _)| r.is_active()).map(|(_, k)| k.to_string()).collect();
-                if chosen.is_empty() {
-                    return w.toast(crate::i18n::t("Tick at least one permission"));
-                }
                 let (c, n, d, w2, reload) = (c.clone(), name.text().to_string(), d.clone(), w.clone(), reload.clone());
                 run(&w, async move { c.create_api_key(&n, &chosen).await }, move |created| {
                     d.close();

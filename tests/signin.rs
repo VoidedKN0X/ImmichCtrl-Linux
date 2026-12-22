@@ -10,6 +10,16 @@ mod i18n {
     pub fn t(s: &'static str) -> &'static str {
         s
     }
+    pub fn f(s: &'static str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+        args.iter().fold(s.to_string(), |s, (k, v)| s.replace(&format!("{{{k}}}"), &v.to_string()))
+    }
+}
+mod ui {
+    pub mod util {
+        pub fn humanize(e: &anyhow::Error) -> String {
+            crate::plain::cause(&format!("{e:#}"))
+        }
+    }
 }
 
 async fn demo() -> api::Client {

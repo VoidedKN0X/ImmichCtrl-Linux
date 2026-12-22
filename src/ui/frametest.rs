@@ -5,6 +5,15 @@
 
 use adw::prelude::*;
 
+thread_local! {
+    static NOTES: std::cell::RefCell<Vec<(i64, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What the app was doing just now; printed beside the long frames it falls in.
+pub fn note(what: impl FnOnce() -> String) {
+    NOTES.with(|n| n.borrow_mut().push((gtk::glib::monotonic_time(), what())));
+}
+
 /// Runs the measurement `secs` seconds from now (the value of `var`, when set) on the list under `root`.
 /// "8,16" measures twice (the first pass loads what the list shows, the second is the warm one).
 pub fn schedule(root: &impl IsA<gtk::Widget>, var: &str) {
@@ -49,6 +58,14 @@ fn run(root: &gtk::Widget) {
     let times = std::rc::Rc::new(std::cell::RefCell::new(Vec::<i64>::new()));
     let start = clock.frame_time();
     let t2 = times.clone();
+    // Where a frame's time goes: when each phase of it began and the last one ended.
+    let phases: [gtk::glib::SignalHandlerId; 4] = [
+        clock.connect_before_paint(|_| note(|| "begin".into())),
+        clock.connect_layout(|_| note(|| "layout".into())),
+        clock.connect_paint(|_| note(|| "paint".into())),
+        clock.connect_after_paint(|_| note(|| "end".into())),
+    ];
+    let phases = std::cell::RefCell::new(Some(phases));
     let handler = clock.connect_after_paint(move |c| t2.borrow_mut().push(c.frame_time()));
     let handler = std::rc::Rc::new(std::cell::RefCell::new(Some(handler)));
     let c2 = clock.clone();
@@ -71,7 +88,16 @@ fn run(root: &gtk::Widget) {
         if let Some(h) = handler.borrow_mut().take() {
             c2.disconnect(h);
         }
+        for h in phases.borrow_mut().take().into_iter().flatten() {
+            c2.disconnect(h);
+        }
         let t = times.borrow();
+        for w in t.windows(2).filter(|w| w[1] - w[0] > 17_500) {
+            // The late frame's work was done after the frame before it.
+            let what = NOTES.with(|n| n.borrow().iter().filter(|(at, _)| *at >= w[0] && *at <= w[1]).map(|(at, s)| format!("+{} ms {s}", (at - w[0]) / 1000)).collect::<Vec<_>>().join("; "));
+            eprintln!("TEST long frame: {:.1} ms at {:.2} s | {what}", (w[1] - w[0]) as f64 / 1000.0, (w[0] - start) as f64 / 1_000_000.0);
+        }
+        NOTES.with(|n| n.borrow_mut().clear());
         let mut d: Vec<f64> = t.windows(2).map(|w| (w[1] - w[0]) as f64 / 1000.0).collect();
         d.sort_by(|a, b| a.total_cmp(b));
         if d.is_empty() {

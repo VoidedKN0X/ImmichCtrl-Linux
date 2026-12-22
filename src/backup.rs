@@ -149,7 +149,7 @@ pub fn run_now(win: &Window) {
         let mut last = Status::default();
         last.last_run = glib::DateTime::now_local().ok().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string());
         if let Err(e) = result {
-            last.error = Some(crate::plain::cause(&format!("{e:#}")));
+            last.error = Some(crate::ui::util::humanize(&e));
         }
         let _ = tx.send(last).await;
     });
@@ -296,7 +296,7 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
                     }
                     db.files.insert(f.display().to_string(), Done { size, mtime, checksum: sum });
                 }
-                Err(e) => st.error = Some(format!("{}: {}", st.current, crate::plain::cause(&format!("{e:#}")))),
+                Err(e) => st.error = Some(format!("{}: {}", st.current, crate::ui::util::humanize(&e))),
             }
             let _ = tx.send(st.clone()).await;
         }
@@ -380,7 +380,8 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
         .part("assetData", part);
     let resp = client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form).send().await?;
     if !resp.status().is_success() {
-        anyhow::bail!("upload failed ({})", resp.status());
+        let status = resp.status();
+        return Err(crate::api::ApiError { status, message: status.canonical_reason().unwrap_or("error").into() }.into());
     }
     let v: serde_json::Value = resp.json().await.unwrap_or_default();
     Ok(v["id"].as_str().unwrap_or_default().to_string())
