@@ -77,24 +77,24 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, tras
     }
     let menu = gio::Menu::new();
     let view_section = gio::Menu::new();
-    view_section.append(Some("Slideshow"), Some("viewer.slideshow"));
-    view_section.append(Some("Copy text"), Some("viewer.ocr"));
-    view_section.append(Some("People in this photo"), Some("viewer.faces"));
-    view_section.append(Some("Stack"), Some("viewer.stack"));
+    view_section.append(Some(crate::i18n::t("Slideshow")), Some("viewer.slideshow"));
+    view_section.append(Some(crate::i18n::t("Copy text")), Some("viewer.ocr"));
+    view_section.append(Some(crate::i18n::t("People in this photo")), Some("viewer.faces"));
+    view_section.append(Some(crate::i18n::t("Stack")), Some("viewer.stack"));
     menu.append_section(None, &view_section);
     if !read_only {
         let change = gio::Menu::new();
-        change.append(Some("Edit"), Some("viewer.edit"));
-        change.append(Some("Trim video"), Some("viewer.trim"));
-        change.append(Some("Change date and time"), Some("viewer.date"));
-        change.append(Some("Change location"), Some("viewer.location"));
-        change.append(Some("Add to album"), Some("viewer.album"));
-        change.append(Some("Archive"), Some("viewer.archive"));
+        change.append(Some(crate::i18n::t("Edit")), Some("viewer.edit"));
+        change.append(Some(crate::i18n::t("Trim video")), Some("viewer.trim"));
+        change.append(Some(crate::i18n::t("Change date and time")), Some("viewer.date"));
+        change.append(Some(crate::i18n::t("Change location")), Some("viewer.location"));
+        change.append(Some(crate::i18n::t("Add to album")), Some("viewer.album"));
+        change.append(Some(crate::i18n::t("Archive")), Some("viewer.archive"));
         menu.append_section(None, &change);
     }
     let share_section = gio::Menu::new();
-    share_section.append(Some("Share a link"), Some("viewer.link"));
-    share_section.append(Some("Download original"), Some("viewer.download"));
+    share_section.append(Some(crate::i18n::t("Share a link")), Some("viewer.link"));
+    share_section.append(Some(crate::i18n::t("Download original")), Some("viewer.download"));
     menu.append_section(None, &share_section);
     more.set_menu_model(Some(&menu));
     // Live photos: hold LIVE to play the moving part.
@@ -196,7 +196,7 @@ impl State {
         self.zoom.set(1.0);
         let Some(a) = self.current() else { return };
         self.title.set_title(&util::date_label(&a.created));
-        self.title.set_subtitle(&format!("{} of {}", i + 1, self.assets.borrow().len()));
+        self.title.set_subtitle(&crate::i18n::f("{a0} of {a1}", &[("a0", &(i + 1) as &dyn std::fmt::Display), ("a1", &self.assets.borrow().len() as &dyn std::fmt::Display)]));
         self.set_fav(a.is_favorite);
         self.detail.replace(None);
         LIVE.with(|l| l.borrow().as_ref().map(|b| b.set_visible(false)));

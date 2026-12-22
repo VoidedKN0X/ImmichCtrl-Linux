@@ -56,7 +56,6 @@ pub fn view(win: &Window) -> gtk::Widget {
     let Some(client) = win.client() else { return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast() };
     let p = crate::data::prefs::load();
     let page = adw::PreferencesPage::new();
-    page.set_margin_bottom(64);
     // TabTitle: the tab's name under the wordmark.
     let title = adw::PreferencesGroup::new();
     title.add(&gtk::Label::builder().label(crate::i18n::t("Library")).xalign(0.0).css_classes(["tab-title"]).margin_start(4).build());
@@ -132,7 +131,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text(crate::i18n::t("New album")).css_classes(["flat"]).build();
     let sort_menu = gio::Menu::new();
     for (key, name) in ALBUM_SORTS {
-        sort_menu.append(Some(name), Some(&format!("albums.sort::{key}")));
+        sort_menu.append(Some(crate::i18n::t(name)), Some(&format!("albums.sort::{key}")));
     }
     let sort = gtk::MenuButton::builder().icon_name("view-sort-descending-symbolic").tooltip_text(crate::i18n::t("Sort albums")).menu_model(&sort_menu).css_classes(["flat"]).build();
     let layout = gtk::Button::builder().icon_name(if p.album_grid { "view-list-symbolic" } else { "view-grid-symbolic" }).tooltip_text(crate::i18n::t("Grid or list")).css_classes(["flat"]).build();
@@ -151,6 +150,11 @@ pub fn view(win: &Window) -> gtk::Widget {
     let shared_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     shared.add(&shared_content);
     page.add(&shared);
+    // Room after the last album, so it scrolls clear of the tab bar (a margin under the page would
+    // cut the page off at the bar).
+    let end = adw::PreferencesGroup::new();
+    end.add(&gtk::Box::builder().height_request(48).build());
+    page.add(&end);
 
     let all: Rc<std::cell::RefCell<Vec<Album>>> = Default::default();
     let me = win.account().map(|a| a.user_id).unwrap_or_default();
@@ -277,6 +281,11 @@ fn sort_albums(list: &mut [Album], how: &str) {
     }
 }
 
+/// "12 items · Shared"
+fn count_line(a: &Album) -> String {
+    crate::i18n::f("{a0} items{a1}", &[("a0", &a.asset_count as &dyn std::fmt::Display), ("a1", &if a.shared { crate::i18n::t(" · Shared") } else { "" } as &dyn std::fmt::Display)])
+}
+
 fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {
     let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(150).css_classes(["album-cover"]).overflow(gtk::Overflow::Hidden).build();
@@ -290,7 +299,7 @@ fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {
     }
     col.append(&pic);
     col.append(&gtk::Label::builder().label(&a.album_name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build());
-    col.append(&gtk::Label::builder().label(format!("{} items{}", a.asset_count, if a.shared { " · Shared" } else { "" })).xalign(0.0).css_classes(["dim-label", "caption"]).build());
+    col.append(&gtk::Label::builder().label(count_line(&a)).ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).css_classes(["dim-label", "caption"]).build());
     let b = gtk::Button::builder().child(&col).css_classes(["flat"]).build();
     let (win, client) = (win.clone(), client.clone());
     b.connect_clicked(move |_| crate::ui::album::open(&win, client.clone(), a.id.clone(), a.album_name.clone()));
@@ -309,7 +318,7 @@ fn tile(label: &str, icon: &str) -> gtk::Button {
 fn album_row(win: &Window, client: &Client, a: Album) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(gtk::glib::markup_escape_text(&a.album_name))
-        .subtitle(crate::i18n::f("{a0} items{a1}", &[("a0", &a.asset_count as &dyn std::fmt::Display), ("a1", &if a.shared { crate::i18n::t(" · Shared") } else { "" } as &dyn std::fmt::Display)]))
+        .subtitle(count_line(&a))
         .activatable(true)
         .build();
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).width_request(56).height_request(56).css_classes(["album-thumb"]).build();

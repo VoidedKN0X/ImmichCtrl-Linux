@@ -183,8 +183,9 @@ impl Grid {
                 li.set_child(Some(&inner.build_row(&row)));
             });
         }
+        // The photos run behind the tab bar: the room under the last ones is the list's padding
+        // (style.css), which rows scroll through. A margin would cut them off at the bar.
         let list = gtk::ListView::builder().model(&gtk::NoSelection::new(Some(inner.rows.clone()))).factory(&factory).css_classes(["asset-grid"]).build();
-        list.set_margin_bottom(74);
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
 
         // The month bubble while scrolling (fast scroll).
@@ -247,7 +248,7 @@ impl Grid {
         scrolled.add_controller(zoom);
 
         let stack = gtk::Stack::new();
-        stack.add_named(&util::loading_page("Loading photos…"), Some("loading"));
+        stack.add_named(&util::loading_page(crate::i18n::t("Loading photos…")), Some("loading"));
         stack.add_named(&overlay, Some("grid"));
         stack.add_named(&adw::StatusPage::builder().icon_name("image-x-generic-symbolic").title(crate::i18n::t("Nothing here")).build(), Some("empty"));
 

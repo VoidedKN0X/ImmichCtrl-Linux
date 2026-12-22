@@ -85,7 +85,8 @@ headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
 .you-name { font-size: 18pt; font-weight: 700; letter-spacing: -0.5px; }
 
 /* ImmichCtrl */
-.asset-grid { background: var(--window-bg-color); }
+/* The last photos scroll clear of the tab bar. */
+.asset-grid { background: var(--window-bg-color); padding-bottom: 74px; }
 .asset-cell { background: var(--ctrl-raised); }
 .asset-cell.selected picture { opacity: 0.6; }
 .cell-badge { margin: 4px; padding: 1px 6px; border-radius: 999px; font-size: 0.75em; font-weight: 700; color: white; background: alpha(black, 0.55); }

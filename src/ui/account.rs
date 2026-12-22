@@ -185,7 +185,7 @@ pub fn api_keys(win: &Window, client: Client) {
             let name = adw::EntryRow::builder().title(crate::i18n::t("Name")).build();
             gg.add(&name);
             let perms = adw::PreferencesGroup::builder().title(crate::i18n::t("What it may do")).build();
-            let checks: Vec<(adw::SwitchRow, &str)> = PERMISSIONS.iter().map(|(k, t)| (adw::SwitchRow::builder().title(*t).active(*k == "all").build(), *k)).collect();
+            let checks: Vec<(adw::SwitchRow, &str)> = PERMISSIONS.iter().map(|(k, t)| (adw::SwitchRow::builder().title(crate::i18n::t(t)).active(*k == "all").build(), *k)).collect();
             for (r, _) in &checks {
                 perms.add(r);
             }

@@ -245,7 +245,7 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     time.append(&hour);
     time.append(&gtk::Label::new(Some(":")));
     time.append(&minute);
-    let save = gtk::Button::builder().label(if ids.len() > 1 { format!("Change {} items", ids.len()) } else { "Save".into() }).css_classes(["suggested-action", "pill"]).halign(gtk::Align::Center).build();
+    let save = gtk::Button::builder().label(if ids.len() > 1 { crate::i18n::f("Change {n} items", &[("n", &ids.len() as &dyn std::fmt::Display)]) } else { crate::i18n::t("Save").to_string() }).css_classes(["suggested-action", "pill"]).halign(gtk::Align::Center).build();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
     col.set_margin_start(12);
     col.set_margin_end(12);

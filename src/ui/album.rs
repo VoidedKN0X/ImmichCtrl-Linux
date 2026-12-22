@@ -53,19 +53,19 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
     }
     let menu = gio::Menu::new();
     let s1 = gio::Menu::new();
-    s1.append(Some("Add photos"), Some("album.add"));
-    s1.append(Some("Share with people"), Some("album.people"));
-    s1.append(Some("Share a link"), Some("album.link"));
-    s1.append(Some("Comments and likes"), Some("album.comments"));
+    s1.append(Some(crate::i18n::t("Add photos")), Some("album.add"));
+    s1.append(Some(crate::i18n::t("Share with people")), Some("album.people"));
+    s1.append(Some(crate::i18n::t("Share a link")), Some("album.link"));
+    s1.append(Some(crate::i18n::t("Comments and likes")), Some("album.comments"));
     menu.append_section(None, &s1);
     let s2 = gio::Menu::new();
-    s2.append(Some("Rename"), Some("album.rename"));
-    s2.append(Some("Description"), Some("album.description"));
-    s2.append(Some("Newest first or oldest first"), Some("album.order"));
-    s2.append(Some("Keep offline"), Some("album.offline"));
+    s2.append(Some(crate::i18n::t("Rename")), Some("album.rename"));
+    s2.append(Some(crate::i18n::t("Description")), Some("album.description"));
+    s2.append(Some(crate::i18n::t("Newest or oldest first")), Some("album.order"));
+    s2.append(Some(crate::i18n::t("Keep offline")), Some("album.offline"));
     menu.append_section(None, &s2);
     let s3 = gio::Menu::new();
-    s3.append(Some("Delete album"), Some("album.delete"));
+    s3.append(Some(crate::i18n::t("Delete album")), Some("album.delete"));
     menu.append_section(None, &s3);
     header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).menu_model(&menu).build());
 

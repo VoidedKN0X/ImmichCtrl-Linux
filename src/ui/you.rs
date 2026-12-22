@@ -168,7 +168,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             let (w2, a2) = (w.clone(), a.clone());
             rt::spawn_local(async move {
                 if rt::run(async move { account::save(&a).await }).await.is_ok() {
-                    w2.toast(&crate::i18n::f("Now using the {a0} address: {a1}", &[("a0", &if a2.use_local { "home" } else { "public" } as &dyn std::fmt::Display), ("a1", &shown.trim_end_matches("/api") as &dyn std::fmt::Display)]));
+                    w2.toast(&crate::i18n::f(if a2.use_local { "Now using the home address: {a1}" } else { "Now using the public address: {a1}" }, &[("a1", &shown.trim_end_matches("/api") as &dyn std::fmt::Display)]));
                     w2.set_account(a2.clone());
                     w2.signed_in(a2);
                 }

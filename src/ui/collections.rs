@@ -424,7 +424,7 @@ pub fn tags(win: &Window, client: Client) {
 // ---------- Folders (the server's folder view) ----------
 
 pub fn folders(win: &Window, client: Client, path: String) {
-    let title = if path.is_empty() { "Folders".to_string() } else { path.rsplit('/').next().unwrap_or(&path).to_string() };
+    let title = if path.is_empty() { crate::i18n::t("Folders").to_string() } else { path.rsplit('/').next().unwrap_or(&path).to_string() };
     let (w, c) = (win.clone(), client.clone());
     run(win, async move {
         let all = client.folder_paths().await?;
