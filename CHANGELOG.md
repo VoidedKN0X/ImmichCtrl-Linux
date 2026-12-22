@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.12 (2026-12-22)
+
+Scrolling through photos no longer stutters twice a second. The API keys page no longer shows keys twice after making one, a home address without http:// works, and problems with the server are told in plain words in every language.
+
 ## v1.0.11 (2026-12-22)
 
 The album menu, the photo menu, album sorting and the API key permissions now show in Dutch, French and German too. Photos run behind the tab bar instead of stopping above it.
