@@ -193,6 +193,10 @@ fn scan(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn mtime_secs(md: &std::fs::Metadata) -> i64 {
+    md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
 fn is_video(p: &Path) -> bool {
     p.extension().map(|x| VIDEO_EXT.contains(&x.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)
 }
@@ -224,25 +228,14 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
     }
     let mut db = tokio::task::spawn_blocking(load_db).await?;
     // What's new or changed since the last run.
+    let (wifi, since) = (on_wifi(), since_secs(&p.backup_since));
     let mut todo = vec![];
     for f in files {
         let Ok(md) = std::fs::metadata(&f) else { continue };
-        let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let mtime = mtime_secs(&md);
         let key = f.display().to_string();
-        if db.files.get(&key).is_some_and(|d| d.size == md.len() && d.mtime == mtime) {
+        if !wanted(db.files.get(&key), md.len(), mtime, is_video(&f), &p, wifi, since) {
             continue;
-        }
-        if is_video(&f) && p.backup_max_video_mb > 0 && md.len() > p.backup_max_video_mb * 1024 * 1024 {
-            continue;
-        }
-        if is_video(&f) && p.backup_videos_wifi_only && !on_wifi() {
-            continue;
-        }
-        if !p.backup_since.is_empty() {
-            let since = glib::DateTime::from_iso8601(&format!("{}T00:00:00Z", p.backup_since), None).map(|d| d.to_unix()).unwrap_or(0);
-            if mtime < since {
-                continue;
-            }
         }
         todo.push((f, md.len(), mtime, md.modified().unwrap_or(std::time::UNIX_EPOCH)));
     }
@@ -261,8 +254,11 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
         let check_items: Vec<(String, String)> = chunk.iter().zip(&sums).map(|((f, ..), s)| (f.display().to_string(), s.clone())).collect();
         let check = client.bulk_upload_check(&check_items).await?;
         let accepted: std::collections::HashSet<String> = check.results.iter().filter(|r| r.action == "accept").map(|r| r.id.clone()).collect();
+        // Only what the server really has (and not in its trash) counts as backed up: "Free up space"
+        // goes by this list.
+        let safe: std::collections::HashSet<String> = check.results.iter().filter(|r| r.safely_on_server()).map(|r| r.id.clone()).collect();
         // Already on the server: still goes into its folder's album.
-        for r in check.results.iter().filter(|r| r.action != "accept") {
+        for r in check.results.iter().filter(|r| r.safely_on_server()) {
             if let (Some(id), Some(folder)) = (&r.asset_id, Path::new(&r.id).parent()) {
                 synced.entry(folder.to_path_buf()).or_default().push(id.clone());
             }
@@ -273,7 +269,9 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
             if accepted.contains(&key) {
                 uploads.push((f.clone(), *size, *mtime, *modified, sum.clone()));
             } else {
-                db.files.insert(key, Done { size: *size, mtime: *mtime, checksum: sum.clone() });
+                if safe.contains(&key) {
+                    db.files.insert(key, Done { size: *size, mtime: *mtime, checksum: sum.clone() });
+                }
                 st.done += 1;
             }
         }
@@ -322,16 +320,44 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
     Ok(())
 }
 
+/// A file is uploaded in this run: new or changed since it was backed up, not a video that is too
+/// large or waits for Wi-Fi, and not older than the "since" date.
+fn wanted(done: Option<&Done>, size: u64, mtime: i64, video: bool, p: &prefs::Prefs, wifi: bool, since: i64) -> bool {
+    if done.is_some_and(|d| d.size == size && d.mtime == mtime) {
+        return false;
+    }
+    if video && p.backup_max_video_mb > 0 && size > p.backup_max_video_mb * 1024 * 1024 {
+        return false;
+    }
+    if video && p.backup_videos_wifi_only && !wifi {
+        return false;
+    }
+    mtime >= since
+}
+
+/// "Only from this day on" (yyyy-MM-dd, UTC midnight) in seconds; 0 when empty or not a date.
+fn since_secs(day: &str) -> i64 {
+    if day.is_empty() {
+        return 0;
+    }
+    glib::DateTime::from_iso8601(&format!("{day}T00:00:00Z"), None).map(|d| d.to_unix()).unwrap_or(0)
+}
+
 /// Backed-up files still on the phone (for Free up space), with their total size.
 pub fn freeable() -> (Vec<PathBuf>, u64) {
-    let db = load_db();
+    freeable_in(&load_db())
+}
+
+/// Only files that are still exactly what was backed up: same size and same change time. One that
+/// was edited since is a new file as far as the server goes, and stays.
+fn freeable_in(db: &Db) -> (Vec<PathBuf>, u64) {
     let mut size = 0;
     let files: Vec<PathBuf> = db
         .files
         .iter()
         .filter_map(|(k, d)| {
             let p = PathBuf::from(k);
-            std::fs::metadata(&p).ok().filter(|m| m.len() == d.size).map(|m| {
+            std::fs::metadata(&p).ok().filter(|m| m.len() == d.size && mtime_secs(m) == d.mtime).map(|m| {
                 size += m.len();
                 p
             })
@@ -381,4 +407,109 @@ pub fn media_in(dir: &Path) -> Vec<PathBuf> {
     v.sort();
     v.reverse();
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::models::BulkCheckResult;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("immichctrl-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn what_a_run_uploads() {
+        let mut p = prefs::Prefs::default();
+        p.backup_max_video_mb = 0;
+        p.backup_videos_wifi_only = false;
+        p.backup_since = String::new();
+        let done = Done { size: 100, mtime: 5000, checksum: "x".into() };
+        // New: yes. Backed up and unchanged: no. Changed in size or time: again.
+        assert!(wanted(None, 100, 5000, false, &p, false, 0));
+        assert!(!wanted(Some(&done), 100, 5000, false, &p, false, 0));
+        assert!(wanted(Some(&done), 101, 5000, false, &p, false, 0));
+        assert!(wanted(Some(&done), 100, 5001, false, &p, false, 0));
+        // Videos over the size limit wait; photos of any size go.
+        p.backup_max_video_mb = 1;
+        assert!(!wanted(None, 1024 * 1024 + 1, 5000, true, &p, true, 0));
+        assert!(wanted(None, 1024 * 1024, 5000, true, &p, true, 0));
+        assert!(wanted(None, 50 * 1024 * 1024, 5000, false, &p, true, 0));
+        // Videos only on Wi-Fi.
+        p.backup_max_video_mb = 0;
+        p.backup_videos_wifi_only = true;
+        assert!(!wanted(None, 10, 5000, true, &p, false, 0));
+        assert!(wanted(None, 10, 5000, true, &p, true, 0));
+        assert!(wanted(None, 10, 5000, false, &p, false, 0));
+        // "Only from this day on": the day itself counts, the evening before doesn't.
+        let since = since_secs("2026-10-11");
+        assert_eq!(since, 1_791_676_800);
+        assert!(wanted(None, 10, since, false, &p, false, since));
+        assert!(!wanted(None, 10, since - 1, false, &p, false, since));
+        assert_eq!((since_secs(""), since_secs("not a date")), (0, 0));
+    }
+
+    #[test]
+    fn only_what_the_server_has_counts_as_backed_up() {
+        let r = |action: &str, reason: Option<&str>, id: Option<&str>, trashed: bool| BulkCheckResult { id: "/p/a.jpg".into(), action: action.into(), asset_id: id.map(String::from), reason: reason.map(String::from), is_trashed: trashed };
+        assert!(r("reject", Some("duplicate"), Some("abc"), false).safely_on_server());
+        // To be uploaded: not there yet.
+        assert!(!r("accept", None, None, false).safely_on_server());
+        // Refused because the server doesn't take the format: not there at all.
+        assert!(!r("reject", Some("unsupported-format"), None, false).safely_on_server());
+        // There, but in the server's trash: it will be gone.
+        assert!(!r("reject", Some("duplicate"), Some("abc"), true).safely_on_server());
+        assert!(!r("reject", Some("duplicate"), None, false).safely_on_server());
+        assert!(!r("reject", None, Some("abc"), false).safely_on_server());
+        // As the server sends it.
+        let v: crate::api::models::BulkCheck = serde_json::from_str(r#"{"results":[{"id":"/p/a.jpg","action":"reject","reason":"duplicate","assetId":"abc","isTrashed":true},{"id":"/p/b.jpg","action":"reject","reason":"duplicate","assetId":"abd"}]}"#).unwrap();
+        assert_eq!(v.results.iter().map(|x| x.safely_on_server()).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn free_up_space_takes_only_untouched_backed_up_files() {
+        let d = dir("free");
+        let file = |name: &str, bytes: &[u8]| {
+            let p = d.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let m = std::fs::metadata(&p).unwrap();
+            (p.display().to_string(), m.len(), mtime_secs(&m))
+        };
+        let (same, s1, t1) = file("same.jpg", b"0123456789");
+        let (resized, s2, t2) = file("resized.jpg", b"01234");
+        let (touched, s3, t3) = file("touched.jpg", b"abcdef");
+        let (never, ..) = file("never.jpg", b"zzz");
+        let mut db = Db::default();
+        db.files.insert(same.clone(), Done { size: s1, mtime: t1, checksum: String::new() });
+        // Backed up when it was larger, and edited (same size) after its backup.
+        db.files.insert(resized, Done { size: s2 + 7, mtime: t2, checksum: String::new() });
+        db.files.insert(touched, Done { size: s3, mtime: t3 - 60, checksum: String::new() });
+        db.files.insert(d.join("gone.jpg").display().to_string(), Done { size: 4, mtime: 1, checksum: String::new() });
+        let (files, size) = freeable_in(&db);
+        assert_eq!(files, [PathBuf::from(&same)]);
+        assert_eq!(size, 10);
+        assert!(!files.contains(&PathBuf::from(never)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn scanning_folders() {
+        let d = dir("scan");
+        std::fs::create_dir_all(d.join("Trip/.thumbnails")).unwrap();
+        for f in ["a.JPG", "b.heic", "clip.MP4", "notes.txt", ".hidden.jpg", "Trip/c.png", "Trip/.thumbnails/t.jpg", "noext"] {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        let mut out = vec![];
+        scan(&d, &mut out);
+        let mut names: Vec<String> = out.iter().map(|p| p.strip_prefix(&d).unwrap().display().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["Trip/c.png", "a.JPG", "b.heic", "clip.MP4"]);
+        assert!(is_video(Path::new("x/clip.MP4")) && !is_video(Path::new("x/a.JPG")));
+        scan(&d.join("missing"), &mut out);
+        assert_eq!(out.len(), 4);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

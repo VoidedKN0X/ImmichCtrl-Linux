@@ -41,13 +41,14 @@ people (editors and viewers), comments and likes.
 place, camera, dates, type, favourites, archived and not in any album.
 
 **Backup**: the folders you choose, no duplicates, 1 to 4 at once, Wi-Fi only, charging only,
-videos only on Wi-Fi, skip large videos, only since a date, album sync, free up space, also with
+videos only on Wi-Fi, skip large videos, only since a date, album sync, free up space (only files
+the server confirmed it has, outside its trash, and that haven't changed since), also with
 the window closed and after a restart; open or share photos with ImmichCtrl to upload them (turn
 on Settings → Sharing → Show in “Open with” first, so the phone doesn't pick ImmichCtrl for
 every photo by itself).
 
 **Privacy and control**: app lock (PIN and fingerprint through fprintd, lock-again timer),
-read-only mode, show maps switch, home network address, custom headers and client certificates,
+read-only mode, show maps switch (off until you turn it on: map tiles come from OpenStreetMap), home network address, custom headers and client certificates,
 sign in with email and password, OAuth or an API key.
 
 **Everything else**: several servers and accounts, profile picture and password, signed-in

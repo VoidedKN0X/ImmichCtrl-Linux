@@ -114,7 +114,7 @@ impl Default for Prefs {
             app_lock_fingerprint: false,
             locked_folder_fingerprint: false,
             reduce_transparency: false,
-            show_maps: true,
+            show_maps: false,
             open_with: false,
             admin_alerts: true,
             admin_disk_percent: 90,

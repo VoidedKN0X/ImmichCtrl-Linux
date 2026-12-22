@@ -139,7 +139,11 @@ impl Window {
     }
     pub fn toast(&self, t: &str) {
         self.lift_toasts();
-        self.0.toasts.add_toast(adw::Toast::builder().title(t).use_markup(false).build());
+        // A long text wraps instead of being cut off at the edge of the message.
+        let toast = adw::Toast::new("");
+        let label = gtk::Label::builder().label(t).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(34).justify(gtk::Justification::Center).build();
+        toast.set_custom_title(Some(&label));
+        self.0.toasts.add_toast(toast);
     }
     pub fn account(&self) -> Option<Account> {
         self.0.account.borrow().clone()

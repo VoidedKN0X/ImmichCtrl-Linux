@@ -268,6 +268,16 @@ pub struct BulkCheckResult {
     pub action: String,
     pub asset_id: Option<String>,
     pub reason: Option<String>,
+    /// The server's copy is in its trash (and will be deleted from there).
+    pub is_trashed: bool,
+}
+
+impl BulkCheckResult {
+    /// The server says it has this very file, and not in its trash: only then is the phone's copy
+    /// "backed up". A file it refuses for another reason (a format it doesn't take) is not.
+    pub fn safely_on_server(&self) -> bool {
+        self.action != "accept" && self.reason.as_deref() == Some("duplicate") && self.asset_id.as_deref().is_some_and(|i| !i.is_empty()) && !self.is_trashed
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
