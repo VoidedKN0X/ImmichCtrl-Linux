@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.11 (2026-12-22)
+
+The album menu, the photo menu, album sorting and the API key permissions now show in Dutch, French and German too. Photos run behind the tab bar instead of stopping above it.
+
 ## v1.0.10 (2026-12-22)
 
 Messages about a failed connection or a file that cannot be read or written no longer show the system's own text such as "Connection refused (os error 111)": they say what happened in plain words, in English, Dutch, French and German.
