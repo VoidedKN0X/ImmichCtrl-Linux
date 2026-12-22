@@ -2,6 +2,15 @@
 //   cargo test --test signin -- --ignored --nocapture
 #[path = "../src/api/mod.rs"]
 mod api;
+// What api needs from the app around it: the plain words for system errors, in English here.
+#[allow(dead_code)]
+#[path = "../src/plain.rs"]
+mod plain;
+mod i18n {
+    pub fn t(s: &'static str) -> &'static str {
+        s
+    }
+}
 
 async fn demo() -> api::Client {
     let base = api::discover("demo.immich.app", &Default::default()).await.unwrap();

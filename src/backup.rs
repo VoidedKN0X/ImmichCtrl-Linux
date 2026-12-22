@@ -149,7 +149,7 @@ pub fn run_now(win: &Window) {
         let mut last = Status::default();
         last.last_run = glib::DateTime::now_local().ok().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string());
         if let Err(e) = result {
-            last.error = Some(format!("{e:#}"));
+            last.error = Some(crate::plain::cause(&format!("{e:#}")));
         }
         let _ = tx.send(last).await;
     });
@@ -296,7 +296,7 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
                     }
                     db.files.insert(f.display().to_string(), Done { size, mtime, checksum: sum });
                 }
-                Err(e) => st.error = Some(format!("{}: {e:#}", st.current)),
+                Err(e) => st.error = Some(format!("{}: {}", st.current, crate::plain::cause(&format!("{e:#}")))),
             }
             let _ = tx.send(st.clone()).await;
         }

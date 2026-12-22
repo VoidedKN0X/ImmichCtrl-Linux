@@ -47,7 +47,7 @@ pub fn humanize(err: &anyhow::Error) -> String {
     } else if l.contains("certificate") {
         crate::i18n::t("The server's certificate isn't trusted.").into()
     } else {
-        t
+        crate::plain::cause(&t)
     }
 }
 

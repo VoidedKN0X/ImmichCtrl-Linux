@@ -206,7 +206,7 @@ pub async fn discover(input: &str, conn: &Connection) -> Result<String> {
     let s = if explicit { raw.clone() } else { format!("https://{raw}") };
     match discover_at(&s, conn).await {
         Ok(base) => Ok(base),
-        Err(e) if !explicit => Err(HttpFallbackNeeded { http_address: format!("http://{raw}"), reason: format!("{e:#}") }.into()),
+        Err(e) if !explicit => Err(HttpFallbackNeeded { http_address: format!("http://{raw}"), reason: crate::plain::cause(&format!("{e:#}")) }.into()),
         Err(e) => Err(e),
     }
 }
@@ -240,11 +240,7 @@ async fn discover_at(s: &str, conn: &Connection) -> Result<String> {
 }
 
 fn root_cause(e: &dyn std::error::Error) -> String {
-    let mut cur: &dyn std::error::Error = e;
-    while let Some(next) = cur.source() {
-        cur = next;
-    }
-    cur.to_string()
+    crate::plain::error(e)
 }
 
 async fn ping(http: &reqwest::Client, api: &str) -> bool {

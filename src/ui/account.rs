@@ -317,7 +317,7 @@ pub fn export_settings(win: &Window) {
                 let json = serde_json::to_vec_pretty(&shareable(&prefs::load())).unwrap_or_default();
                 match std::fs::write(&path, json) {
                     Ok(()) => w.toast(crate::i18n::t("Settings saved")),
-                    Err(e) => w.toast(&e.to_string()),
+                    Err(e) => w.toast(&crate::plain::error(&e)),
                 }
             }
         }

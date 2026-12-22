@@ -15,6 +15,7 @@ macro_rules! hook {
 }
 
 #[allow(dead_code)] // the Immich API client: the whole surface, not only what the screens use yet
+mod plain;
 mod api;
 mod backup;
 mod i18n;
