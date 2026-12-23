@@ -59,6 +59,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.14" date="2026-12-23">
+      <description>
+        <p>Unlocking with your fingerprint now says to touch the sensor and tells you when the finger wasn't recognised. You can always enter your PIN meanwhile. The locked folder says it too.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.14</url>
+    </release>
     <release version="1.0.13" date="2026-12-23">
       <description>
         <p>ImmichCtrl opens faster and uses far less memory, data and battery: it only fetches the thumbnails near what you see. The buttons in the photo viewer are readable in the light theme, and the People page is tidy again.</p>
