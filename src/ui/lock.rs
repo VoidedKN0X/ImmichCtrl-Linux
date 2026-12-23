@@ -56,6 +56,46 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
     d.present(Some(win.widget()));
 }
 
+/// A question with one destructive answer.
+fn ask(win: &Window, title: &str, body: &str, yes: &str, then: impl Fn() + 'static) {
+    let d = adw::AlertDialog::new(Some(title), Some(body));
+    d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", yes)]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
+    d.set_default_response(Some("cancel"));
+    d.set_close_response("cancel");
+    d.connect_response(None, move |_, r| {
+        if r == "ok" {
+            then();
+        }
+    });
+    d.present(Some(win.widget()));
+}
+
+/// "Forgot PIN?": asked twice, then the phone's own password (its polkit prompt), and everything goes.
+fn forgot_pin(win: &Window) {
+    let w = win.clone();
+    ask(win, crate::i18n::t("Forgot your PIN?"), crate::i18n::t("The PIN can't be recovered. The app lock can only go together with everything it protects. On this phone, ImmichCtrl erases:\n\n• every account on this phone\n• its offline albums and cached photos\n• the backup history\n• ImmichCtrl's other settings\n\nYour photos on the Immich server and on this phone stay. ImmichCtrl signs out on the server too when it can be reached; otherwise this phone stays in Immich's list of authorized devices until you remove it there. ImmichCtrl then starts again, as if it was just installed. You'll confirm with your phone's password first."), crate::i18n::t("Continue"), move || {
+        let w2 = w.clone();
+        ask(&w, crate::i18n::t("Erase it for good?"), crate::i18n::t("This can't be undone. ImmichCtrl starts again, as if it was just installed."), crate::i18n::t("Erase everything"), move || {
+            let w3 = w2.clone();
+            rt::spawn_local(async move {
+                if !crate::data::guard::phone_password().await {
+                    w3.toast(crate::i18n::t("Couldn't show the screen lock prompt"));
+                    return;
+                }
+                if crate::data::reset::note() {
+                    // (A server that doesn't answer takes a few seconds.)
+                    w3.toast(crate::i18n::t("Erasing…"));
+                    rt::run(crate::data::account::sign_out_everywhere()).await;
+                }
+                // Everything is deleted at the next start, which is now.
+                crate::data::reset::start();
+                w3.toast(crate::i18n::t("Something went wrong"));
+            });
+        });
+    });
+}
+
 /// The lock screen over the whole window, until the PIN or a fingerprint unlocks it.
 pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     let entry = pin_entry();
@@ -147,36 +187,15 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             });
         });
     }
-    // "Forgot PIN?": the lock comes off after the phone's own password (its polkit prompt). Your
-    // sign-in and photos stay: the app PIN only covers the window.
+    // "Forgot PIN?": everything ImmichCtrl keeps goes, then the lock (reset.rs).
     let forgot = gtk::Button::builder().label(crate::i18n::t("Forgot PIN?")).css_classes(["flat"]).build();
     col.append(&forgot);
     {
-        let (w, unlock) = (win.clone(), unlock.clone());
-        forgot.connect_clicked(move |_| {
-            let d = adw::AlertDialog::new(Some(crate::i18n::t("Forgot your PIN?")), Some(crate::i18n::t("The PIN can't be recovered. ImmichCtrl will turn the app lock off after you confirm with your phone's password. Your sign-in and your photos stay as they are.")));
-            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Turn off the app lock"))]);
-            d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
-            let (w2, unlock) = (w.clone(), unlock.clone());
-            d.connect_response(None, move |_, r| {
-                if r != "ok" {
-                    return;
-                }
-                let (w3, unlock) = (w2.clone(), unlock.clone());
-                rt::spawn_local(async move {
-                    if !crate::data::guard::phone_password().await {
-                        w3.toast(crate::i18n::t("Couldn't show the screen lock prompt"));
-                        return;
-                    }
-                    if !gtk::gio::spawn_blocking(crate::data::reset::run).await.unwrap_or(false) {
-                        w3.toast(crate::i18n::t("Couldn't turn the app lock off. Try again."));
-                        return;
-                    }
-                    unlock();
-                });
-            });
-            d.present(Some(w.widget()));
-        });
+        let w = win.clone();
+        forgot.connect_clicked(move |_| forgot_pin(&w));
+    }
+    if crate::data::reset::failed() {
+        win.toast(crate::i18n::t("Couldn't delete everything, so the app lock stays on. Try again."));
     }
     let pin_field = entry.clone();
     finger.connect_clicked(move |b| {

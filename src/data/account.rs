@@ -112,6 +112,19 @@ pub async fn save(a: &Account) -> Result<()> {
     Ok(())
 }
 
+/// "Forgot PIN?": tells the servers that this phone's sign-ins end, for as long as that takes them (not
+/// the API keys: those stay yours).
+pub async fn sign_out_everywhere() {
+    let work = async {
+        for a in all().await.unwrap_or_default().iter().filter(|a| a.auth == AuthType::Bearer) {
+            if let Ok(c) = a.client() {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), c.logout()).await;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(15), work).await;
+}
+
 /// Removes one account (sign out); the others stay.
 pub async fn remove(a: &Account) -> Result<()> {
     let kr = keyring().await?;

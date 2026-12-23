@@ -446,7 +446,6 @@
 "Text in photo": "Tekst in foto",
 "Text in this photo": "Tekst in deze foto",
 "That isn't an ImmichCtrl settings file": "Dat is geen instellingenbestand van ImmichCtrl",
-"The PIN can't be recovered. ImmichCtrl will turn the app lock off after you confirm with your phone's password. Your sign-in and your photos stay as they are.": "De pincode kan niet hersteld worden. ImmichCtrl zet de app-vergrendeling uit nadat je bevestigt met het wachtwoord van je telefoon. Je aanmelding en je foto's blijven zoals ze zijn.",
 "The PINs didn't match. Start again.": "De pincodes kwamen niet overeen. Begin opnieuw.",
 "The address you open Immich at, like photos.example.com or http://192.168.0.10:2283": "Het adres waarop je Immich opent, zoals photos.example.com of http://192.168.0.10:2283",
 "The end must come after the start": "Het einde moet na het begin komen",
@@ -472,7 +471,6 @@
 "Trash emptied": "Prullenbak geleegd",
 "Trim video": "Video inkorten",
 "Trimming…": "Inkorten…",
-"Turn off the app lock": "App-vergrendeling uitzetten",
 "Type latitude, longitude": "Typ breedtegraad, lengtegraad",
 "Undo all edits": "Alle bewerkingen ongedaan maken",
 "Unknown device": "Onbekend toestel",
@@ -598,8 +596,15 @@
 "The video couldn't be read": "De video kon niet gelezen worden",
 "The video couldn't be trimmed": "De video kon niet ingekort worden",
 "The photos couldn't be loaded": "De foto's konden niet geladen worden",
-"Couldn't turn the app lock off. Try again.": "Kon de app-vergrendeling niet uitzetten. Probeer het opnieuw.",
 "Touch the fingerprint sensor, or enter your PIN": "Raak de vingerafdruksensor aan of voer je pincode in",
 "Fingerprint not recognised. Try again, or enter your PIN.": "Vingerafdruk niet herkend. Probeer het opnieuw of voer je pincode in.",
-"Touch the fingerprint sensor to open the locked folder": "Raak de vingerafdruksensor aan om de vergrendelde map te openen"
+"Touch the fingerprint sensor to open the locked folder": "Raak de vingerafdruksensor aan om de vergrendelde map te openen",
+"The PIN can't be recovered. The app lock can only go together with everything it protects. On this phone, ImmichCtrl erases:\n\n• every account on this phone\n• its offline albums and cached photos\n• the backup history\n• ImmichCtrl's other settings\n\nYour photos on the Immich server and on this phone stay. ImmichCtrl signs out on the server too when it can be reached; otherwise this phone stays in Immich's list of authorized devices until you remove it there. ImmichCtrl then starts again, as if it was just installed. You'll confirm with your phone's password first.": "De pincode kan niet worden hersteld. De app-vergrendeling kan alleen weg samen met alles wat ze beschermt. Op deze telefoon wist ImmichCtrl:\n\n• elk account op deze telefoon\n• de offline albums en foto's in de cache\n• de back-upgeschiedenis\n• de andere instellingen van ImmichCtrl\n\nJe foto's op de Immich-server en op deze telefoon blijven. ImmichCtrl meldt zich ook af bij de server als die bereikbaar is; anders blijft deze telefoon in de lijst met geautoriseerde apparaten van Immich staan tot je hem daar verwijdert. Daarna start ImmichCtrl opnieuw, alsof het net geïnstalleerd is. Je bevestigt eerst met het wachtwoord van je telefoon.",
+"This can't be undone. ImmichCtrl starts again, as if it was just installed.": "Dit kan niet ongedaan gemaakt worden. ImmichCtrl start opnieuw, alsof het net geïnstalleerd is.",
+"Erase it for good?": "Definitief wissen?",
+"Erase everything": "Alles wissen",
+"Continue": "Doorgaan",
+"Couldn't delete everything, so the app lock stays on. Try again.": "Kon niet alles verwijderen, dus de app-vergrendeling blijft aan. Probeer het opnieuw.",
+"Something went wrong": "Er ging iets mis",
+"Erasing…": "Wissen…"
 }
