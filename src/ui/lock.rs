@@ -137,23 +137,33 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
         })
     };
     show_wait();
-    {
-        let (sw, page) = (show_wait.clone(), page.downgrade());
-        gtk::glib::timeout_add_seconds_local(1, move || {
-            let Some(page) = page.upgrade() else { return gtk::glib::ControlFlow::Break };
-            // The page is gone once the app is unlocked.
-            if page.parent().is_none() {
-                return gtk::glib::ControlFlow::Break;
+    // Counted down once a second, only while a wait runs and the page is on screen: a locked app that
+    // is left alone doesn't wake the phone.
+    let watch: std::rc::Rc<dyn Fn()> = {
+        let (sw, page, running) = (show_wait.clone(), page.downgrade(), std::rc::Rc::new(std::cell::Cell::new(false)));
+        std::rc::Rc::new(move || {
+            sw();
+            if lock::lockout_remaining() <= 0 || running.replace(true) {
+                return;
             }
-            if page.is_mapped() {
+            let (sw, page, running) = (sw.clone(), page.clone(), running.clone());
+            gtk::glib::timeout_add_seconds_local(1, move || {
                 sw();
-            }
-            gtk::glib::ControlFlow::Continue
-        });
+                if lock::lockout_remaining() > 0 && page.upgrade().is_some_and(|p| p.is_mapped()) {
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                running.set(false);
+                gtk::glib::ControlFlow::Break
+            });
+        })
+    };
+    {
+        let watch = watch.clone();
+        page.connect_map(move |_| watch());
     }
     {
         let unlock = unlock.clone();
-        let (w, sw) = (win.clone(), show_wait.clone());
+        let (w, sw) = (win.clone(), watch.clone());
         entry.connect_activate(move |e| {
             let pin = e.text().to_string();
             if pin.is_empty() || !e.is_sensitive() {
