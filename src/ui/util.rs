@@ -86,8 +86,10 @@ pub fn date_label(iso: &str) -> String {
         .unwrap_or_else(|| iso.to_string())
 }
 
+/// "1.2 MB", with the language's decimal comma (musl has no locale numbers of its own).
 pub fn bytes(n: i64) -> String {
-    glib::format_size(n.max(0) as u64).to_string()
+    let s = glib::format_size(n.max(0) as u64);
+    if crate::i18n::language() == "en" { s.to_string() } else { s.replace('.', ",") }
 }
 
 pub fn toolbar_page(title: &str, header: &adw::HeaderBar, child: &impl IsA<gtk::Widget>) -> adw::NavigationPage {

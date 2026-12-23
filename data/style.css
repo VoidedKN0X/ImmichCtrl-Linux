@@ -97,11 +97,12 @@ headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
 .memory-card { border-radius: 22px; background: var(--ctrl-raised); }
 .memory-label { margin: 8px; font-weight: 700; color: white; text-shadow: 0 1px 3px alpha(black, 0.8); }
 .viewer { background: black; }
-/* The viewer's floating action island: the bar tone, as the tab bar. */
+/* The viewer's floating action island. It lies on black in both themes, so it is always the dark bar:
+   the light one was grey with dark grey icons. */
 .ctrl-island {
   margin-bottom: 18px; padding: 4px 8px; border-radius: 999px;
-  background: var(--ctrl-bar);
-  border: 1px solid var(--ctrl-bar-edge);
+  background: rgba(38, 36, 44, 0.85); color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 /* Library tiles (TileView): fully round, the card tone, the icon in the accent tone, 52 tall. */
 .ctrl-tile { padding: 12px 14px; border-radius: 999px; background: var(--card-bg-color); font-weight: 500; box-shadow: none; }

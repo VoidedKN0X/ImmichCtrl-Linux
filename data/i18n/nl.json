@@ -597,5 +597,6 @@
 "The keyring isn't available, so your sign-in can't be saved": "De sleutelbos is niet beschikbaar, dus je aanmelding kan niet bewaard worden",
 "The video couldn't be read": "De video kon niet gelezen worden",
 "The video couldn't be trimmed": "De video kon niet ingekort worden",
-"The photos couldn't be loaded": "De foto's konden niet geladen worden"
+"The photos couldn't be loaded": "De foto's konden niet geladen worden",
+"Couldn't turn the app lock off. Try again.": "Kon de app-vergrendeling niet uitzetten. Probeer het opnieuw."
 }

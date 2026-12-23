@@ -243,6 +243,7 @@ pub fn check_pin(pin: &str) -> PinResult {
         let _ = store(pin);
     }
     save_mark(&s);
+    super::reset::cancel();
     if pin.len() < MIN_PIN { PinResult::OkShort } else { PinResult::Ok }
 }
 

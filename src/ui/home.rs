@@ -198,6 +198,26 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             "backup" => w.push(&crate::ui::backup_page::page(&w)),
             "toast" if crate::test_mode() => w.toast("A message that is long enough to wrap over two lines"),
             "egg" if crate::test_mode() => crate::ui::egg::confetti(&w, crate::i18n::t("One year ago today 🎉")),
+            #[cfg(feature = "testhooks")]
+            p if crate::test_mode() && p != "you" => {
+                let Some(c) = w.client() else { return };
+                let assets = || (1..13).map(|i| crate::api::models::Asset::remote(format!("2026-10-{i:03}"), true)).collect::<Vec<_>>();
+                match p {
+                    "viewer" => crate::ui::viewer::open(&w, c, assets(), 5, false),
+                    "slideshow" => crate::ui::viewer_extra::slideshow(&w, c, assets(), 3),
+                    "album" => crate::ui::album::open(&w, c, "a2".into(), "A long album name that has to wrap".into()),
+                    "people" => crate::ui::collections::people(&w, c),
+                    "places" => crate::ui::collections::places(&w, c),
+                    "videos" => crate::ui::collections::videos(&w, c),
+                    "tags" => crate::ui::collections::tags(&w, c),
+                    "folders" => crate::ui::collections::folders(&w, c, String::new()),
+                    "duplicates" => crate::ui::collections::duplicates(&w, c),
+                    "shared-links" => crate::ui::collections::shared_links(&w, c),
+                    "devices" => crate::ui::account::devices(&w, c),
+                    "accounts" => crate::ui::account::accounts(&w),
+                    _ => {}
+                }
+            }
             _ => w.push(&you::page(&w)),
         });
     }

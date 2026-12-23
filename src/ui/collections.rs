@@ -58,7 +58,7 @@ fn thumb(client: &Client, id: &str, size: i32) -> gtk::Picture {
 // ---------- People: name, hide and merge, one at a time or several ----------
 
 pub fn people(win: &Window, client: Client) {
-    let flow = gtk::FlowBox::builder().max_children_per_line(6).min_children_per_line(3).selection_mode(gtk::SelectionMode::None).homogeneous(true).margin_start(12).margin_end(12).margin_top(6).margin_bottom(12).build();
+    let flow = gtk::FlowBox::builder().max_children_per_line(6).min_children_per_line(3).selection_mode(gtk::SelectionMode::None).homogeneous(true).valign(gtk::Align::Start).margin_start(12).margin_end(12).margin_top(6).margin_bottom(12).build();
     let header = crate::ui::util::back_bar();
     let select = gtk::ToggleButton::builder().icon_name("selection-mode-symbolic").tooltip_text(crate::i18n::t("Select")).build();
     let hide = gtk::Button::builder().icon_name("view-conceal-symbolic").tooltip_text(crate::i18n::t("Hide")).visible(false).build();
@@ -217,6 +217,9 @@ pub fn places(win: &Window, client: Client) {
     let (w, c) = (win.clone(), client.clone());
     run(win, async move { client.get::<Vec<serde_json::Value>>("/search/explore", &[]).await }, move |explore| {
         let cities = explore.iter().find(|e| e["fieldName"] == "exifInfo.city").and_then(|e| e["items"].as_array().cloned()).unwrap_or_default();
+        if cities.is_empty() {
+            g.set_description(Some(crate::i18n::t("Nothing here")));
+        }
         for item in cities {
             let city = item["value"].as_str().unwrap_or_default().to_string();
             let asset = item["data"]["id"].as_str().unwrap_or_default().to_string();

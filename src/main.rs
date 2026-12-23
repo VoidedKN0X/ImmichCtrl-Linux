@@ -111,6 +111,10 @@ fn main() -> gtk::glib::ExitCode {
             let _ = data::guard::private_dir(&dir);
         }
     }
+    // "Forgot PIN?" that was cut off is finished before anything shows.
+    if data::reset::pending() {
+        data::reset::run();
+    }
     // The app lock's state in the keyring and in the app's files are brought in line, off the start
     // path (it asks the keyring). A lock that was taken off by deleting a file comes back on.
     std::thread::spawn(|| {

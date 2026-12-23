@@ -4,5 +4,6 @@ pub mod guard;
 pub mod lock;
 pub mod offline;
 pub mod prefs;
+pub mod reset;
 pub mod thumbs;
 pub mod openwith;

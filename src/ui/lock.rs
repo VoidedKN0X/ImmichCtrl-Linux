@@ -164,11 +164,10 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                         w3.toast(crate::i18n::t("Couldn't show the screen lock prompt"));
                         return;
                     }
-                    let _ = gtk::gio::spawn_blocking(lock::clear_pin).await;
-                    let mut p = crate::data::prefs::load();
-                    p.app_lock = false;
-                    p.app_lock_fingerprint = false;
-                    crate::data::prefs::save(&p);
+                    if !gtk::gio::spawn_blocking(crate::data::reset::run).await.unwrap_or(false) {
+                        w3.toast(crate::i18n::t("Couldn't turn the app lock off. Try again."));
+                        return;
+                    }
                     unlock();
                 });
             });

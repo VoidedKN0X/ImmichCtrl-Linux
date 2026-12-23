@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
+use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::api::Client;
@@ -26,10 +27,60 @@ impl Size {
     }
 }
 
-const MEMORY_ITEMS: usize = 600;
+impl Size {
+    /// What may stay decoded in memory, in bytes: about five screens of thumbnails, and the last few
+    /// previews (6 MB each). What is on screen stays anyway, the rest is on disk. A limit in pictures
+    /// let the viewer's previews pile up to gigabytes.
+    fn budget(self) -> usize {
+        match self {
+            Size::Thumb => 64 << 20,
+            Size::Preview => 32 << 20,
+        }
+    }
+}
+
+/// Pictures in memory, the least recently used first out when `bytes` goes over the budget.
+struct Recent<T> {
+    items: HashMap<String, (T, usize)>,
+    order: VecDeque<String>,
+    bytes: usize,
+}
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self { items: HashMap::new(), order: VecDeque::new(), bytes: 0 }
+    }
+}
+
+impl<T: Clone> Recent<T> {
+    fn get(&mut self, id: &str) -> Option<T> {
+        let t = self.items.get(id)?.0.clone();
+        if let Some(i) = self.order.iter().rposition(|x| x == id) {
+            if let Some(k) = self.order.remove(i) {
+                self.order.push_back(k);
+            }
+        }
+        Some(t)
+    }
+
+    fn put(&mut self, id: &str, t: T, size: usize, budget: usize) {
+        if let Some((_, old)) = self.items.insert(id.to_string(), (t, size)) {
+            self.bytes -= old;
+            self.order.retain(|x| x != id);
+        }
+        self.order.push_back(id.to_string());
+        self.bytes += size;
+        while self.bytes > budget && self.order.len() > 1 {
+            let Some(old) = self.order.pop_front() else { break };
+            if let Some((_, n)) = self.items.remove(&old) {
+                self.bytes -= n;
+            }
+        }
+    }
+}
 
 thread_local! {
-    static MEM: RefCell<(HashMap<(String, Size), gdk::Texture>, VecDeque<(String, Size)>)> = RefCell::new((HashMap::new(), VecDeque::new()));
+    static MEM: RefCell<HashMap<Size, Recent<gdk::Texture>>> = RefCell::new(HashMap::new());
     static PENDING: RefCell<HashMap<(String, Size), Vec<Box<dyn FnOnce(Option<gdk::Texture>)>>>> = RefCell::new(HashMap::new());
 }
 
@@ -38,22 +89,12 @@ fn disk_path(id: &str, size: Size) -> PathBuf {
 }
 
 pub fn cached(id: &str, size: Size) -> Option<gdk::Texture> {
-    MEM.with(|m| m.borrow().0.get(&(id.to_string(), size)).cloned())
+    MEM.with(|m| m.borrow_mut().entry(size).or_default().get(id))
 }
 
 fn remember(id: &str, size: Size, tex: &gdk::Texture) {
-    MEM.with(|m| {
-        let mut m = m.borrow_mut();
-        let key = (id.to_string(), size);
-        if m.0.insert(key.clone(), tex.clone()).is_none() {
-            m.1.push_back(key);
-        }
-        while m.1.len() > MEMORY_ITEMS {
-            if let Some(old) = m.1.pop_front() {
-                m.0.remove(&old);
-            }
-        }
-    });
+    let bytes = tex.width() as usize * tex.height() as usize * 4;
+    MEM.with(|m| m.borrow_mut().entry(size).or_default().put(id, tex.clone(), bytes, size.budget()));
 }
 
 /// Decodes image bytes (WebP, JPEG, PNG) into a texture. Runs off the main thread.
@@ -113,4 +154,28 @@ pub fn load(client: &Client, id: &str, size: Size, done: impl FnOnce(Option<gdk:
     });
 }
 
-use gtk::prelude::*;
+
+#[cfg(test)]
+mod tests {
+    use super::Recent;
+
+    #[test]
+    fn memory_stays_within_the_budget() {
+        let mut r = Recent::default();
+        for i in 0..10 {
+            r.put(&i.to_string(), i, 10, 35);
+        }
+        assert_eq!((r.bytes, r.items.len(), r.order.len()), (30, 3, 3));
+        // Used again: stays, the next one goes.
+        assert_eq!(r.get("7"), Some(7));
+        r.put("x", 99, 10, 35);
+        assert_eq!((r.get("7"), r.get("8"), r.get("x")), (Some(7), None, Some(99)));
+        // The same picture again counts once; one over the budget by itself is kept until the next.
+        r.put("x", 98, 10, 35);
+        assert_eq!(r.bytes, 30);
+        r.put("big", 1, 100, 35);
+        assert_eq!((r.bytes, r.items.len()), (100, 1));
+        r.put("y", 2, 10, 35);
+        assert_eq!((r.bytes, r.items.len()), (10, 1));
+    }
+}

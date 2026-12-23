@@ -80,6 +80,34 @@ struct Inner {
     on_selection: RefCell<Option<Box<dyn Fn(usize)>>>,
     on_selection_extra: RefCell<Vec<Box<dyn Fn(usize)>>>,
     trash_view: bool,
+    /// The rows GTK has built (about 200, far more than fit the screen) and their pictures.
+    built: RefCell<Vec<BuiltRow>>,
+    viewport: glib::WeakRef<gtk::ScrolledWindow>,
+    /// A [Inner::show_near] is on its way.
+    near_soon: Cell<bool>,
+    /// The months were thrown away ([Grid::reload]): the rows are built again even when the counts are the same.
+    changed: Cell<bool>,
+}
+
+/// A row of photos GTK has built. Its pictures are fetched and held only near the visible part.
+struct BuiltRow {
+    line: glib::WeakRef<gtk::Box>,
+    pics: Vec<(glib::WeakRef<gtk::Picture>, Asset)>,
+    on: Rc<Cell<bool>>,
+    /// A picture couldn't be fetched: tried again with the check once a minute.
+    failed: Rc<Cell<bool>>,
+}
+
+/// What a row does with its pictures when it lies from `top` to `bottom` in a viewport `page` high:
+/// Some(true) fetch and show, Some(false) let go, None leave as it is.
+fn near(top: f32, bottom: f32, page: f32) -> Option<bool> {
+    if bottom > -page && top < 2.0 * page {
+        Some(true)
+    } else if bottom < -2.0 * page || top > 3.0 * page {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn month_label(key: &str) -> String {
@@ -171,6 +199,10 @@ impl Grid {
             on_selection: RefCell::new(None),
             on_selection_extra: RefCell::new(vec![]),
             trash_view,
+            built: RefCell::new(vec![]),
+            viewport: glib::WeakRef::new(),
+            near_soon: Cell::new(false),
+            changed: Cell::new(false),
         });
 
         let factory = gtk::SignalListItemFactory::new();
@@ -191,6 +223,18 @@ impl Grid {
         // (style.css), which rows scroll through. A margin would cut them off at the bar.
         let list = gtk::ListView::builder().model(&gtk::NoSelection::new(Some(inner.rows.clone()))).factory(&factory).css_classes(["asset-grid"]).build();
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+
+        inner.viewport.set(Some(&scrolled));
+        {
+            let weak = Rc::downgrade(&inner);
+            let soon = move |_: &gtk::Adjustment| {
+                if let Some(i) = weak.upgrade() {
+                    i.near_later();
+                }
+            };
+            scrolled.vadjustment().connect_value_changed(soon.clone());
+            scrolled.vadjustment().connect_changed(soon);
+        }
 
         // The month bubble while scrolling (fast scroll).
         let bubble = gtk::Label::builder().css_classes(["scroll-bubble"]).halign(gtk::Align::End).valign(gtk::Align::Start).visible(false).build();
@@ -319,6 +363,7 @@ impl Grid {
         for b in self.inner.buckets.borrow_mut().iter_mut() {
             b.assets = None;
         }
+        self.inner.changed.set(true);
         self.inner.refresh(stack);
     }
 
@@ -404,6 +449,21 @@ impl Inner {
             map.entry(key.clone()).or_insert_with(|| Bucket { label: month_label(&key), key: key.clone(), server_count: 0, local: vec![], assets: None, loading: false }).local.push(a);
         }
         let mut list: Vec<Bucket> = map.into_values().rev().collect();
+        // Nothing changed (the check once a minute): the rows stay as they are.
+        let same = {
+            let now = self.buckets.borrow();
+            !self.changed.replace(false)
+                && self.rows.n_items() > 0
+                && now.len() == list.len()
+                && now.iter().zip(&list).all(|(a, b)| a.key == b.key && a.server_count == b.server_count && a.local.iter().map(|x| &x.id).eq(b.local.iter().map(|x| &x.id)))
+        };
+        if same {
+            for r in self.built.borrow().iter().filter(|r| r.failed.replace(false)) {
+                r.on.set(false);
+            }
+            self.near_later();
+            return;
+        }
         // Months that didn't change keep what's loaded.
         for b in &mut list {
             if let Some((_, _, Some(assets), lc)) = old.iter().find(|(k, c, _, lc)| *k == b.key && *c == b.server_count && *lc == b.local.len()) {
@@ -524,7 +584,10 @@ impl Inner {
                         a.sort_by(|x, y| y.created.cmp(&x.created));
                         b.assets = Some(a);
                     }
-                    Err(e) => tracing::warn!("loading {} failed: {e:#}", b.key),
+                    Err(e) => {
+                        tracing::warn!("loading {} failed: {e:#}", b.key);
+                        this.changed.set(true);
+                    }
                 }
             }
             this.rebuild_bucket(bi);
@@ -560,39 +623,88 @@ impl Inner {
                 if assets.is_none() {
                     self.load_bucket(*bucket);
                 }
+                let mut pics = vec![];
                 for i in 0..self.columns.get() as usize {
                     let cell = gtk::AspectFrame::new(0.5, 0.5, 1.0, false);
                     if i < *len {
-                        cell.set_child(Some(&self.cell(assets.as_ref().and_then(|a| a.get(start + i).cloned()))));
+                        cell.set_child(Some(&self.cell(assets.as_ref().and_then(|a| a.get(start + i).cloned()), &mut pics)));
                     }
                     line.append(&cell);
+                }
+                if !pics.is_empty() {
+                    self.built.borrow_mut().push(BuiltRow { line: line.downgrade(), pics, on: Rc::default(), failed: Rc::default() });
+                    self.near_later();
                 }
                 line.upcast()
             }
         }
     }
 
-    fn cell(self: &Rc<Self>, asset: Option<Asset>) -> gtk::Widget {
+    /// Soon (after the layout, at most 20 times a second): [Self::show_near].
+    fn near_later(self: &Rc<Self>) {
+        if self.near_soon.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(this) = weak.upgrade() else { return };
+            this.show_near();
+            let weak = Rc::downgrade(&this);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+                let Some(this) = weak.upgrade() else { return };
+                this.near_soon.set(false);
+                this.show_near();
+            });
+        });
+    }
+
+    /// Fetches the pictures of the rows within a screen of the visible part, and lets go of those
+    /// more than two screens away. GTK builds some 200 rows, up to 1400 photos: fetching them all
+    /// at once cost the network, the processor and hundreds of megabytes.
+    fn show_near(self: &Rc<Self>) {
+        let Some(view) = self.viewport.upgrade() else { return };
+        let page = view.height() as f32;
+        if page <= 0.0 {
+            return;
+        }
+        let mut built = self.built.borrow_mut();
+        built.retain(|r| r.line.upgrade().is_some());
+        for r in built.iter() {
+            let Some(b) = r.line.upgrade().filter(|l| l.height() > 0).and_then(|l| l.compute_bounds(&view)) else { continue };
+            let Some(on) = near(b.y(), b.y() + b.height(), page) else { continue };
+            if r.on.replace(on) == on {
+                continue;
+            }
+            for (pic, asset) in &r.pics {
+                let Some(pic) = pic.upgrade() else { continue };
+                if !on {
+                    pic.set_paintable(gdk::Paintable::NONE);
+                } else if let Some(path) = &asset.local {
+                    load_local_thumb(&pic, path.clone(), asset.is_image);
+                } else {
+                    let (pic, on, failed) = (pic.downgrade(), r.on.clone(), r.failed.clone());
+                    thumbs::load(&self.client, &asset.id, thumbs::Size::Thumb, move |t| {
+                        if t.is_none() {
+                            failed.set(true);
+                        }
+                        if let (Some(pic), Some(t), true) = (pic.upgrade(), t, on.get()) {
+                            pic.set_paintable(Some(&t));
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn cell(self: &Rc<Self>, asset: Option<Asset>, pics: &mut Vec<(glib::WeakRef<gtk::Picture>, Asset)>) -> gtk::Widget {
         let overlay = gtk::Overlay::new();
         overlay.add_css_class("asset-cell");
         let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
         overlay.set_child(Some(&pic));
         let Some(asset) = asset else { return overlay.upcast() };
-        match &asset.local {
-            Some(path) => {
-                load_local_thumb(&pic, path.clone(), asset.is_image);
-                if prefs::load().storage_indicator {
-                    overlay.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text(crate::i18n::t("Only on this phone")).build());
-                }
-            }
-            None => {
-                let pic = pic.downgrade();
-                thumbs::load(&self.client, &asset.id, thumbs::Size::Thumb, move |t| {
-                    if let (Some(pic), Some(t)) = (pic.upgrade(), t) {
-                        pic.set_paintable(Some(&t));
-                    }
-                });
-            }
+        pics.push((pic.downgrade(), asset.clone()));
+        if asset.local.is_some() && prefs::load().storage_indicator {
+            overlay.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text(crate::i18n::t("Only on this phone")).build());
         }
         if !asset.is_image {
             let d = asset.duration.as_deref().map(util::short_duration).unwrap_or_default();
@@ -793,4 +905,19 @@ pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header:
             header.set_title_widget(Some(&default_title));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::near;
+
+    #[test]
+    fn rows_near_the_screen_have_pictures() {
+        assert_eq!(near(0.0, 100.0, 800.0), Some(true));
+        assert_eq!(near(1500.0, 1600.0, 800.0), Some(true));
+        assert_eq!(near(-850.0, -750.0, 800.0), Some(true));
+        assert_eq!(near(2000.0, 2100.0, 800.0), None);
+        assert_eq!(near(2500.0, 2600.0, 800.0), Some(false));
+        assert_eq!(near(-1800.0, -1700.0, 800.0), Some(false));
+    }
 }
