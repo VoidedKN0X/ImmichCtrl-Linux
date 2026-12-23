@@ -315,5 +315,8 @@
 "The keyring isn't available, so your sign-in can't be saved": "Le trousseau n'est pas disponible, votre connexion ne peut donc pas être enregistrée",
 "The video couldn't be read": "La vidéo n'a pas pu être lue",
 "The video couldn't be trimmed": "La vidéo n'a pas pu être découpée",
-"The photos couldn't be loaded": "Impossible de charger les photos"
+"The photos couldn't be loaded": "Impossible de charger les photos",
+"Touch the fingerprint sensor, or enter your PIN": "Touchez le capteur d'empreintes ou saisissez votre code PIN",
+"Fingerprint not recognised. Try again, or enter your PIN.": "Empreinte non reconnue. Réessayez ou saisissez votre code PIN.",
+"Touch the fingerprint sensor to open the locked folder": "Touchez le capteur d'empreintes pour ouvrir le dossier verrouillé"
 }

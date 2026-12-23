@@ -66,7 +66,11 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     let finger = gtk::Button::builder().icon_name("auth-fingerprint-symbolic").label(crate::i18n::t("Use fingerprint")).css_classes(["pill"]).build();
     let fp = crate::data::prefs::load();
     finger.set_visible(fp.app_lock_fingerprint);
+    finger.set_halign(gtk::Align::Center);
     col.append(&finger);
+    // What the sensor is waiting for, or why it didn't unlock.
+    let hint = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).max_width_chars(30).visible(false).build();
+    col.append(&hint);
     status.set_child(Some(&col));
     let page = adw::NavigationPage::builder().title(crate::i18n::t("Locked")).tag("lock").child(&status).can_pop(false).build();
     win.nav().push(&page);
@@ -174,14 +178,25 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             d.present(Some(w.widget()));
         });
     }
+    let pin_field = entry.clone();
     finger.connect_clicked(move |b| {
         b.set_sensitive(false);
-        let (unlock, b) = (unlock.clone(), b.clone());
+        hint.set_label(crate::i18n::t("Touch the fingerprint sensor, or enter your PIN"));
+        hint.set_visible(true);
+        // The button that had the focus is off now: the PIN can be typed straight away.
+        pin_field.grab_focus();
+        let (unlock, b, hint, page) = (unlock.clone(), b.clone(), hint.clone(), page.downgrade());
         rt::spawn_local(async move {
             let ok = lock::verify_fingerprint().await;
             b.set_sensitive(true);
+            // Unlocked with the PIN in the meantime: there is nothing left to open.
+            if page.upgrade().is_none_or(|p| p.parent().is_none()) {
+                return;
+            }
             if ok {
                 unlock();
+            } else {
+                hint.set_label(crate::i18n::t("Fingerprint not recognised. Try again, or enter your PIN."));
             }
         });
     });

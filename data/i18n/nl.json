@@ -598,5 +598,8 @@
 "The video couldn't be read": "De video kon niet gelezen worden",
 "The video couldn't be trimmed": "De video kon niet ingekort worden",
 "The photos couldn't be loaded": "De foto's konden niet geladen worden",
-"Couldn't turn the app lock off. Try again.": "Kon de app-vergrendeling niet uitzetten. Probeer het opnieuw."
+"Couldn't turn the app lock off. Try again.": "Kon de app-vergrendeling niet uitzetten. Probeer het opnieuw.",
+"Touch the fingerprint sensor, or enter your PIN": "Raak de vingerafdruksensor aan of voer je pincode in",
+"Fingerprint not recognised. Try again, or enter your PIN.": "Vingerafdruk niet herkend. Probeer het opnieuw of voer je pincode in.",
+"Touch the fingerprint sensor to open the locked folder": "Raak de vingerafdruksensor aan om de vergrendelde map te openen"
 }

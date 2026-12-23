@@ -423,6 +423,7 @@ pub fn unlock_then(win: &Window, client: Client, then: impl Fn() + 'static) {
     if crate::data::prefs::load().locked_folder_fingerprint {
         if let Some(pin) = crate::data::lock::folder_pin() {
             let (w, c, then) = (win.clone(), client.clone(), then.clone());
+            win.toast(crate::i18n::t("Touch the fingerprint sensor to open the locked folder"));
             rt::spawn_local(async move {
                 if crate::data::lock::verify_fingerprint().await {
                     let c2 = c.clone();
