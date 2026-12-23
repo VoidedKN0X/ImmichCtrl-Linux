@@ -59,6 +59,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.13" date="2026-12-23">
+      <description>
+        <p>ImmichCtrl opens faster and uses far less memory, data and battery: it only fetches the thumbnails near what you see. The buttons in the photo viewer are readable in the light theme, and the People page is tidy again.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.13</url>
+    </release>
     <release version="1.0.12" date="2026-12-22">
       <description>
         <p>Scrolling through photos no longer stutters twice a second. The API keys page no longer shows keys twice after making one, a home address without http:// works, and problems with the server are told in plain words in every language.</p>

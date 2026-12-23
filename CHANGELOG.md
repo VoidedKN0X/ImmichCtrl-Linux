@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.13 (2026-12-23)
+
+ImmichCtrl opens faster and uses far less memory, data and battery: it only fetches the thumbnails near what you see. The buttons in the photo viewer are readable in the light theme, and the People page is tidy again.
+
 ## v1.0.12 (2026-12-22)
 
 Scrolling through photos no longer stutters twice a second. The API keys page no longer shows keys twice after making one, a home address without http:// works, and problems with the server are told in plain words in every language.
