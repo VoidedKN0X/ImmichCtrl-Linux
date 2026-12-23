@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.15 (2026-12-23)
+
+"Forgot PIN?" now erases everything ImmichCtrl keeps on this phone (accounts, offline albums, cached photos, backup history, settings) and says exactly what goes; the server is told when it can be reached, and cut off halfway it finishes at the next start. Your photos stay.
+
 ## v1.0.14 (2026-12-23)
 
 Unlocking with your fingerprint now says to touch the sensor and tells you when the finger wasn't recognised. You can always enter your PIN meanwhile. The locked folder says it too.

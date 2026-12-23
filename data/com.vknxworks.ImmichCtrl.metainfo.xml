@@ -59,6 +59,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.15" date="2026-12-23">
+      <description>
+        <p>"Forgot PIN?" now erases everything ImmichCtrl keeps on this phone (accounts, offline albums, cached photos, backup history, settings) and says exactly what goes; the server is told when it can be reached, and cut off halfway it finishes at the next start. Your photos stay.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.15</url>
+    </release>
     <release version="1.0.14" date="2026-12-23">
       <description>
         <p>Unlocking with your fingerprint now says to touch the sensor and tells you when the finger wasn't recognised. You can always enter your PIN meanwhile. The locked folder says it too.</p>
