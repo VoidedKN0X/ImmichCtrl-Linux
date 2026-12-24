@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.16 (2026-12-24)
+
+much more of what the Android app can do. Select photos to share, save, tag, stack, archive (and take back) or put them in the locked folder; edit description and stars; resolve duplicates; leave albums, change roles and the cover; add or stop partners; free up space for photos your server really has; and pull down to refresh.
+
 ## v1.0.15 (2026-12-23)
 
 "Forgot PIN?" now erases everything ImmichCtrl keeps on this phone (accounts, offline albums, cached photos, backup history, settings) and says exactly what goes; the server is told when it can be reached, and cut off halfway it finishes at the next start. Your photos stay.
