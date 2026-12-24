@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::api::Client;
+use crate::data::kept;
 use crate::rt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,8 +104,8 @@ pub fn is_private(id: &str) -> bool {
 }
 
 /// Where a video is kept to play it: private ones in the memory-backed runtime folder only.
-pub fn video_path(id: &str) -> PathBuf {
-    let dir = if is_private(id) { glib::user_runtime_dir().join("immichctrl-locked") } else { glib::user_cache_dir().join("immichctrl").join("video") };
+pub fn video_path(owner: &str, id: &str) -> PathBuf {
+    let dir = if is_private(id) { glib::user_runtime_dir().join("immichctrl-locked") } else { kept::cache(owner).join("video") };
     dir.join(format!("{id}.mp4"))
 }
 
@@ -112,11 +113,15 @@ pub fn video_path(id: &str) -> PathBuf {
 /// previews, fetched videos and copies in offline albums.
 pub fn forget(ids: &[String]) {
     MEM.with(|m| m.borrow_mut().values_mut().for_each(|r| ids.iter().for_each(|i| r.drop(i))));
-    for id in ids {
-        for size in [Size::Thumb, Size::Preview] {
-            let _ = std::fs::remove_file(disk_path(id, size));
+    for dir in ["thumbnail", "preview"].into_iter().flat_map(kept::everywhere) {
+        for id in ids {
+            let _ = std::fs::remove_file(dir.join(id));
         }
-        let _ = std::fs::remove_file(glib::user_cache_dir().join("immichctrl").join("video").join(format!("{id}.mp4")));
+    }
+    for dir in kept::everywhere("video") {
+        for id in ids {
+            let _ = std::fs::remove_file(dir.join(format!("{id}.mp4")));
+        }
     }
     crate::data::offline::drop_photos(ids);
 }
@@ -128,8 +133,9 @@ pub fn forget_private() {
     let _ = std::fs::remove_dir_all(glib::user_runtime_dir().join("immichctrl-locked"));
 }
 
-fn disk_path(id: &str, size: Size) -> PathBuf {
-    glib::user_cache_dir().join("immichctrl").join(size.name()).join(id)
+/// Another account is in use, or none: no picture of the last one stays in memory.
+pub fn forget_memory() {
+    MEM.with(|m| m.borrow_mut().clear());
 }
 
 pub fn cached(id: &str, size: Size) -> Option<gdk::Texture> {
@@ -175,15 +181,19 @@ pub fn load(client: &Client, id: &str, size: Size, done: impl FnOnce(Option<gdk:
                 let b = client.bytes(&format!("/assets/{id2}/thumbnail"), &[("size", size.name())]).await.ok()?;
                 return tokio::task::spawn_blocking(move || decode(&b)).await.ok().flatten();
             }
-            let path = disk_path(&id2, size);
-            let bytes = match tokio::fs::read(&path).await {
+            let (root, name) = (kept::cache(&client.owner), format!("{}/{id2}", size.name()));
+            let bytes = match tokio::fs::read(root.join(&name)).await {
                 Ok(b) => b,
                 Err(_) => {
                     let b = client.bytes(&format!("/assets/{id2}/thumbnail"), &[("size", size.name())]).await.ok()?;
-                    if let Some(d) = path.parent() {
-                        let _ = tokio::fs::create_dir_all(d).await;
-                    }
-                    let _ = tokio::fs::write(&path, &b).await;
+                    let b2 = b.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        // (Not when it went into the locked folder in the meantime.)
+                        if !is_private(&id2) && kept::write(&root, &name, &b2) {
+                            kept::wrote(b2.len());
+                        }
+                    })
+                    .await;
                     b
                 }
             };

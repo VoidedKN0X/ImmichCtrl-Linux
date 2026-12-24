@@ -110,6 +110,9 @@ impl Client {
         let q: Vec<(&str, String)> = shared.map(|s| vec![("shared", s.to_string())]).unwrap_or_default();
         self.get("/albums", &q).await
     }
+    pub async fn album(&self, id: &str) -> Result<Album> {
+        self.get(&format!("/albums/{id}"), &[("withoutAssets", "true".into())]).await
+    }
     pub async fn create_album(&self, name: &str, asset_ids: &[String]) -> Result<Album> {
         self.send(Method::POST, "/albums", &json!({"albumName": name, "assetIds": asset_ids})).await
     }

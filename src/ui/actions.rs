@@ -157,29 +157,32 @@ pub fn set_visibility(win: &Window, client: &Client, assets: &[Asset], visibilit
     if ids.is_empty() {
         return;
     }
-    let (c, w, ids2) = (client.clone(), win.clone(), ids.clone());
+    let (c, w, ids2, ids3) = (client.clone(), win.clone(), ids.clone(), ids.clone());
     let locking = visibility == "locked";
-    sheet::run(
+    sheet::change(
         win,
         async move {
             c.update_assets(&ids2, json!({"visibility": visibility})).await?;
             if !locking {
                 return Ok(None);
             }
-            let copies: Vec<PathBuf> = crate::backup::phone_copies(&ids2).into_iter().map(|(_, p)| p).collect();
+            let copies: Vec<PathBuf> = crate::backup::phone_copies(&c.owner, &ids2).into_iter().map(|(_, p)| p).collect();
             Ok(Some(crate::backup::remove_copies(&c, copies).await))
         },
         move |copies| {
-            if locking {
-                thumbs::forget(&ids);
-                let _ = std::fs::remove_dir_all(shared_dir());
-            }
             grid::removed(&ids);
-            grid::refresh_all();
             w.toast(&done);
             if let Some(r) = copies.filter(|r| r.kept > 0) {
                 w.toast(&f("{a0} stayed on this phone", &[("a0", &items(r.kept))]));
             }
+        },
+        move || {
+            // Also when the answer was cut off: they may be in there.
+            if locking {
+                thumbs::forget(&ids3);
+                let _ = std::fs::remove_dir_all(shared_dir());
+            }
+            grid::refresh_all();
         },
     );
 }
@@ -194,16 +197,20 @@ fn trash(win: &Window, client: &Client, assets: &[Asset], for_good: bool) {
     let locals: Vec<(String, PathBuf)> = assets.iter().filter_map(|a| Some((a.id.clone(), PathBuf::from(a.local.as_ref()?)))).collect();
     rt::spawn_local(async move {
         if !ids.is_empty() {
-            match rt::run(async move { c.delete_assets(&ids2, force).await }).await {
+            let done = rt::run(async move { c.delete_assets(&ids2, force).await }).await;
+            if force {
+                thumbs::forget(&ids);
+            }
+            match done {
                 Ok(()) => {
-                    if force {
-                        thumbs::forget(&ids);
-                    }
                     grid::removed(&ids);
                     w.toast(&f(if force { "Deleted {a0}" } else { "Moved {a0} to the trash" }, &[("a0", &items(ids.len()))]));
                 }
-                // The phone's files stay too: nothing was done.
-                Err(e) => return w.toast(&util::humanize(&e)),
+                // The phone's files stay too. Cut off, the server may have done it all the same: ask again.
+                Err(e) => {
+                    w.toast(&util::humanize(&e));
+                    return grid::refresh_all();
+                }
             }
         }
         if !locals.is_empty() {
@@ -272,16 +279,17 @@ pub fn ask_trash(win: &Window, client: &Client, assets: Vec<Asset>, for_good: bo
 
 pub fn restore(win: &Window, client: &Client, assets: &[Asset]) {
     let ids = remote_ids(assets);
-    let (c, ids2, n) = (client.clone(), ids.clone(), ids.len());
-    sheet::task(win, f("Restored {a0}", &[("a0", &items(n))]), async move { c.restore_assets(&ids2).await }, move || {
+    let (c, w, ids2) = (client.clone(), win.clone(), ids.clone());
+    let done = move |_| {
         grid::removed(&ids);
-        grid::refresh_all();
-    });
+        w.toast(&f("Restored {a0}", &[("a0", &items(ids.len()))]));
+    };
+    sheet::change(win, async move { c.restore_assets(&ids2).await }, done, grid::refresh_all);
 }
 
 /// Removes the phone's copy of photos that are backed up. Each file is compared with the server first.
 pub fn delete_from_phone(win: &Window, client: &Client, assets: &[Asset]) {
-    let files: Vec<PathBuf> = crate::backup::phone_copies(&remote_ids(assets)).into_iter().map(|(_, p)| p).collect();
+    let files: Vec<PathBuf> = crate::backup::phone_copies(&client.owner, &remote_ids(assets)).into_iter().map(|(_, p)| p).collect();
     if files.is_empty() {
         return win.toast(t("These aren't backed up from this phone"));
     }
@@ -317,8 +325,10 @@ pub fn upload(win: &Window, client: &Client, assets: &[Asset], album: Option<(St
         let (done, failed) = rt::run(async move {
             let (ids, mut failed) = crate::backup::upload_picked(&c, files).await;
             if let (Some((album, _)), false) = (&album, ids.is_empty()) {
-                if let Err(e) = c.add_to_album(album, &ids).await {
-                    failed = Some(e);
+                match c.add_to_album(album, &ids).await {
+                    Ok(r) if refused(&r) == 0 => {}
+                    Ok(r) => failed = Some(crate::api::Said(not_added(refused(&r))).into()),
+                    Err(e) => failed = Some(e),
                 }
             }
             (ids.len(), failed)
@@ -343,18 +353,39 @@ pub fn add_to_album(win: &Window, client: &Client, album: String, name: String, 
         return;
     }
     let (c, w) = (client.clone(), win.clone());
-    sheet::run(win, async move { c.add_to_album(&album, &remote).await }, move |r| {
-        let added = r.iter().filter(|r| r.success).count();
-        w.toast(&if added == 0 { f("Already in {a0}", &[("a0", &name)]) } else { f("Added {a0} to {a1}", &[("a0", &items(added)), ("a1", &name)]) });
+    let again = || {
         grid::refresh_all();
         crate::ui::library::reload_albums();
-    });
+    };
+    sheet::change(win, async move { c.add_to_album(&album, &remote).await }, move |r| {
+        let added = r.iter().filter(|r| r.success).count();
+        if refused(&r) > 0 {
+            w.toast(&not_added(refused(&r)));
+            if added == 0 {
+                return;
+            }
+        }
+        w.toast(&if added == 0 { f("Already in {a0}", &[("a0", &name)]) } else { f("Added {a0} to {a1}", &[("a0", &items(added)), ("a1", &name)]) });
+    }, again);
+}
+
+/// How many the server didn't add, other than for being in the album already.
+fn refused(r: &[crate::api::models::BulkIdResult]) -> usize {
+    r.iter().filter(|r| !r.success && r.error.as_deref() != Some("duplicate")).count()
+}
+
+fn not_added(n: usize) -> String {
+    f("{a0} couldn't be added to the album", &[("a0", &items(n))])
 }
 
 pub fn remove_from_album(win: &Window, client: &Client, album: String, assets: &[Asset]) {
     let ids = remote_ids(assets);
     let (c, w) = (client.clone(), win.clone());
-    sheet::run(win, async move { c.remove_from_album(&album, &ids).await }, move |r| {
+    let again = || {
+        grid::refresh_all();
+        crate::ui::library::reload_albums();
+    };
+    sheet::change(win, async move { c.remove_from_album(&album, &ids).await }, move |r| {
         // The server says per photo whether it took it out (not when it is someone else's and you may not).
         let gone: Vec<String> = r.iter().filter(|r| r.success).map(|r| r.id.clone()).collect();
         if gone.len() < r.len() || gone.is_empty() {
@@ -363,9 +394,7 @@ pub fn remove_from_album(win: &Window, client: &Client, album: String, assets: &
         if !gone.is_empty() {
             w.toast(t("Removed from the album"));
         }
-        grid::refresh_all();
-        crate::ui::library::reload_albums();
-    });
+    }, again);
 }
 
 /// Saves the originals to Pictures/ImmichCtrl. Each is compared with the server's checksum.
@@ -403,8 +432,8 @@ async fn save_one(c: &Client, id: &str) -> anyhow::Result<()> {
     let ext = if d.kind == "VIDEO" { "mp4" } else { "jpg" };
     let dest = files::free_path(&dir, &files::safe_name(&d.original_file_name, &format!("{id}.{ext}")));
     c.download(&format!("/assets/{id}/original"), &dest).await?;
-    let (p, sum, id) = (dest.clone(), d.checksum.clone(), id.to_string());
-    if tokio::task::spawn_blocking(move || crate::backup::saved_from_server(&p, &sum, &id)).await?? {
+    let (p, sum, id, owner) = (dest.clone(), d.checksum.clone(), id.to_string(), c.owner.clone());
+    if tokio::task::spawn_blocking(move || crate::backup::saved_from_server(&owner, &p, &sum, &id)).await?? {
         return Ok(());
     }
     // Not what the server has: half a file is worse than none.
@@ -727,7 +756,7 @@ fn more(win: &Window, client: &Client, g: &Rc<grid::Grid>, place: &Place, assets
     v.push(item("x-office-calendar-symbolic", t("Change date and time"), ask(Box::new(|w, c, a, done| set_date(w, c, a, done)))));
     v.push(item("mark-location-symbolic", t("Change location"), ask(Box::new(|w, c, a, done| set_location(w, c, a, done)))));
     v.push(item("system-lock-screen-symbolic", t("Move to locked folder"), act(Box::new(|w, c, a| set_visibility(w, c, a, "locked", t("Moved to the locked folder").into())))));
-    if !crate::backup::phone_copies(&remote_ids(&assets)).is_empty() {
+    if !crate::backup::phone_copies(&client.owner, &remote_ids(&assets)).is_empty() {
         v.push(item("phone-symbolic", t("Delete from this phone only"), act(Box::new(delete_from_phone))));
     }
     if let Place::Album { id, can_edit: true } = place {

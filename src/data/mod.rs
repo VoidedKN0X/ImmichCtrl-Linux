@@ -2,6 +2,7 @@
 pub mod account;
 pub mod files;
 pub mod guard;
+pub mod kept;
 pub mod lock;
 pub mod offline;
 pub mod prefs;

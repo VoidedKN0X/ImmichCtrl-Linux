@@ -104,7 +104,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     // How many are in each folder, counted again after something went.
     let counts: Rc<RefCell<Vec<(String, adw::ActionRow)>>> = Rc::default();
-    let folders = backup::backed_up_folders();
+    let folders = win.client().map(|c| backup::backed_up_folders(&c.owner)).unwrap_or_default();
     if !folders.is_empty() {
         let g = adw::PreferencesGroup::builder().title(t("Keep these albums")).build();
         for (name, n) in folders {
@@ -182,10 +182,11 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             let (w, go, changed, client, files, counts) = (w2.clone(), go.clone(), changed.clone(), client.clone(), p.files.clone(), counts.clone());
             rt::spawn_local(async move {
                 // Each file is read and compared with the server once more just before it goes.
+                let owner = client.owner.clone();
                 let r = rt::run(async move { backup::remove_copies(&client, files).await }).await;
                 go.set_sensitive(true);
                 changed();
-                let now = backup::backed_up_folders();
+                let now = backup::backed_up_folders(&owner);
                 for (name, row) in counts.borrow().iter() {
                     let n = now.get(name).copied().unwrap_or(0);
                     row.set_subtitle(&items(n));

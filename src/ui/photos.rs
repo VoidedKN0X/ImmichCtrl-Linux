@@ -24,7 +24,7 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
     top.append(&gtk::Label::builder().label(crate::i18n::t("Photos")).xalign(0.0).css_classes(["photos-title"]).build());
     head.append(&top);
     let set_state = {
-        let state = state.downgrade();
+        let (state, owner) = (state.downgrade(), client.owner.clone());
         move |s: &crate::backup::Status| {
             let Some(l) = state.upgrade() else { return };
             let p = crate::data::prefs::load();
@@ -32,7 +32,7 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
                 crate::i18n::t("Read-only mode")
             } else if s.running {
                 crate::i18n::t("Backing up")
-            } else if p.backup_enabled {
+            } else if p.backs_up(&owner) {
                 crate::i18n::t("Backup is on")
             } else {
                 crate::i18n::t("Backup is off")

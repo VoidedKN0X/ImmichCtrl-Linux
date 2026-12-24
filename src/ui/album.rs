@@ -116,7 +116,7 @@ impl Page {
         let s = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").title(t("Couldn't load this")).description(glib::markup_escape_text(&util::humanize(e))).build();
         let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
         // No connection, but it's saved on the phone.
-        if let Some(o) = crate::data::offline::list().into_iter().find(|o| o.id == self.id) {
+        if let Some(o) = crate::data::offline::list(&self.client.owner).into_iter().find(|o| o.id == self.id) {
             let b = gtk::Button::builder().label(t("Offline album")).css_classes(["pill", "suggested-action"]).halign(gtk::Align::Center).build();
             let (w, c) = (self.win.clone(), self.client.clone());
             b.connect_clicked(move |_| crate::ui::local::folder_page(&w, c.clone(), o.files.iter().map(std::path::PathBuf::from).collect()));
@@ -229,14 +229,21 @@ impl Page {
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         let this = self.clone();
-        gtk::FileDialog::builder().title(t("Upload from this phone")).filters(&filters).build().open_multiple(Some(self.win.widget()), gio::Cancellable::NONE, move |r| {
-            let Ok(list) = r else { return };
-            let files: Vec<Asset> = (0..list.n_items())
-                .filter_map(|i| list.item(i).and_downcast::<gio::File>()?.path())
+        let chosen = move |files: Vec<std::path::PathBuf>| {
+            let files: Vec<Asset> = files
+                .into_iter()
                 .map(|p| Asset { id: format!("local:{}", p.display()), is_image: true, local: Some(p.display().to_string()), ..Default::default() })
                 .collect();
             let name = this.album.borrow().album_name.clone();
             actions::upload(&this.win, &this.client, &files, Some((this.id.clone(), name)));
+        };
+        // Test instances only: these files, without the file chooser (it is another program's window).
+        if let Ok(v) = crate::hook!("IMMICHCTRL_TEST_FILES") {
+            return chosen(v.split(':').map(Into::into).collect());
+        }
+        gtk::FileDialog::builder().title(t("Upload from this phone")).filters(&filters).build().open_multiple(Some(self.win.widget()), gio::Cancellable::NONE, move |r| {
+            let Ok(list) = r else { return };
+            chosen((0..list.n_items()).filter_map(|i| list.item(i).and_downcast::<gio::File>()?.path()).collect());
         });
     }
 
@@ -250,9 +257,9 @@ impl Page {
             move || run(&p)
         };
         let mut v = vec![];
-        if crate::data::offline::list().iter().any(|o| o.id == self.id) {
+        if crate::data::offline::list(&self.client.owner).iter().any(|o| o.id == self.id) {
             v.push(item("folder-download-symbolic", t("Remove offline copy"), act(|p| {
-                crate::data::offline::remove(&p.id);
+                crate::data::offline::remove(&p.client.owner, &p.id);
                 p.win.toast(t("Removed from this phone"));
             })));
         } else {
@@ -576,8 +583,7 @@ fn keep_offline(win: &Window, client: Client, album: String, name: String) {
     run(win, async move {
         let q = TimelineQuery { album_id: Some(album.clone()), ..Default::default() };
         let all = all_in(&client, &q).await?;
-        let dir = crate::data::offline::album_dir(&album);
-        tokio::fs::create_dir_all(&dir).await?;
+        let dir = crate::data::offline::make(&client.owner, &album)?;
         let mut files = vec![];
         for a in all {
             let id = a.id;
@@ -589,7 +595,7 @@ fn keep_offline(win: &Window, client: Client, album: String, name: String) {
             files.push(path.display().to_string());
         }
         let n = files.len();
-        crate::data::offline::save(&crate::data::offline::OfflineAlbum { id: album, name, files })?;
+        crate::data::offline::save(&client.owner, &crate::data::offline::OfflineAlbum { id: album, name, files })?;
         Ok(n)
     }, move |n| w.toast(&f("{n} photos and videos are now available offline", &[("n", &n)])));
 }

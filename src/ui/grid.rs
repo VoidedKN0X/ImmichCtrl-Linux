@@ -14,7 +14,7 @@ use gtk::{gdk, gio, glib};
 use crate::api::calls::TimelineQuery;
 use crate::api::models::{Asset, TimeBucket};
 use crate::api::Client;
-use crate::data::{prefs, thumbs};
+use crate::data::{kept, prefs, thumbs};
 use crate::rt;
 use crate::ui::actions::Place;
 use crate::ui::{pull, util, viewer, window::Window};
@@ -90,7 +90,7 @@ pub fn refresh_all() {
 
 /// The kept months go; the list of months stays (Photos opens with it straight away).
 fn purge_months() {
-    for f in std::fs::read_dir(cache_dir()).into_iter().flatten().flatten() {
+    for f in kept::everywhere("timeline").into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
         if f.file_name().to_string_lossy().contains('-') {
             let _ = std::fs::remove_file(f.path());
         }
@@ -254,8 +254,8 @@ fn month_key(created: &str) -> String {
     format!("{}-01", created.get(..7).unwrap_or("1970-01"))
 }
 
-fn cache_dir() -> std::path::PathBuf {
-    glib::user_cache_dir().join("immichctrl").join("timeline")
+fn list_name(q: &TimelineQuery) -> String {
+    format!("timeline/{}.json", query_key(q))
 }
 
 fn query_key(q: &TimelineQuery) -> String {
@@ -264,9 +264,9 @@ fn query_key(q: &TimelineQuery) -> String {
 }
 
 /// This phone's photos and videos that aren't backed up, newest first.
-fn local_assets() -> Vec<Asset> {
+fn local_assets(owner: &str) -> Vec<Asset> {
     let p = prefs::load();
-    let backed = crate::backup::backed_up_paths();
+    let backed = crate::backup::backed_up_paths(owner);
     let mut out = vec![];
     for folder in &p.backup_folders {
         for f in crate::backup::media_in(std::path::Path::new(folder)) {
@@ -626,21 +626,21 @@ impl Inner {
 
     fn read_cache(&self) -> Option<Vec<TimeBucket>> {
         let q = self.query.as_ref()?;
-        let bytes = std::fs::read(cache_dir().join(format!("{}.json", query_key(q)))).ok()?;
+        let bytes = std::fs::read(kept::cache(&self.client.owner).join(list_name(q))).ok()?;
         let list: Vec<(String, usize)> = serde_json::from_slice(&bytes).ok()?;
         Some(list.into_iter().map(|(k, c)| TimeBucket { time_bucket: k, count: c }).collect())
     }
 
     fn write_cache(&self, bs: &[TimeBucket]) {
         let Some(q) = &self.query else { return };
-        let _ = std::fs::create_dir_all(cache_dir());
         let list: Vec<(&String, usize)> = bs.iter().map(|b| (&b.time_bucket, b.count)).collect();
-        let _ = std::fs::write(cache_dir().join(format!("{}.json", query_key(q))), serde_json::to_vec(&list).unwrap_or_default());
+        kept::write(&kept::cache(&self.client.owner), &list_name(q), &serde_json::to_vec(&list).unwrap_or_default());
     }
 
-    fn bucket_cache_path(&self, key: &str, count: usize) -> Option<std::path::PathBuf> {
+    /// The file in the account's folder a month is kept in.
+    fn bucket_cache_name(&self, key: &str, count: usize) -> Option<String> {
         let q = self.query.as_ref().filter(|_| !self.private())?;
-        Some(cache_dir().join(format!("{}-{}-{count}.json", query_key(q), key.get(..10).unwrap_or(key))))
+        Some(format!("timeline/{}-{}-{count}.json", query_key(q), key.get(..10).unwrap_or(key)))
     }
 
     /// Fetches the month list; keeps loaded months whose count didn't change.
@@ -666,7 +666,7 @@ impl Inner {
             let client = this.client.clone();
             let res = rt::run(async move {
                 let bs = client.buckets(&q).await?;
-                let local = if with_local { tokio::task::spawn_blocking(local_assets).await.unwrap_or_default() } else { vec![] };
+                let local = if with_local { tokio::task::spawn_blocking(move || local_assets(&client.owner)).await.unwrap_or_default() } else { vec![] };
                 Ok::<_, anyhow::Error>((bs, local))
             })
             .await;
@@ -813,7 +813,8 @@ impl Inner {
             b.loading = true;
             (b.key.clone(), self.query.clone().unwrap_or_default(), b.server_count, b.local.clone())
         };
-        let cache = self.bucket_cache_path(&key, server_count);
+        let cache = self.bucket_cache_name(&key, server_count);
+        let root = kept::cache(&self.client.owner);
         let month = key.clone();
         let private = self.private();
         let this = self.clone();
@@ -824,16 +825,16 @@ impl Inner {
                     return Ok(vec![]);
                 }
                 if let Some(c) = &cache {
-                    if let Ok(b) = tokio::fs::read(c).await {
+                    if let Ok(b) = tokio::fs::read(root.join(c)).await {
                         if let Ok(v) = serde_json::from_slice::<Vec<Asset>>(&b) {
                             return Ok(v);
                         }
                     }
                 }
                 let v = client.bucket(&q, &key).await?;
-                if let Some(c) = &cache {
-                    let _ = tokio::fs::create_dir_all(cache_dir()).await;
-                    let _ = tokio::fs::write(c, serde_json::to_vec(&v).unwrap_or_default()).await;
+                if let Some(c) = cache {
+                    let bytes = serde_json::to_vec(&v).unwrap_or_default();
+                    let _ = tokio::task::spawn_blocking(move || kept::write(&root, &c, &bytes)).await;
                 }
                 Ok::<_, anyhow::Error>(v)
             })

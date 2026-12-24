@@ -465,7 +465,7 @@ pub fn change_password(win: &Window, client: Client) {
 fn shareable(p: &prefs::Prefs) -> serde_json::Value {
     let mut v = serde_json::to_value(p).unwrap_or_default();
     if let Some(o) = v.as_object_mut() {
-        for k in ["app_lock", "app_lock_timeout", "app_lock_fingerprint", "locked_folder_fingerprint", "read_only", "backup_enabled", "phone_only"] {
+        for k in ["app_lock", "app_lock_timeout", "app_lock_fingerprint", "locked_folder_fingerprint", "read_only", "backup_enabled", "backup_account", "phone_only"] {
             o.remove(k);
         }
     }

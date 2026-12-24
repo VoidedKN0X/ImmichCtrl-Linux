@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::api::{AuthType, Client};
@@ -34,7 +34,9 @@ impl Account {
             (Some(l), true) => l.as_str(),
             _ => self.server.as_str(),
         };
-        Client::with_connection(base, Some((self.auth, self.secret.clone())), &self.connection)
+        let mut c = Client::with_connection(base, Some((self.auth, self.secret.clone())), &self.connection)?;
+        c.owner = self.mark().into();
+        Ok(c)
     }
 }
 
@@ -42,6 +44,11 @@ impl Account {
     /// One account's identity across servers.
     pub fn key(&self) -> String {
         format!("{}|{}", self.server, self.user_id)
+    }
+
+    /// The name of this account's folders on the phone.
+    pub fn mark(&self) -> String {
+        crate::data::kept::mark(&self.key())
     }
 }
 
@@ -62,7 +69,8 @@ pub async fn all() -> Result<Vec<Account>> {
     let kr = keyring().await?;
     kr.unlock().await.ok();
     if let Some(item) = kr.search_items(&attributes()).await?.first() {
-        return Ok(serde_json::from_slice(&item.secret().await?).unwrap_or_default());
+        // (Unreadable isn't "nobody": what is kept of the accounts would be thrown away.)
+        return Ok(serde_json::from_slice(&item.secret().await?)?);
     }
     // The single account of earlier versions.
     if let Some(item) = kr.search_items(&legacy_attributes()).await?.first() {
@@ -90,6 +98,27 @@ pub async fn load() -> Result<Option<Account>> {
     let list = all().await?;
     let want = std::fs::read_to_string(active_path()).unwrap_or_default();
     Ok(list.iter().find(|a| a.key() == want.trim()).cloned().or_else(|| list.first().cloned()))
+}
+
+/// [load] at the start of the app: what is left on the phone of accounts that aren't signed in goes, and
+/// what earlier versions kept without saying whose it was finds its account.
+pub async fn start() -> Result<Option<Account>> {
+    let list = all().await?;
+    let owners: Vec<String> = list.iter().map(Account::mark).collect();
+    tokio::task::spawn_blocking(move || crate::data::kept::sweep(&owners)).await?;
+    tokio::spawn(adopt_offline(list));
+    load().await
+}
+
+async fn adopt_offline(list: Vec<Account>) {
+    let clients: Vec<Client> = list.iter().filter_map(|a| a.client().ok()).collect();
+    // (All of them, or it isn't known that nobody has an album.)
+    if clients.len() == list.len() {
+        for c in &clients {
+            crate::data::kept::open(&c.owner);
+        }
+        crate::data::offline::adopt_old(&clients).await;
+    }
 }
 
 pub fn set_active(a: &Account) {
@@ -123,6 +152,20 @@ pub async fn sign_out_everywhere() {
         }
     };
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), work).await;
+}
+
+/// Signs out: the account and all that is kept of it leave this phone, then its server is told that the
+/// sign-in ends (for as long as that takes it; without a connection the phone is clean all the same).
+pub async fn sign_out(a: &Account) -> Result<()> {
+    remove(a).await?;
+    let owner = a.mark();
+    if !tokio::task::spawn_blocking(move || crate::data::kept::forget(&owner)).await? {
+        tracing::warn!("not everything of the account could be removed; tried again at the next start");
+    }
+    if let Ok(c) = a.client() {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), c.logout()).await;
+    }
+    Ok(())
 }
 
 /// Removes one account (sign out); the others stay.

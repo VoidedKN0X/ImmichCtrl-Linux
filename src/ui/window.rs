@@ -167,7 +167,7 @@ impl Window {
         self.only("ImmichCtrl", &util::loading_page(crate::i18n::t("Opening ImmichCtrl…")));
         let this = self.clone();
         rt::spawn_local(async move {
-            match rt::run(account::load()).await {
+            match rt::run(account::start()).await {
                 Ok(Some(a)) => this.signed_in(a),
                 Ok(None) if crate::data::prefs::load().phone_only => crate::ui::local::phone_home(&this),
                 Ok(None) => this.show_sign_in(),
@@ -197,7 +197,11 @@ impl Window {
     pub fn signed_in(&self, a: Account) {
         self.0.account.replace(Some(a));
         crate::data::thumbs::forget_private();
+        crate::data::thumbs::forget_memory();
         if let Some(c) = self.client() {
+            crate::data::kept::open(&c.owner);
+            crate::backup::adopt_old(&c.owner);
+            crate::backup::note_account(&c.owner);
             crate::ui::actions::learn_server(c);
         }
         self.0.nav.replace(&[home::page(self)]);
@@ -217,6 +221,8 @@ impl Window {
 
     pub fn signed_out(&self) {
         self.0.account.replace(None);
+        crate::data::thumbs::forget_private();
+        crate::data::thumbs::forget_memory();
         self.show_sign_in();
     }
 

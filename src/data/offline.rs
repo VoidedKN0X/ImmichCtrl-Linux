@@ -10,6 +10,8 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use crate::data::kept;
+
 const MARKER: &[u8] = b"IMMICHCTRL-REST1";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -19,12 +21,23 @@ pub struct OfflineAlbum {
     pub files: Vec<String>,
 }
 
-fn root() -> PathBuf {
+fn root(owner: &str) -> PathBuf {
+    kept::data(owner).join("offline")
+}
+
+/// Where versions before accounts were kept apart put them.
+fn old_root() -> PathBuf {
     gtk::glib::user_data_dir().join("immichctrl").join("offline")
 }
 
-pub fn album_dir(id: &str) -> PathBuf {
-    root().join(id)
+/// An album's id as the name of its folder.
+fn folder(id: &str) -> String {
+    crate::data::files::safe_name(id, "album")
+}
+
+/// The folder for this album's photos, made if needed (not once the account is signed out).
+pub fn make(owner: &str, id: &str) -> std::io::Result<PathBuf> {
+    kept::make(&kept::data(owner), &format!("offline/{}", folder(id)))
 }
 
 static KEY: std::sync::Mutex<Option<[u8; 32]>> = std::sync::Mutex::new(None);
@@ -92,34 +105,32 @@ fn open(bytes: &[u8]) -> Option<Vec<u8>> {
     cipher.decrypt(&nonce, ct).ok()
 }
 
-pub fn save(album: &OfflineAlbum) -> std::io::Result<()> {
-    let dir = album_dir(&album.id);
-    std::fs::create_dir_all(&dir)?;
+pub fn save(owner: &str, album: &OfflineAlbum) -> std::io::Result<()> {
     let json = serde_json::to_vec(album).unwrap_or_default();
     let sealed = seal(&json).unwrap_or(json);
-    let tmp = dir.join("album.json.tmp");
-    std::fs::write(&tmp, &sealed)?;
-    std::fs::rename(tmp, dir.join("album.json"))
+    if kept::write(&kept::data(owner), &format!("offline/{}/album.json", folder(&album.id)), &sealed) {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
 }
 
-/// Every offline album (a sealed list that can't be opened is left alone and not listed).
-pub fn list() -> Vec<OfflineAlbum> {
-    let Ok(rd) = std::fs::read_dir(root()) else { return vec![] };
-    rd.flatten()
-        .filter_map(|e| std::fs::read(e.path().join("album.json")).ok())
-        .filter_map(|b| open(&b))
-        .filter_map(|j| serde_json::from_slice(&j).ok())
-        .map(|mut a: OfflineAlbum| {
-            a.files.retain(|f| std::path::Path::new(f).exists());
-            a
-        })
-        .collect()
+fn read(dir: &std::path::Path) -> Option<OfflineAlbum> {
+    let mut a: OfflineAlbum = serde_json::from_slice(&open(&std::fs::read(dir.join("album.json")).ok()?)?).ok()?;
+    // The photos are next to the list, also when the folder has moved since.
+    a.files = a.files.iter().filter_map(|f| Some(dir.join(std::path::Path::new(f).file_name()?))).filter(|f| f.exists()).map(|f| f.display().to_string()).collect();
+    Some(a)
+}
+
+/// Every offline album of this account (a sealed list that can't be opened is left alone and not listed).
+pub fn list(owner: &str) -> Vec<OfflineAlbum> {
+    std::fs::read_dir(root(owner)).into_iter().flatten().flatten().filter_map(|e| read(&e.path())).collect()
 }
 
 /// Removes these photos' files from every offline album (they went into the locked folder).
 pub fn drop_photos(ids: &[String]) {
-    let Ok(rd) = std::fs::read_dir(root()) else { return };
-    for f in rd.flatten().filter_map(|d| std::fs::read_dir(d.path()).ok()).flatten().flatten() {
+    let roots = std::fs::read_dir(old_root().with_file_name("accounts")).into_iter().flatten().flatten().map(|a| a.path().join("offline")).chain([old_root()]);
+    for f in roots.filter_map(|r| std::fs::read_dir(r).ok()).flatten().flatten().filter_map(|d| std::fs::read_dir(d.path()).ok()).flatten().flatten() {
         let name = f.file_name().to_string_lossy().to_string();
         if ids.iter().any(|i| name.strip_prefix(i.as_str()).is_some_and(|r| r.starts_with('-'))) {
             let _ = std::fs::remove_file(f.path());
@@ -127,6 +138,95 @@ pub fn drop_photos(ids: &[String]) {
     }
 }
 
-pub fn remove(id: &str) {
-    let _ = std::fs::remove_dir_all(album_dir(id));
+pub fn remove(owner: &str, id: &str) {
+    let _ = std::fs::remove_dir_all(root(owner).join(folder(id)));
+}
+
+/// Albums from a version that didn't note whose they are go to the account whose server has them. One that
+/// no signed-in account can open (kept by somebody who signed out since) goes to the phone's trash. While
+/// a server can't be asked, they stay where they are and aren't listed.
+pub async fn adopt_old(clients: &[crate::api::Client]) {
+    let gone = |p: &std::path::Path| gtk::gio::prelude::FileExt::trash(&gtk::gio::File::for_path(p), gtk::gio::Cancellable::NONE).is_ok();
+    adopt_in(&old_root(), clients, &gone).await
+}
+
+async fn adopt_in(old: &std::path::Path, clients: &[crate::api::Client], trash: &(dyn Fn(&std::path::Path) -> bool + Sync)) {
+    let dirs: Vec<PathBuf> = std::fs::read_dir(old).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    for dir in dirs {
+        let id = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let (mut whose, mut sure) = (None, !clients.is_empty());
+        for c in clients {
+            match c.album(&id).await {
+                Ok(a) if a.id == id => {
+                    whose = Some(c.owner.clone());
+                    break;
+                }
+                // Immich says 400 for an album that isn't there or isn't yours.
+                Err(e) if e.downcast_ref::<crate::api::ApiError>().is_some_and(|e| matches!(e.status.as_u16(), 400 | 404)) => {}
+                _ => sure = false,
+            }
+        }
+        match whose {
+            Some(owner) => {
+                if let Ok(to) = make(&owner, &id) {
+                    // (Onto the empty folder just made; one that has photos already stays as it is.)
+                    if let Err(e) = std::fs::rename(&dir, &to) {
+                        tracing::warn!("offline album not taken over: {e}");
+                    }
+                }
+            }
+            None if sure => {
+                trash(&dir);
+            }
+            None => {}
+        }
+    }
+    let _ = std::fs::remove_dir(old); // (only when empty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::fake::{serve, Answer};
+
+    #[tokio::test]
+    async fn old_albums_find_their_account() {
+        // (Next to where they go: they are moved, not copied.)
+        let d = old_root().with_file_name(format!("offline-test-{}", std::process::id()));
+        for a in ["mine", "theirs", "unknown"] {
+            std::fs::create_dir_all(d.join(a)).unwrap();
+            std::fs::write(d.join(a).join("p1-a.jpg"), b"x").unwrap();
+        }
+        let trashed = std::sync::Mutex::new(vec![]);
+        let trash = |p: &std::path::Path| {
+            trashed.lock().unwrap().push(p.file_name().unwrap().to_string_lossy().to_string());
+            std::fs::remove_dir_all(p).is_ok()
+        };
+        let has = |id: &'static str, owner: &str| {
+            let mut c = serve(move |_, path, _| if path.contains(id) { Answer::Json(200, format!(r#"{{"id":"{id}","albumName":"A"}}"#)) } else { Answer::Json(400, r#"{"message":"Not found or no album.read access"}"#.into()) }).client;
+            c.owner = owner.into();
+            c
+        };
+        let (a, b) = (kept::mark("offline-test-a"), kept::mark("offline-test-b"));
+        kept::open(&a);
+        kept::open(&b);
+        // A server that doesn't answer: nothing is thrown away.
+        let dead = serve(|_, _, _| Answer::HangUp).client;
+        adopt_in(&d, &[has("mine", &a), dead], &trash).await;
+        assert!(root(&a).join("mine/p1-a.jpg").exists() && !d.join("mine").exists());
+        assert!(d.join("theirs/p1-a.jpg").exists() && d.join("unknown/p1-a.jpg").exists() && trashed.lock().unwrap().is_empty());
+        // Nobody signed in: not known either.
+        adopt_in(&d, &[], &trash).await;
+        assert!(d.join("unknown").exists());
+        adopt_in(&d, &[has("mine", &a), has("theirs", &b)], &trash).await;
+        assert!(root(&b).join("theirs/p1-a.jpg").exists());
+        assert_eq!(*trashed.lock().unwrap(), ["unknown"]);
+        assert!(!d.exists());
+        // Each account sees its own only.
+        save(&b, &OfflineAlbum { id: "theirs".into(), name: "T".into(), files: vec!["/old/place/p1-a.jpg".into()] }).ok();
+        kept::forget(&a);
+        assert!(!root(&a).exists() && root(&b).join("theirs/p1-a.jpg").exists());
+        kept::forget(&b);
+        assert!(!root(&b).exists());
+    }
 }

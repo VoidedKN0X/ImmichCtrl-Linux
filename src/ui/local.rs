@@ -21,7 +21,7 @@ fn is_video(p: &std::path::Path) -> bool {
 pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
     let flow = gtk::FlowBox::builder().min_children_per_line(3).max_children_per_line(7).selection_mode(gtk::SelectionMode::None).homogeneous(true).column_spacing(2).row_spacing(2).build();
     let files = Rc::new(files);
-    let backed = crate::backup::backed_up_paths();
+    let backed = crate::backup::backed_up_paths(&client.owner);
     for (i, f) in files.iter().enumerate().take(2000) {
         let ov = gtk::Overlay::new();
         let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(110).build();

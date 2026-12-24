@@ -110,7 +110,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let p = crate::data::prefs::load();
     {
         let w = win.clone();
-        nav_row(&status, crate::i18n::t("Backup"), if p.backup_enabled { if p.backup_wifi_only { crate::i18n::t("On · Wi-Fi only") } else { crate::i18n::t("On · Wi-Fi and mobile data") } } else { crate::i18n::t("Off") }, "folder-download-symbolic", move || w.push(&backup_page::page(&w)));
+        nav_row(&status, crate::i18n::t("Backup"), if p.backs_up(&client.owner) { if p.backup_wifi_only { crate::i18n::t("On · Wi-Fi only") } else { crate::i18n::t("On · Wi-Fi and mobile data") } } else { crate::i18n::t("Off") }, "folder-download-symbolic", move || w.push(&backup_page::page(&w)));
     }
     {
         let (w, c) = (win.clone(), client.clone());
@@ -234,7 +234,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let w = win.clone();
         let host = base.clone();
         sign_out.connect_activated(move |r| {
-            let d = adw::AlertDialog::new(Some(&crate::i18n::f("Sign out of {host}?", &[("host", &host as &dyn std::fmt::Display)])), Some(crate::i18n::t("Backup stops for this account. Your photos stay on the server.")));
+            let d = adw::AlertDialog::new(Some(&crate::i18n::f("Sign out of {host}?", &[("host", &host as &dyn std::fmt::Display)])), Some(crate::i18n::t("Backup stops for this account, and its offline albums and thumbnails leave this phone. Your photos stay on the server.")));
             d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("out", crate::i18n::t("Sign out"))]);
             d.set_response_appearance("out", adw::ResponseAppearance::Destructive);
             let w = w.clone();
@@ -242,19 +242,15 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 if r != "out" {
                     return;
                 }
-                let (w, a, c) = (w.clone(), w.account(), w.client());
+                let (w, Some(a)) = (w.clone(), w.account()) else { return };
                 rt::spawn_local(async move {
-                    let rest = rt::run(async move {
-                        if let Some(c) = c {
-                            let _ = c.logout().await;
-                        }
-                        if let Some(a) = a {
-                            account::remove(&a).await?;
-                        }
-                        account::load().await
-                    })
-                    .await;
-                    match rest {
+                    let a2 = a.clone();
+                    // Not signed out: said, and everything stays as it was.
+                    if let Err(e) = rt::run(async move { account::sign_out(&a2).await }).await {
+                        return w.toast(&util::humanize(&e));
+                    }
+                    crate::backup::account_gone(&a.mark());
+                    match rt::run(account::load()).await {
                         Ok(Some(next)) => w.signed_in(next),
                         _ => w.signed_out(),
                     }

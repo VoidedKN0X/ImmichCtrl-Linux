@@ -10,6 +10,7 @@ use crate::ui::{util, window::Window};
 pub fn page(win: &Window) -> adw::NavigationPage {
     let page = adw::PreferencesPage::new();
     let p = prefs::load();
+    let owner = win.client().map(|c| c.owner).unwrap_or_default();
 
     let status = adw::PreferencesGroup::builder().title(crate::i18n::t("Status")).build();
     let state = adw::ActionRow::builder().title(crate::i18n::t("Backup")).subtitle(crate::i18n::t("Idle")).build();
@@ -46,7 +47,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
 
     let settings = adw::PreferencesGroup::builder().title(crate::i18n::t("Automatic backup")).build();
-    let auto = adw::SwitchRow::builder().title(crate::i18n::t("Back up automatically")).subtitle(crate::i18n::t("New photos and videos in the folders below go to Immich")).active(p.backup_enabled).build();
+    let auto = adw::SwitchRow::builder().title(crate::i18n::t("Back up automatically")).subtitle(auto_sub(&p, &owner)).active(p.backs_up(&owner)).build();
     let bg_sub = |on: bool| if on { crate::i18n::t("Keep backing up with the window closed, and start at login") } else { crate::i18n::t("Off: ImmichCtrl quits when you close it and doesn't start at login, so nothing is backed up until you open it") };
     let bg = adw::SwitchRow::builder().title(crate::i18n::t("Run in the background")).subtitle(bg_sub(p.background)).active(p.background).build();
     let parallel = adw::SpinRow::with_range(1.0, 4.0, 1.0);
@@ -143,8 +144,11 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let win = win.clone();
         auto.connect_active_notify(move |r| {
             let mut p = prefs::load();
+            // Backups only ever go to the account they were turned on for.
             p.backup_enabled = r.is_active();
+            p.backup_account = if r.is_active() { owner.to_string() } else { String::new() };
             prefs::save(&p);
+            r.set_subtitle(auto_sub(&p, &owner));
             crate::set_resident(p.background && p.backup_enabled);
             if p.backup_enabled {
                 backup::run_now(&win);
@@ -210,12 +214,22 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 if backup::status().running {
                     return w2.toast(crate::i18n::t("A backup is running. Try again when it's done."));
                 }
-                backup::forget_all();
+                if let Some(c) = w2.client() {
+                    backup::forget_all(&c.owner);
+                }
                 backup::run_now(&w2);
             });
         });
     }
     util::toolbar_page(crate::i18n::t("Backup"), &crate::ui::util::back_bar(), &page)
+}
+
+fn auto_sub(p: &prefs::Prefs, owner: &str) -> &'static str {
+    if p.backup_enabled && !p.backs_up(owner) {
+        crate::i18n::t("On for another account. Turn it on here to back up to this one instead.")
+    } else {
+        crate::i18n::t("New photos and videos in the folders below go to Immich")
+    }
 }
 
 fn folder_row(group: &adw::PreferencesGroup, f: String) -> adw::ActionRow {

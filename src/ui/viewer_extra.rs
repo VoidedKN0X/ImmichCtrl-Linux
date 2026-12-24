@@ -238,7 +238,7 @@ fn face_sheet(win: &Window, client: &Client, face: &Face, changed: Rc<dyn Fn()>)
             sheet::ask_text(&w, t("New person"), t("Name"), "", t("Save"), false, move |name| {
                 let (c, id, changed) = (c.clone(), id.clone(), changed.clone());
                 let said = crate::i18n::f("Saved as {a0}", &[("a0", &name)]);
-                sheet::task(&w2, said, async move {
+                sheet::change_task(&w2, said, async move {
                     let p = c.create_person(&name).await?;
                     c.reassign_face(&id, &p.id).await
                 }, move || changed());
@@ -253,7 +253,7 @@ fn face_sheet(win: &Window, client: &Client, face: &Face, changed: Rc<dyn Fn()>)
         no.connect_activated(move |_| {
             close();
             let (c, id, changed) = (c.clone(), id.clone(), changed.clone());
-            sheet::task(&w, t("Face removed").into(), async move { c.delete_face(&id).await }, move || changed());
+            sheet::change_task(&w, t("Face removed").into(), async move { c.delete_face(&id).await }, move || changed());
         });
     }
     let grid = adw::WrapBox::builder().child_spacing(8).line_spacing(8).margin_start(16).margin_end(16).margin_bottom(20).build();
@@ -268,7 +268,7 @@ fn face_sheet(win: &Window, client: &Client, face: &Face, changed: Rc<dyn Fn()>)
             b.connect_clicked(move |_| {
                 close();
                 let (c, id, pid, changed) = (c.clone(), id.clone(), p.id.clone(), changed.clone());
-                sheet::task(&w, crate::i18n::f("Changed to {a0}", &[("a0", &p.name)]), async move { c.reassign_face(&id, &pid).await }, move || changed());
+                sheet::change_task(&w, crate::i18n::f("Changed to {a0}", &[("a0", &p.name)]), async move { c.reassign_face(&id, &pid).await }, move || changed());
             });
             grid.append(&b);
         }

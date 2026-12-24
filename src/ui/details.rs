@@ -338,7 +338,12 @@ fn stars(win: &Window, client: &Client, col: &gtk::Box, id: &str, now: u32) {
 #[cfg(feature = "maps")]
 fn mini_map(lat: f64, lon: f64) -> Option<gtk::Widget> {
     use shumate::prelude::*;
-    let source = shumate::MapSourceRegistry::with_defaults().by_id(shumate::MAP_SOURCE_OSM_MAPNIK)?;
+    // OpenStreetMap as libshumate has it, but with a folder of its own for the tiles it keeps (its name comes
+    // from the address, and what is after the # isn't sent): they say where photos were taken, and go
+    // when the account signs out.
+    let server = crate::hook!("IMMICHCTRL_TEST_TILES").unwrap_or_else(|_| "https://tile.openstreetmap.org".into());
+    let url = format!("{server}/{{z}}/{{x}}/{{y}}.png#{}", crate::data::kept::MAP_TILES);
+    let source = shumate::RasterRenderer::new_full_from_url("immichctrl-osm", "OpenStreetMap Mapnik", "© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright", 0, 19, 256, shumate::MapProjection::Mercator, &url);
     let map = shumate::SimpleMap::builder().height_request(160).show_zoom_buttons(false).margin_start(16).margin_end(16).overflow(gtk::Overflow::Hidden).css_classes(["card"]).build();
     map.set_map_source(Some(&source));
     if let Some(vp) = map.viewport() {

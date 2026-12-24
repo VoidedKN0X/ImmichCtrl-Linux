@@ -159,7 +159,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     {
         let w = win.clone();
         clear.connect_activated(move |_| {
-            let _ = std::fs::remove_dir_all(gtk::glib::user_cache_dir().join("immichctrl"));
+            crate::data::kept::clear();
             w.toast(crate::i18n::t("Cache cleared"));
         });
     }

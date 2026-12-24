@@ -112,10 +112,10 @@ fn backup_button(win: &Window) -> gtk::Widget {
     let w = win.clone();
     b.connect_clicked(move |_| w.push(&crate::ui::backup_page::page(&w)));
     let update = {
-        let b = b.downgrade();
+        let (b, owner) = (b.downgrade(), win.client().map(|c| c.owner).unwrap_or_default());
         move |s: &crate::backup::Status| {
             let Some(b) = b.upgrade() else { return };
-            let on = crate::data::prefs::load().backup_enabled;
+            let on = crate::data::prefs::load().backs_up(&owner);
             let (icon, tip) = if s.running {
                 ("cloud-upload-symbolic", crate::i18n::t("Backing up"))
             } else if on {
@@ -232,6 +232,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     "shared-links" => crate::ui::collections::shared_links(&w, c),
                     "devices" => crate::ui::account::devices(&w, c),
                     "accounts" => crate::ui::account::accounts(&w),
+                    "offline" => crate::ui::collections::offline(&w, c),
                     "free-up" => w.push(&crate::ui::free_up::page(&w)),
                     "api-keys" => crate::ui::account::api_keys(&w, c),
                     "partners" => crate::ui::collections::partners(&w, c),

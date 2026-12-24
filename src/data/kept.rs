@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What the app keeps on this phone of each signed-in account, apart from the others: a folder in the cache
+//! (the list of photos, thumbnails, previews, videos) and one in the data (what was backed up, offline
+//! albums). Signing out removes both.
+//!
+//! An account's folder is made when it signs in and at no other time: something that still comes in after
+//! signing out (a thumbnail on its way, a backup that was running) finds no folder and isn't kept.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::RwLock;
+
+/// Writers go together; removing an account waits for them, and they for it.
+static GATE: RwLock<()> = RwLock::new(());
+/// Bytes of pictures written since the cache was last measured (it is with the first one after a start).
+static WRITTEN: AtomicU64 = AtomicU64::new(STEP);
+const STEP: u64 = 32 << 20;
+
+/// What earlier versions kept in the cache, of all accounts together.
+const OLD_CACHE: [&str; 4] = ["timeline", "thumbnail", "preview", "video"];
+/// Copies on their way to another app or to the server; and the tiles of the map in a photo's details, which
+/// say where photos were taken ([MAP_TILES] is part of the name libshumate gives their folder).
+const PASSING: [&str; 2] = ["shared", "trim"];
+pub const MAP_TILES: &str = "immichctrl";
+
+/// The name of an account's folders: says nothing about the server or the person.
+pub fn mark(account_key: &str) -> String {
+    use sha2::Digest;
+    hex::encode(&sha2::Sha256::digest(account_key.as_bytes())[..12])
+}
+
+fn app(base: PathBuf) -> PathBuf {
+    base.join("immichctrl")
+}
+fn cache_root() -> PathBuf {
+    app(gtk::glib::user_cache_dir())
+}
+fn data_root() -> PathBuf {
+    app(gtk::glib::user_data_dir())
+}
+
+/// A name that is one folder below its parent, whatever it holds.
+fn folder(owner: &str) -> &str {
+    if !owner.is_empty() && owner.bytes().all(|b| b.is_ascii_hexdigit()) { owner } else { "none" }
+}
+
+/// Thumbnails and lists: can be fetched again.
+pub fn cache(owner: &str) -> PathBuf {
+    cache_root().join("accounts").join(folder(owner))
+}
+
+/// What was backed up, and offline albums.
+pub fn data(owner: &str) -> PathBuf {
+    data_root().join("accounts").join(folder(owner))
+}
+
+/// Makes the account's folders (it signed in, or the app started with it).
+pub fn open(owner: &str) {
+    if folder(owner) == "none" {
+        return;
+    }
+    let _in = GATE.write().unwrap_or_else(|e| e.into_inner());
+    for d in [cache(owner), data(owner)] {
+        // (Offline albums and thumbnails: for this user only.)
+        let _ = crate::data::guard::private_dir(&d);
+    }
+}
+
+/// Writes `root/name` whole or not at all, if the account is still there. `root` is [cache] or [data].
+pub fn write(root: &Path, name: &str, bytes: &[u8]) -> bool {
+    let _in = GATE.read().unwrap_or_else(|e| e.into_inner());
+    if !root.is_dir() {
+        return false;
+    }
+    let path = root.join(name);
+    // (Two writers of the same picture each have their own unfinished file.)
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.part", N.fetch_add(1, Ordering::Relaxed)));
+    let done = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok();
+    if !done {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Makes `root/name` for files that come in one by one, if the account is still there.
+pub fn make(root: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let _in = GATE.read().unwrap_or_else(|e| e.into_inner());
+    if !root.is_dir() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    let d = root.join(name);
+    std::fs::create_dir_all(&d)?;
+    Ok(d)
+}
+
+/// Removes a folder or file; true when it isn't there (any more).
+fn gone(p: &Path) -> bool {
+    let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+    std::fs::symlink_metadata(p).is_err()
+}
+
+/// Signed out: nothing of this account stays. False when something couldn't be removed.
+pub fn forget(owner: &str) -> bool {
+    let tiles = std::fs::read_dir(gtk::glib::user_cache_dir().join("shumate")).into_iter().flatten().flatten();
+    for t in tiles.filter(|t| t.file_name().to_string_lossy().contains(MAP_TILES)) {
+        gone(&t.path());
+    }
+    forget_in(&cache_root(), &data_root(), owner)
+}
+
+fn forget_in(cache: &Path, data: &Path, owner: &str) -> bool {
+    let _in = GATE.write().unwrap_or_else(|e| e.into_inner());
+    let mut ok = true;
+    for root in [cache, data] {
+        ok &= gone(&root.join("accounts").join(folder(owner)));
+    }
+    for d in OLD_CACHE.iter().chain(&PASSING) {
+        ok &= gone(&cache.join(d));
+    }
+    ok
+}
+
+/// At the start: removes what is left of accounts that aren't signed in, and what earlier versions kept in
+/// the cache of all accounts together (it can't be told whose that is; it is fetched again when needed).
+/// `owners`: everyone who is signed in, as the keyring said it. Never called when that isn't known.
+pub fn sweep(owners: &[String]) {
+    let old = sweep_in(&cache_root(), &data_root(), owners);
+    // (Up to a gigabyte of small files: not while the app waits to show itself.)
+    if !old.is_empty() {
+        std::thread::spawn(move || old.iter().for_each(|p| { gone(p); }));
+    }
+}
+
+/// Returns what is out of the way but still has to be deleted.
+fn sweep_in(cache: &Path, data: &Path, owners: &[String]) -> Vec<PathBuf> {
+    let _in = GATE.write().unwrap_or_else(|e| e.into_inner());
+    for d in OLD_CACHE.iter().chain(&PASSING) {
+        let _ = std::fs::rename(cache.join(d), cache.join(format!("old-{}-{d}", std::process::id())));
+    }
+    if owners.is_empty() {
+        gone(&data.join("offline"));
+        gone(&data.join("backup.json"));
+    }
+    for root in [cache, data] {
+        for e in std::fs::read_dir(root.join("accounts")).into_iter().flatten().flatten() {
+            if !owners.iter().any(|o| e.file_name() == folder(o)) {
+                gone(&e.path());
+            }
+        }
+    }
+    std::fs::read_dir(cache).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("old-")).map(|e| e.path()).collect()
+}
+
+/// "Clear the cache": every account's, and the folders are there again for what comes next.
+pub fn clear() {
+    let _in = GATE.write().unwrap_or_else(|e| e.into_inner());
+    let accounts = cache_root().join("accounts");
+    let names: Vec<_> = std::fs::read_dir(&accounts).into_iter().flatten().flatten().map(|e| e.file_name()).collect();
+    gone(&cache_root());
+    for n in names {
+        let _ = crate::data::guard::private_dir(&accounts.join(n));
+    }
+}
+
+/// The same file in every account's cache (`sub`: "thumbnail", "timeline").
+pub fn everywhere(sub: &str) -> Vec<PathBuf> {
+    std::fs::read_dir(cache_root().join("accounts")).into_iter().flatten().flatten().map(|e| e.path().join(sub)).collect()
+}
+
+/// A picture was written: now and then the cache is brought back under the size chosen in Settings.
+pub fn wrote(bytes: usize) {
+    if WRITTEN.fetch_add(bytes as u64, Ordering::Relaxed) + bytes as u64 >= STEP {
+        WRITTEN.store(0, Ordering::Relaxed);
+        trim(&["thumbnail", "preview", "video"].map(everywhere).concat(), (crate::data::prefs::load().cache_mb as u64) << 20);
+    }
+}
+
+/// Removes the oldest files until 90% of `max` bytes is left, when there are more than `max`.
+fn trim(dirs: &[PathBuf], max: u64) {
+    let mut files: Vec<_> = dirs
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path())))
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= max {
+        return;
+    }
+    files.sort();
+    for (_, len, path) in files {
+        if total <= max / 10 * 9 {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total -= len;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs(name: &str) -> (PathBuf, PathBuf) {
+        let d = std::env::temp_dir().join(format!("immichctrl-kept-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for p in ["c/accounts/aa/thumbnail", "c/accounts/bb/timeline", "c/timeline", "c/thumbnail", "c/preview", "d/accounts/aa/offline/al1", "d/accounts/bb", "d/offline/old"] {
+            std::fs::create_dir_all(d.join(p)).unwrap();
+            std::fs::write(d.join(p).join("f"), b"x").unwrap();
+        }
+        std::fs::write(d.join("d/backup.json"), b"{}").unwrap();
+        std::fs::write(d.join("d/lock.json"), b"{}").unwrap();
+        (d.join("c"), d.join("d"))
+    }
+
+    #[test]
+    fn signing_out_leaves_nothing_and_nothing_comes_back() {
+        let (c, d) = dirs("out");
+        let mine = c.join("accounts/aa");
+        assert!(write(&mine, "thumbnail/p1", b"picture"));
+        assert!(forget_in(&c, &d, "aa"));
+        for gone in ["accounts/aa", "timeline", "thumbnail", "preview"] {
+            assert!(!c.join(gone).exists(), "{gone}");
+        }
+        assert!(!d.join("accounts/aa").exists());
+        // The other account keeps its own, and the app lock isn't touched.
+        assert!(c.join("accounts/bb/timeline/f").exists() && d.join("accounts/bb/f").exists() && d.join("lock.json").exists());
+        // A thumbnail that was still on its way.
+        assert!(!write(&mine, "thumbnail/p2", b"late"));
+        assert!(make(&d.join("accounts/aa"), "offline/al1").is_err());
+        assert!(!mine.exists());
+        let _ = std::fs::remove_dir_all(c.parent().unwrap());
+    }
+
+    #[test]
+    fn accounts_that_are_gone_are_swept() {
+        let (c, d) = dirs("sweep");
+        let old = sweep_in(&c, &d, &["bb".into()]);
+        assert_eq!(old.len(), 3);
+        // Cut off before they were deleted: the next start finds them.
+        assert_eq!(sweep_in(&c, &d, &["bb".into()]).len(), 3);
+        assert!(!c.join("accounts/aa").exists() && !d.join("accounts/aa").exists() && !c.join("thumbnail").exists());
+        assert!(c.join("accounts/bb/timeline/f").exists());
+        // Someone is signed in: these may be theirs, and find their account later.
+        assert!(d.join("offline/old/f").exists() && d.join("backup.json").exists());
+        sweep_in(&c, &d, &[]);
+        assert!(!c.join("accounts/bb").exists() && !d.join("offline").exists() && !d.join("backup.json").exists());
+        assert!(d.join("lock.json").exists());
+        let _ = std::fs::remove_dir_all(c.parent().unwrap());
+    }
+
+    #[test]
+    fn the_cache_stays_under_its_size() {
+        let (c, _) = dirs("trim");
+        let t = c.join("accounts/aa/thumbnail");
+        for i in 0..20u64 {
+            let p = t.join(format!("{i:02}"));
+            std::fs::write(&p, vec![0; 100]).unwrap();
+            std::fs::File::open(&p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(i)).unwrap();
+        }
+        let left = || std::fs::read_dir(&t).unwrap().count();
+        trim(std::slice::from_ref(&t), 5000);
+        assert_eq!(left(), 21);
+        trim(std::slice::from_ref(&t), 1000);
+        // The oldest go first ("f" was written last).
+        assert!(!t.join("00").exists() && t.join("19").exists() && t.join("f").exists());
+        assert!(left() <= 10);
+        let _ = std::fs::remove_dir_all(c.parent().unwrap());
+    }
+
+    #[test]
+    fn an_account_has_one_folder_of_its_own() {
+        assert_eq!(mark("https://a.example.org/api|u1"), mark("https://a.example.org/api|u1"));
+        assert_ne!(mark("https://a.example.org/api|u1"), mark("https://b.example.org/api|u1"));
+        for bad in ["", "../x", "/etc", "a/b", "."] {
+            assert_eq!(folder(bad), "none");
+        }
+    }
+}

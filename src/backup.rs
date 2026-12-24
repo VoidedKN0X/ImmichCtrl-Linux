@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha1::Digest;
 
 use crate::api::Client;
-use crate::data::prefs;
+use crate::data::{kept, prefs};
 use crate::rt;
 use crate::ui::window::Window;
 
@@ -36,39 +36,71 @@ struct Done {
 #[derive(Default, Serialize, Deserialize)]
 struct Db {
     files: HashMap<String, Done>,
+    /// From a version that didn't note whose server these files are on: asked first ([fill_ids]).
+    #[serde(default)]
+    unsure: bool,
 }
 
-fn db_path() -> PathBuf {
-    glib::user_data_dir().join("immichctrl").join("backup.json")
-}
+/// What each account's server has of this phone, in the account's own folder.
+const DB: &str = "backup.json";
 
-fn load_db() -> Db {
-    std::fs::read(db_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn load_db(owner: &str) -> Db {
+    std::fs::read(kept::data(owner).join(DB)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 /// One change at a time, on what is on disk now: a backup run, an upload you picked and a photo saved
 /// to the phone can all note something at once. Written whole or not at all.
-fn change_db(f: impl FnOnce(&mut Db)) {
+fn change_db(owner: &str, f: impl FnOnce(&mut Db)) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut db = load_db();
+    let mut db = load_db(owner);
     f(&mut db);
-    let p = db_path();
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
     if let Ok(j) = serde_json::to_vec(&db) {
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, j).is_ok() {
-            let _ = std::fs::rename(tmp, p);
+        kept::write(&kept::data(owner), DB, &j);
+    }
+}
+
+/// The list of earlier versions, which didn't say whose it was, goes to the account in use. Its server is
+/// asked about every file before the list counts for a backup ([fill_ids]).
+pub fn adopt_old(owner: &str) {
+    let old = glib::user_data_dir().join("immichctrl").join(DB);
+    let Ok(b) = std::fs::read(&old) else { return };
+    if !kept::data(owner).join(DB).exists() {
+        let mut db: Db = serde_json::from_slice(&b).unwrap_or_default();
+        db.unsure = true;
+        let Ok(j) = serde_json::to_vec(&db) else { return };
+        if !kept::write(&kept::data(owner), DB, &j) {
+            return;
         }
+    }
+    let _ = std::fs::remove_file(old);
+}
+
+/// Backup was on in a version that didn't note for whom: it is for the account in use at the first start.
+pub fn note_account(owner: &str) {
+    let mut p = prefs::load();
+    if p.backup_enabled && p.backup_account.is_empty() {
+        p.backup_account = owner.into();
+        prefs::save(&p);
+    }
+}
+
+/// The account signed out: automatic backup, if it was for this one, is off, and doesn't start by itself
+/// when somebody signs in again.
+pub fn account_gone(owner: &str) {
+    let mut p = prefs::load();
+    if p.backup_enabled && p.backup_account == owner {
+        p.backup_enabled = false;
+        p.backup_account = String::new();
+        prefs::save(&p);
+        crate::set_resident(false);
     }
 }
 
 /// Notes that the server has this file.
-fn note(path: &Path, size: u64, mtime: i64, checksum: &str, id: &str) {
+fn note(owner: &str, path: &Path, size: u64, mtime: i64, checksum: &str, id: &str) {
     let done = Done { size, mtime, checksum: checksum.into(), id: id.into() };
-    change_db(|db| {
+    change_db(owner, |db| {
         db.files.insert(path.display().to_string(), done);
     });
 }
@@ -120,14 +152,10 @@ pub fn start(win: &Window) {
     if STARTED.with(|s| s.replace(true)) {
         return;
     }
-    if prefs::load().backup_enabled {
-        run_now(win);
-    }
+    run_auto(win);
     let win = win.clone();
     glib::timeout_add_seconds_local(15 * 60, move || {
-        if prefs::load().backup_enabled {
-            run_now(&win);
-        }
+        run_auto(&win);
         glib::ControlFlow::Continue
     });
 }
@@ -145,6 +173,14 @@ pub fn charging() -> bool {
         .and_then(|v| v.get::<bool>())
         .map(|on_battery| !on_battery)
         .unwrap_or(true)
+}
+
+/// The backup that goes by itself: only for the account it was turned on for. Changing to another account
+/// or server never starts uploading the phone's photos there.
+pub fn run_auto(win: &Window) {
+    if win.client().is_some_and(|c| prefs::load().backs_up(&c.owner)) {
+        run_now(win);
+    }
 }
 
 pub fn run_now(win: &Window) {
@@ -165,8 +201,7 @@ pub fn run_now(win: &Window) {
     let (tx, rx) = async_channel::unbounded::<Status>();
     publish(Status { running: true, ..Default::default() });
     rt::rt().spawn(async move {
-        let result = run(client.clone(), p, tx.clone()).await;
-        let _ = fill_ids(&client).await;
+        let result = run(client, p, tx.clone()).await;
         let mut last = Status::default();
         last.last_run = glib::DateTime::now_local().ok().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string());
         if let Err(e) = result {
@@ -247,7 +282,8 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
     for f in &p.backup_folders {
         scan(Path::new(f), &mut files);
     }
-    let db = tokio::task::spawn_blocking(load_db).await?;
+    fill_ids(&client).await?;
+    let db = read_db(&client).await?;
     // What's new or changed since the last run.
     let (wifi, since) = (on_wifi(), since_secs(&p.backup_since));
     let mut todo = vec![];
@@ -335,7 +371,8 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
             }
             let _ = tx.send(st.clone()).await;
         }
-        tokio::task::spawn_blocking(move || change_db(|db| db.files.extend(noted))).await?;
+        let owner = client.owner.clone();
+        tokio::task::spawn_blocking(move || change_db(&owner, |db| db.files.extend(noted))).await?;
     }
     // Album sync: each phone folder becomes an Immich album of the same name.
     // A bonus: the photos themselves are already uploaded, so a failure here isn't one of the backup.
@@ -375,7 +412,7 @@ async fn file_into_albums(client: &Client, by_folder: HashMap<PathBuf, Vec<Strin
 /// "Reorganise into albums": also files everything that was backed up from this phone before.
 pub async fn reorganise(client: &Client) -> Result<()> {
     fill_ids(client).await?;
-    let db = tokio::task::spawn_blocking(load_db).await?;
+    let db = read_db(client).await?;
     let mut by: HashMap<PathBuf, Vec<String>> = HashMap::new();
     for (p, d) in db.files {
         let p = PathBuf::from(p);
@@ -388,8 +425,8 @@ pub async fn reorganise(client: &Client) -> Result<()> {
 
 /// "Check everything again": forgets what was backed up from this phone. The next backup compares every
 /// photo with the server by its content, so nothing is uploaded twice.
-pub fn forget_all() {
-    change_db(|db| db.files.clear());
+pub fn forget_all(owner: &str) {
+    change_db(owner, |db| *db = Db::default());
 }
 
 /// What "Free up space" leaves on the phone.
@@ -411,9 +448,9 @@ pub struct Plan {
 }
 
 /// The folders on this phone with backed-up photos and videos in them, and how many.
-pub fn backed_up_folders() -> std::collections::BTreeMap<String, usize> {
+pub fn backed_up_folders(owner: &str) -> std::collections::BTreeMap<String, usize> {
     let mut v = std::collections::BTreeMap::new();
-    for f in freeable().0 {
+    for f in freeable_in(&load_db(owner)).0 {
         *v.entry(folder_of(&f)).or_insert(0) += 1;
     }
     v
@@ -426,7 +463,8 @@ fn folder_of(p: &Path) -> String {
 /// What could go from this phone with these choices: backed up from here, unchanged since, and on the
 /// server outside its trash (asked now). [remove_copies] reads and asks again when it really happens.
 pub async fn plan_free_up(client: &Client, opt: FreeUp, now: i64, progress: impl Fn(usize, usize)) -> Result<Plan> {
-    let db = tokio::task::spawn_blocking(load_db).await?;
+    fill_ids(client).await?;
+    let db = read_db(client).await?;
     plan_from(client, &db, opt, now, progress).await
 }
 
@@ -490,12 +528,7 @@ fn since_secs(day: &str) -> i64 {
     glib::DateTime::from_iso8601(&format!("{day}T00:00:00Z"), None).map(|d| d.to_unix()).unwrap_or(0)
 }
 
-/// Backed-up files still on the phone (for Free up space), with their total size.
-pub fn freeable() -> (Vec<PathBuf>, u64) {
-    freeable_in(&load_db())
-}
-
-/// Only files that are still exactly what was backed up: same size and same change time. One that
+/// Backed-up files still on the phone (for Free up space), with their total size: only files that are still exactly what was backed up: same size and same change time. One that
 /// was edited since is a new file as far as the server goes, and stays.
 fn freeable_in(db: &Db) -> (Vec<PathBuf>, u64) {
     let mut size = 0;
@@ -580,7 +613,8 @@ pub async fn upload_picked(client: &Client, paths: Vec<PathBuf>) -> (Vec<String>
         match send_file(client, &p).await {
             Ok((s, size, mtime, sum)) => {
                 ids.push(s.id.clone());
-                let _ = tokio::task::spawn_blocking(move || note(&p, size, mtime, &sum, &s.id)).await;
+                let owner = client.owner.clone();
+                let _ = tokio::task::spawn_blocking(move || note(&owner, &p, size, mtime, &sum, &s.id)).await;
             }
             Err(e) => failed = Some(e),
         }
@@ -590,20 +624,20 @@ pub async fn upload_picked(client: &Client, paths: Vec<PathBuf>) -> (Vec<String>
 
 /// A photo saved from the server to this phone: it is backed up already. `checksum` is the server's.
 /// False when the file isn't what the server has (cut off, or changed on the way).
-pub fn saved_from_server(path: &Path, checksum: &str, id: &str) -> Result<bool> {
+pub fn saved_from_server(owner: &str, path: &Path, checksum: &str, id: &str) -> Result<bool> {
     let sum = sha1_file(path)?;
     if crate::data::files::checksum_hex(checksum).is_some_and(|s| s != sum) {
         return Ok(false);
     }
     let md = std::fs::metadata(path)?;
-    note(path, md.len(), mtime_secs(&md), &sum, id);
+    note(owner, path, md.len(), mtime_secs(&md), &sum, id);
     Ok(true)
 }
 
 /// This phone's copies of these photos that are still what was backed up: (id, file).
-pub fn phone_copies(ids: &[String]) -> Vec<(String, PathBuf)> {
+pub fn phone_copies(owner: &str, ids: &[String]) -> Vec<(String, PathBuf)> {
     let want: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-    load_db()
+    load_db(owner)
         .files
         .into_iter()
         .filter(|(p, d)| want.contains(d.id.as_str()) && std::fs::metadata(p).is_ok_and(|m| m.len() == d.size && mtime_secs(&m) == d.mtime))
@@ -627,8 +661,9 @@ pub struct Removed {
 pub async fn remove_copies(client: &Client, files: Vec<PathBuf>) -> Removed {
     let out = remove_with(client, files, std::sync::Arc::new(|p: &Path| Ok(gio::File::for_path(p).trash(gio::Cancellable::NONE)?))).await;
     let gone: Vec<String> = out.files.iter().map(|p| p.display().to_string()).collect();
+    let owner = client.owner.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        change_db(|db| {
+        change_db(&owner, |db| {
             for g in &gone {
                 db.files.remove(g);
             }
@@ -716,30 +751,45 @@ pub fn trash_local(files: &[PathBuf]) -> (usize, Option<anyhow::Error>) {
     (n, failed)
 }
 
-/// Asks the server for the ids of files backed up by a version that didn't note them (only what was
-/// noted already is sent: the checksums).
+async fn read_db(client: &Client) -> Result<Db> {
+    let owner = client.owner.clone();
+    Ok(tokio::task::spawn_blocking(move || load_db(&owner)).await?)
+}
+
+/// Asks the server about files backed up by a version that didn't note their ids (only what was noted
+/// already is sent: the checksums). A list of which it isn't sure whose it is ([adopt_old]) is asked
+/// about whole, and what this server doesn't have leaves it: it is backed up like any new file.
 async fn fill_ids(client: &Client) -> Result<()> {
-    let db = tokio::task::spawn_blocking(load_db).await?;
-    let missing: Vec<(String, String)> = db.files.into_iter().filter(|(_, d)| d.id.is_empty() && !d.checksum.is_empty()).map(|(p, d)| (p, d.checksum)).collect();
-    for chunk in missing.chunks(500) {
-        let found: Vec<(String, String)> = client.bulk_upload_check(chunk).await?.results.into_iter().filter(|r| r.safely_on_server()).map(|r| (r.id.clone(), r.asset_id.unwrap_or_default())).collect();
-        tokio::task::spawn_blocking(move || {
-            change_db(|db| {
-                for (p, id) in found {
-                    if let Some(d) = db.files.get_mut(&p) {
-                        d.id = id;
-                    }
-                }
-            })
-        })
-        .await?;
+    let db = read_db(client).await?;
+    let unsure = db.unsure;
+    let ask: Vec<(String, String)> = db.files.into_iter().filter(|(_, d)| (unsure || d.id.is_empty()) && !d.checksum.is_empty()).map(|(p, d)| (p, d.checksum)).collect();
+    if ask.is_empty() && !unsure {
+        return Ok(());
     }
+    let mut found: HashMap<String, String> = HashMap::new();
+    for chunk in ask.chunks(500) {
+        found.extend(client.bulk_upload_check(chunk).await?.results.into_iter().filter(|r| r.safely_on_server()).map(|r| (r.id.clone(), r.asset_id.unwrap_or_default())));
+    }
+    let owner = client.owner.clone();
+    tokio::task::spawn_blocking(move || change_db(&owner, |db| merge_ids(db, unsure, found))).await?;
     Ok(())
 }
 
+fn merge_ids(db: &mut Db, unsure: bool, mut found: HashMap<String, String>) {
+    if unsure {
+        db.files.retain(|p, _| found.contains_key(p));
+        db.unsure = false;
+    }
+    for (p, d) in &mut db.files {
+        if let Some(id) = found.remove(p) {
+            d.id = id;
+        }
+    }
+}
+
 /// Every phone file that's backed up (or found on the server), for "On this device".
-pub fn backed_up_paths() -> std::collections::HashSet<String> {
-    load_db().files.into_keys().collect()
+pub fn backed_up_paths(owner: &str) -> std::collections::HashSet<String> {
+    load_db(owner).files.into_keys().collect()
 }
 
 /// The photos and videos in `dir` and its subfolders.
@@ -761,6 +811,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[tokio::test]
+    async fn an_old_list_is_checked_with_the_account_it_goes_to() {
+        use crate::api::fake::{serve, Answer};
+        let owner = kept::mark("backup-test");
+        kept::open(&owner);
+        let d = |sum: &str, id: &str| Done { size: 1, mtime: 1, checksum: sum.into(), id: id.into() };
+        change_db(&owner, |db| {
+            db.unsure = true;
+            db.files = HashMap::from([("/p/here.jpg".into(), d("s1", "old-1")), ("/p/other-server.jpg".into(), d("s2", "old-2"))]);
+        });
+        let with = |answer: fn(&str, &str, &str) -> Answer| {
+            let mut c = serve(answer).client;
+            c.owner = owner.as_str().into();
+            c
+        };
+        // Cut off: nothing is decided.
+        assert!(fill_ids(&with(|_, _, _| Answer::Cut(b"{\"results\":[".to_vec()))).await.is_err());
+        assert!(load_db(&owner).unsure && load_db(&owner).files.len() == 2);
+        let c = with(|_, _, _| Answer::Json(200, r#"{"results":[{"id":"/p/here.jpg","action":"reject","reason":"duplicate","assetId":"new-1"},{"id":"/p/other-server.jpg","action":"accept"}]}"#.into()));
+        fill_ids(&c).await.unwrap();
+        let db = load_db(&owner);
+        assert!(!db.unsure && db.files.len() == 1 && db.files["/p/here.jpg"].id == "new-1");
+        // Another account has its own list, and after signing out nothing is noted any more.
+        assert!(backed_up_paths(&kept::mark("backup-test-2")).is_empty());
+        kept::forget(&owner);
+        note(&owner, Path::new("/p/late.jpg"), 1, 1, "s3", "x");
+        assert!(backed_up_paths(&owner).is_empty() && !kept::data(&owner).exists());
+    }
+
+    #[test]
+    fn backup_is_for_the_account_it_was_turned_on_for() {
+        let mut p = prefs::Prefs { backup_enabled: true, backup_account: "a1".into(), ..Default::default() };
+        assert!(p.backs_up("a1") && !p.backs_up("b2") && !p.backs_up(""));
+        p.backup_enabled = false;
+        assert!(!p.backs_up("a1"));
     }
 
     #[test]

@@ -82,6 +82,9 @@ pub struct Client {
     pub base: String,
     auth: Option<(AuthType, String)>,
     http: reqwest::Client,
+    /// Whose sign-in this is (kept::mark): what is kept on the phone goes into that account's folder.
+    /// Empty before signing in; nothing is kept then.
+    pub owner: std::sync::Arc<str>,
 }
 
 /// A failure already told in plain words and in the phone's language.
@@ -122,11 +125,11 @@ impl Client {
     }
 
     pub fn with_connection(base: &str, auth: Option<(AuthType, String)>, conn: &Connection) -> Result<Self> {
-        Ok(Self { base: base.trim_end_matches('/').to_string(), auth, http: conn.http()? })
+        Ok(Self { base: base.trim_end_matches('/').to_string(), auth, http: conn.http()?, owner: "".into() })
     }
 
     pub fn with_auth(&self, auth: (AuthType, String)) -> Self {
-        Self { base: self.base.clone(), auth: Some(auth), http: self.http.clone() }
+        Self { base: self.base.clone(), auth: Some(auth), http: self.http.clone(), owner: self.owner.clone() }
     }
 
     /// Signed in with an API key instead of a password.

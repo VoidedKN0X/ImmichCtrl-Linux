@@ -303,9 +303,11 @@ pub fn people(win: &Window, client: Client) {
 
 fn merge_people(win: &Window, client: &Client, into: String, others: Vec<String>, then: Rc<dyn Fn()>) {
     let (c, w) = (client.clone(), win.clone());
-    run(win, async move { c.merge_people(&into, &others).await }, move |r| {
+    let done = move |r: Vec<crate::api::models::BulkIdResult>| {
         let failed = r.iter().filter(|r| !r.success).count();
         w.toast(&if failed > 0 { plural("{a0} person couldn't be changed", "{a0} people couldn't be changed", failed) } else { t("Merged").to_string() });
+    };
+    sheet::change(win, async move { c.merge_people(&into, &others).await }, done, move || {
         then();
         grid::refresh_all();
     });
@@ -725,7 +727,7 @@ pub fn shared_links(win: &Window, client: Client) {
                             let (w, c, id, again) = (w.clone(), c.clone(), l.id.clone(), again.clone());
                             v.push(danger("user-trash-symbolic", t("Delete link"), move || {
                                 let (c, id, again) = (c.clone(), id.clone(), again.clone());
-                                sheet::task(&w, t("Link deleted").into(), async move { c.delete_shared_link(&id).await }, move || again());
+                                sheet::change_task(&w, t("Link deleted").into(), async move { c.delete_shared_link(&id).await }, move || again());
                             }));
                         }
                         sheet::actions(&w, t("Shared link"), v);
@@ -937,7 +939,7 @@ pub fn tag_page(win: &Window, client: Client, id: String, name: String) {
             let (w, c, id) = (win.clone(), client.clone(), id.clone());
             sheet::confirm(&win, &f("Delete the tag \"{a0}\"?", &[("a0", &name)]), t("The photos stay; only the tag is removed."), t("Delete"), true, move || {
                 let (c, id, w2) = (c.clone(), id.clone(), w.clone());
-                sheet::task(&w, t("Tag deleted").into(), async move { c.delete_tag(&id).await }, move || {
+                sheet::change_task(&w, t("Tag deleted").into(), async move { c.delete_tag(&id).await }, move || {
                     w2.nav().pop();
                 });
             });
@@ -991,7 +993,7 @@ pub fn on_this_device(win: &Window, client: Client) {
     let group = adw::PreferencesGroup::builder().title(crate::i18n::t("Folders on this phone")).build();
     page.add(&group);
     let p = crate::data::prefs::load();
-    let backed = crate::backup::backed_up_paths();
+    let backed = crate::backup::backed_up_paths(&client.owner);
     for folder in p.backup_folders {
         let files = crate::backup::media_in(std::path::Path::new(&folder));
         let done = files.iter().filter(|f| backed.contains(&f.display().to_string())).count();
@@ -1278,14 +1280,14 @@ pub fn offline(win: &Window, client: Client) {
     let (page, _) = list_page(win, crate::i18n::t("Available offline"));
     let group = adw::PreferencesGroup::builder().description(crate::i18n::t("Albums kept on this phone, viewable without a connection. Keep an album offline from its menu.")).build();
     page.add(&group);
-    for album in crate::data::offline::list() {
+    for album in crate::data::offline::list(&client.owner) {
         let row = adw::ActionRow::builder().title(glib::markup_escape_text(&album.name)).subtitle(crate::i18n::f("{a0} items", &[("a0", &album.files.len() as &dyn std::fmt::Display)])).activatable(true).build();
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Remove from this phone")).css_classes(["flat"]).build();
         row.add_suffix(&del);
         {
-            let (group, row2, id) = (group.clone(), row.clone(), album.id.clone());
+            let (group, row2, id, owner) = (group.clone(), row.clone(), album.id.clone(), client.owner.clone());
             del.connect_clicked(move |_| {
-                crate::data::offline::remove(&id);
+                crate::data::offline::remove(&owner, &id);
                 group.remove(&row2);
             });
         }

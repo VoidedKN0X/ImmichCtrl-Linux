@@ -153,7 +153,26 @@ pub fn run<T: Send + 'static>(win: &Window, fut: impl Future<Output = anyhow::Re
     });
 }
 
-/// The same, with a message when it worked.
+/// For changes on the server. `always` runs afterwards whatever came of it: an answer that was cut off says
+/// nothing about what the server did, so what is on screen is asked for again.
+pub fn change<T: Send + 'static>(win: &Window, fut: impl Future<Output = anyhow::Result<T>> + Send + 'static, ok: impl FnOnce(T) + 'static, always: impl FnOnce() + 'static) {
+    let win = win.clone();
+    rt::spawn_local(async move {
+        match rt::run(fut).await {
+            Ok(v) => ok(v),
+            Err(e) => win.toast(&util::humanize(&e)),
+        }
+        always();
+    });
+}
+
+/// [change] with a message when it worked.
+pub fn change_task(win: &Window, done: String, fut: impl Future<Output = anyhow::Result<()>> + Send + 'static, always: impl FnOnce() + 'static) {
+    let w = win.clone();
+    change(win, fut, move |_| w.toast(&done), always);
+}
+
+/// The same as [run], with a message when it worked.
 pub fn task(win: &Window, done: String, fut: impl Future<Output = anyhow::Result<()>> + Send + 'static, then: impl FnOnce() + 'static) {
     let w = win.clone();
     run(win, fut, move |_| {

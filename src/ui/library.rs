@@ -69,7 +69,7 @@ pub fn open_collection(win: &Window, client: Client, title: &str, query: Timelin
             let (w, c) = (win.clone(), client.clone());
             sheet::confirm(&win, crate::i18n::t("Restore everything?"), crate::i18n::t("All items in the trash go back to where they were."), crate::i18n::t("Restore"), false, move || {
                 let c = c.clone();
-                sheet::task(&w, crate::i18n::t("Restored").into(), async move { c.restore_trash().await }, grid::refresh_all);
+                sheet::change_task(&w, crate::i18n::t("Restored").into(), async move { c.restore_trash().await }, grid::refresh_all);
             });
         });
     }
@@ -79,7 +79,7 @@ pub fn open_collection(win: &Window, client: Client, title: &str, query: Timelin
             let (w, c) = (win.clone(), client.clone());
             sheet::confirm(&win, crate::i18n::t("Empty the trash?"), crate::i18n::t("Everything in the trash is deleted from the server for good."), crate::i18n::t("Empty trash"), true, move || {
                 let c = c.clone();
-                sheet::task(&w, crate::i18n::t("Emptying the trash").into(), async move { c.empty_trash().await }, grid::refresh_all);
+                sheet::change_task(&w, crate::i18n::t("Emptying the trash").into(), async move { c.empty_trash().await }, grid::refresh_all);
             });
         });
     }

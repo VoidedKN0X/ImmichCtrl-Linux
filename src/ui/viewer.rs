@@ -475,7 +475,7 @@ impl State {
             let (st, album, a) = (self.clone(), id.clone(), a.clone());
             v.push(item("list-remove-symbolic", t("Remove from album"), move || actions::remove_from_album(&st.win, &st.client, album.clone(), std::slice::from_ref(&a))));
         }
-        if !crate::backup::phone_copies(std::slice::from_ref(&a.id)).is_empty() {
+        if !crate::backup::phone_copies(&self.client.owner, std::slice::from_ref(&a.id)).is_empty() {
             v.push(item("phone-symbolic", t("Delete from this phone only"), act(|st, a| actions::delete_from_phone(&st.win, &st.client, &[a]))));
         }
         if mine {
@@ -598,7 +598,7 @@ impl State {
         ov.add_overlay(&spin);
         stack.add_named(&ov, Some("poster"));
         // GTK's player can't send the sign-in header, so the video is fetched first.
-        let path = thumbs::video_path(&a.id);
+        let path = thumbs::video_path(&self.client.owner, &a.id);
         let (client, id, stack2, win) = (self.client.clone(), a.id.clone(), stack.clone(), self.win.clone());
         rt::spawn_local(async move {
             let p = path.clone();
@@ -606,8 +606,12 @@ impl State {
                 if tokio::fs::metadata(&p).await.is_ok() {
                     return Ok(());
                 }
-                if let Some(d) = p.parent() {
-                    tokio::fs::create_dir_all(d).await?;
+                if thumbs::is_private(&id) {
+                    if let Some(d) = p.parent() {
+                        tokio::fs::create_dir_all(d).await?;
+                    }
+                } else {
+                    crate::data::kept::make(&crate::data::kept::cache(&client.owner), "video")?;
                 }
                 client.download(&format!("/assets/{id}/video/playback"), &p).await
             })

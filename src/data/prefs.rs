@@ -66,6 +66,8 @@ pub struct Prefs {
     pub admin_disk_percent: u32,
     // Backup
     pub backup_enabled: bool,
+    /// Whose backup it is (kept::mark); empty until the first start of a version that notes it.
+    pub backup_account: String,
     pub backup_folders: Vec<String>,
     /// Keep running with the window closed and start at login, so backup runs.
     pub background: bool,
@@ -80,6 +82,13 @@ pub struct Prefs {
     pub backup_since: String,
     /// Phone folders become matching Immich albums.
     pub album_sync: bool,
+}
+
+impl Prefs {
+    /// Automatic backup is on, and for this account.
+    pub fn backs_up(&self, owner: &str) -> bool {
+        self.backup_enabled && self.backup_account == owner
+    }
 }
 
 impl Default for Prefs {
@@ -122,6 +131,7 @@ impl Default for Prefs {
             admin_alerts: true,
             admin_disk_percent: 90,
             backup_enabled: false,
+            backup_account: String::new(),
             backup_folders: vec![pictures.display().to_string(), videos.display().to_string()],
             background: true,
             backup_parallel: 2,
