@@ -176,6 +176,8 @@ pub async fn remove(a: &Account) -> Result<()> {
     list.retain(|x| x.key() != a.key());
     if list.is_empty() {
         kr.delete(&attributes()).await?;
+        // (It holds the server and the user.)
+        let _ = std::fs::remove_file(active_path());
     } else {
         store(&kr, &list).await?;
         set_active(&list[0]);
