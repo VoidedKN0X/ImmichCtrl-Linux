@@ -161,6 +161,10 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
         let watch = watch.clone();
         page.connect_map(move |_| watch());
     }
+    // (Pushed on a window that shows, it is there already.)
+    if page.is_mapped() {
+        watch();
+    }
     {
         let unlock = unlock.clone();
         let (w, sw) = (win.clone(), watch.clone());
