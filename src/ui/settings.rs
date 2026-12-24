@@ -110,8 +110,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     combo(&g, crate::i18n::t("Lock again"), &[("0", crate::i18n::t("As soon as you leave the app")), ("60", crate::i18n::t("After 1 minute away")), ("300", crate::i18n::t("After 5 minutes away")), ("900", crate::i18n::t("After 15 minutes away")), ("3600", crate::i18n::t("After 1 hour away")), ("4294967295", crate::i18n::t("Only when the app restarts"))], |p| p.app_lock_timeout.to_string(), |p, v| p.app_lock_timeout = v.parse().unwrap_or(0));
     switch(&g, crate::i18n::t("Fingerprint for the locked folder"), crate::i18n::t("Remembers your locked-folder PIN on this phone, released by the fingerprint"), |p| p.locked_folder_fingerprint, |p, v| p.locked_folder_fingerprint = v);
     switch(&g, crate::i18n::t("Read-only mode"), crate::i18n::t("Only the timeline, nothing can be changed. Good for handing the phone to a child."), |p| p.read_only, |p, v| p.read_only = v);
-    switch(&g, crate::i18n::t("Show maps"), crate::i18n::t("Map tiles come from OpenStreetMap, which sees your IP address and the area shown"), |p| p.show_maps, |p, v| p.show_maps = v);
-    switch(&g, crate::i18n::t("Map in photo details"), crate::i18n::t("A small map of where a photo was taken, loaded as soon as you open its details. The map provider then sees your IP address and that place"), |p| p.mini_map, |p, v| p.mini_map = v);
+    let maps = switch(&g, crate::i18n::t("Show maps"), crate::i18n::t("Map tiles come from OpenStreetMap, which sees your IP address and the area shown"), |p| p.show_maps, |p, v| p.show_maps = v);
+    let mini = switch(&g, crate::i18n::t("Map in photo details"), crate::i18n::t("A small map of where a photo was taken, loaded as soon as you open its details. The map provider then sees your IP address and that place"), |p| p.mini_map, |p, v| p.mini_map = v);
+    // Only with maps on, as on Android.
+    maps.bind_property("active", &mini, "visible").sync_create().build();
     page.add(&g);
 
     // Photos.

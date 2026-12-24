@@ -210,7 +210,9 @@ fn fill(win: &Window, client: &Client, col: &gtk::Box, d: &adw::Dialog, x: Asset
     }
     col.append(&list);
     #[cfg(feature = "maps")]
-    if let (Some((lat, lon)), true) = (at, crate::data::prefs::load().mini_map) {
+    let maps = crate::data::prefs::load();
+    #[cfg(feature = "maps")]
+    if let (Some((lat, lon)), true) = (at, maps.show_maps && maps.mini_map) {
         if let Some(m) = mini_map(lat, lon) {
             col.append(&m);
         }
