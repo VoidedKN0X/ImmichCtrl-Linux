@@ -73,11 +73,33 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     settings.add(&maxv);
     settings.add(&since);
     settings.add(&sync);
+    let file = adw::ActionRow::builder().title(crate::i18n::t("Reorganise into albums")).subtitle(crate::i18n::t("Also file everything already backed up from this phone")).activatable(true).visible(p.album_sync).build();
+    file.add_suffix(&gtk::Image::from_icon_name("folder-pictures-symbolic"));
+    settings.add(&file);
+    {
+        let w = win.clone();
+        file.connect_activated(move |row| {
+            let Some(client) = w.client() else { return };
+            w.toast(crate::i18n::t("Filing backed-up photos into albums"));
+            row.set_sensitive(false);
+            let (w, row) = (w.clone(), row.downgrade());
+            crate::rt::spawn_local(async move {
+                let r = crate::rt::run(async move { backup::reorganise(&client).await }).await;
+                if let Some(row) = row.upgrade() {
+                    row.set_sensitive(true);
+                }
+                match r {
+                    Ok(()) => crate::ui::library::reload_albums(),
+                    Err(e) => w.toast(&util::humanize(&e)),
+                }
+            });
+        });
+    }
     page.add(&settings);
     wifi.connect_active_notify(|r| { let mut p = prefs::load(); p.backup_wifi_only = r.is_active(); prefs::save(&p); });
     charge.connect_active_notify(|r| { let mut p = prefs::load(); p.backup_charging_only = r.is_active(); prefs::save(&p); });
     vwifi.connect_active_notify(|r| { let mut p = prefs::load(); p.backup_videos_wifi_only = r.is_active(); prefs::save(&p); });
-    sync.connect_active_notify(|r| { let mut p = prefs::load(); p.album_sync = r.is_active(); prefs::save(&p); });
+    sync.connect_active_notify(move |r| { let mut p = prefs::load(); p.album_sync = r.is_active(); prefs::save(&p); file.set_visible(r.is_active()); });
     {
         let w = win.clone();
         since.connect_activated(move |row| {
@@ -108,29 +130,14 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
 
     // Free up space: backed-up photos go to the trash on this phone.
-    let free = adw::PreferencesGroup::builder().title(crate::i18n::t("Free up space")).build();
-    let (files, size) = backup::freeable();
-    let free_row = adw::ButtonRow::builder().title(crate::i18n::f("Remove {a0} backed-up photos and videos ({a1}) from this phone", &[("a0", &files.len() as &dyn std::fmt::Display), ("a1", &util::bytes(size as i64) as &dyn std::fmt::Display)])).sensitive(!files.is_empty()).build();
+    let free = adw::PreferencesGroup::new();
+    let free_row = adw::ActionRow::builder().title(crate::i18n::t("Free up space")).subtitle(crate::i18n::t("Remove phone copies of photos that are backed up")).activatable(true).build();
+    free_row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     free.add(&free_row);
-    free.set_description(Some(crate::i18n::t("They stay safe on your Immich server, and go to this phone's trash first.")));
     page.add(&free);
     {
         let w = win.clone();
-        free_row.connect_activated(move |row| {
-            let d = adw::AlertDialog::new(Some(crate::i18n::t("Free up space?")), Some(&crate::i18n::f("{a0} photos and videos that are safely on the server go to this phone's trash.", &[("a0", &files.len() as &dyn std::fmt::Display)])));
-            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Free up space"))]);
-            d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
-            let (files, w2, row) = (files.clone(), w.clone(), row.clone());
-            d.connect_response(None, move |_, r| {
-                if r != "ok" {
-                    return;
-                }
-                let n = files.iter().filter(|f| gtk::gio::File::for_path(f).trash(gtk::gio::Cancellable::NONE).is_ok()).count();
-                w2.toast(&crate::i18n::f("{n} moved to this phone's trash", &[("n", &n as &dyn std::fmt::Display)]));
-                row.set_sensitive(false);
-            });
-            d.present(Some(w.widget()));
-        });
+        free_row.connect_activated(move |_| w.push(&crate::ui::free_up::page(&w)));
     }
     {
         let win = win.clone();
@@ -188,6 +195,26 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         });
     }
     page.add(&folders);
+
+    let again = adw::PreferencesGroup::new();
+    let again_row = adw::ActionRow::builder().title(crate::i18n::t("Check everything again")).subtitle(crate::i18n::t("Forget what this phone has uploaded and re-check every photo with the server. Nothing is uploaded twice.")).activatable(true).build();
+    again_row.add_prefix(&gtk::Image::from_icon_name("view-refresh-symbolic"));
+    again.add(&again_row);
+    page.add(&again);
+    {
+        let w = win.clone();
+        again_row.connect_activated(move |_| {
+            let w2 = w.clone();
+            crate::ui::sheet::confirm(&w, crate::i18n::t("Check everything again?"), crate::i18n::t("The next backup compares every photo on this phone with the server. It takes a while but won't make duplicates."), crate::i18n::t("Check again"), false, move || {
+                // Not under a backup that is running: what it notes would be half a list.
+                if backup::status().running {
+                    return w2.toast(crate::i18n::t("A backup is running. Try again when it's done."));
+                }
+                backup::forget_all();
+                backup::run_now(&w2);
+            });
+        });
+    }
     util::toolbar_page(crate::i18n::t("Backup"), &crate::ui::util::back_bar(), &page)
 }
 

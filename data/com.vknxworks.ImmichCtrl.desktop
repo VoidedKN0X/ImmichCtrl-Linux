@@ -2,7 +2,13 @@
 Type=Application
 Name=ImmichCtrl
 GenericName=Photos
+GenericName[nl]=Foto's
+GenericName[fr]=Photos
+GenericName[de]=Fotos
 Comment=Your Immich photo library and backup
+Comment[nl]=Je Immich-fotobibliotheek en back-up
+Comment[fr]=Votre photothèque Immich et sa sauvegarde
+Comment[de]=Deine Immich-Fotobibliothek und Sicherung
 Exec=immichctrl %u
 Icon=com.vknxworks.ImmichCtrl
 Terminal=false

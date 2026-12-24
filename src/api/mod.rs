@@ -2,6 +2,8 @@
 //! The Immich REST API, as the Android app uses it (data/api/ImmichClient.kt, Endpoints.kt).
 
 pub mod calls;
+#[cfg(test)]
+pub mod fake;
 pub mod models;
 
 use anyhow::{bail, Context, Result};
@@ -110,6 +112,10 @@ impl std::fmt::Display for ApiError {
 }
 impl std::error::Error for ApiError {}
 
+/// How long a question to the server may take (not a photo or an upload: those take as long as they take).
+/// Without it a server that takes the question and never answers kept a page waiting for ever.
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(120);
+
 impl Client {
     pub fn new(base: &str, auth: Option<(AuthType, String)>) -> Result<Self> {
         Self::with_connection(base, auth, &Connection::default())
@@ -121,6 +127,11 @@ impl Client {
 
     pub fn with_auth(&self, auth: (AuthType, String)) -> Self {
         Self { base: self.base.clone(), auth: Some(auth), http: self.http.clone() }
+    }
+
+    /// Signed in with an API key instead of a password.
+    pub fn uses_api_key(&self) -> bool {
+        matches!(self.auth, Some((AuthType::ApiKey, _)))
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -156,17 +167,17 @@ impl Client {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
-        let resp = self.request(Method::GET, path).query(query).send().await.with_context(|| format!("GET {path}"))?;
+        let resp = self.request(Method::GET, path).query(query).timeout(ANSWER).send().await.with_context(|| format!("GET {path}"))?;
         Ok(Self::check(resp).await?.json().await?)
     }
 
     pub async fn send<T: DeserializeOwned>(&self, method: Method, path: &str, body: &Value) -> Result<T> {
-        let resp = self.request(method, path).json(body).send().await.with_context(|| format!("{path}"))?;
+        let resp = self.request(method, path).json(body).timeout(ANSWER).send().await.with_context(|| format!("{path}"))?;
         Ok(Self::check(resp).await?.json().await?)
     }
 
     pub async fn send_unit(&self, method: Method, path: &str, body: Option<&Value>) -> Result<()> {
-        let mut r = self.request(method, path);
+        let mut r = self.request(method, path).timeout(ANSWER);
         if let Some(b) = body {
             r = r.json(b);
         }
@@ -184,15 +195,26 @@ impl Client {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
         let resp = Self::check(self.request(Method::GET, path).send().await?).await?;
-        let tmp = dest.with_extension("part");
-        let mut file = tokio::fs::File::create(&tmp).await?;
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            file.write_all(&chunk?).await?;
+        // The whole name plus ".part": two files that differ only in their extension don't share one.
+        let mut tmp = dest.as_os_str().to_owned();
+        tmp.push(".part");
+        let tmp = std::path::PathBuf::from(tmp);
+        let written: Result<()> = async {
+            let mut file = tokio::fs::File::create(&tmp).await?;
+            let mut stream = resp.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                file.write_all(&chunk?).await?;
+            }
+            file.flush().await?;
+            tokio::fs::rename(&tmp, dest).await?;
+            Ok(())
         }
-        file.flush().await?;
-        tokio::fs::rename(&tmp, dest).await?;
-        Ok(())
+        .await;
+        if written.is_err() {
+            // Cut off halfway: nothing half stays behind.
+            let _ = tokio::fs::remove_file(&tmp).await;
+        }
+        written
     }
 }
 
@@ -263,5 +285,47 @@ async fn ping(http: &reqwest::Client, api: &str) -> bool {
     match http.get(format!("{api}/server/ping")).send().await {
         Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| v.get("res").cloned()).is_some(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::fake::{serve, Answer};
+
+    #[tokio::test]
+    async fn a_download_cut_off_halfway_leaves_nothing() {
+        let f = serve(|_, _, _| Answer::Cut(vec![7; 5000]));
+        let d = std::env::temp_dir().join(format!("immichctrl-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(f.client.download("/assets/a/original", &d.join("a.jpg")).await.is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn duplicates_with_nothing_kept_never_reach_the_server() {
+        let f = serve(|_, _, _| Answer::Json(200, "[]".into()));
+        f.client.resolve_duplicates(&[("d1".into(), vec![], vec!["a".into(), "b".into()])]).await.unwrap();
+        assert!(f.asked.lock().unwrap().is_empty());
+        f.client.resolve_duplicates(&[("d1".into(), vec![], vec!["a".into()]), ("d2".into(), vec!["c".into()], vec!["e".into()])]).await.unwrap();
+        let asked = f.asked.lock().unwrap().join("|");
+        assert!(asked.contains("d2") && !asked.contains("d1"), "{asked}");
+    }
+
+    #[tokio::test]
+    async fn an_older_server_only_trashes_what_was_not_kept() {
+        let f = serve(|_, p, _| if p.ends_with("/duplicates/resolve") { Answer::Json(404, "{}".into()) } else { Answer::Json(200, "{}".into()) });
+        let r = f.client.resolve_duplicates(&[("d".into(), vec!["keep".into()], vec!["bin".into()])]).await.unwrap();
+        assert!(r.iter().all(|r| r.success));
+        let asked = f.asked.lock().unwrap().clone();
+        let del = asked.iter().find(|a| a.starts_with("DELETE")).unwrap();
+        assert!(del.contains("bin") && !del.contains("keep") && del.contains("\"force\":false"), "{del}");
+    }
+
+    #[tokio::test]
+    async fn an_older_server_that_refuses_the_trash_is_an_error() {
+        let f = serve(|_, p, _| Answer::Json(if p.ends_with("/duplicates/resolve") { 404 } else { 500 }, "{}".into()));
+        assert!(f.client.resolve_duplicates(&[("d".into(), vec!["k".into()], vec!["b".into()])]).await.is_err());
+        assert_eq!(f.asked.lock().unwrap().len(), 2, "nothing more after the refusal");
     }
 }

@@ -152,6 +152,20 @@ pub fn row_tile(name: &str) -> gtk::Image {
     i
 }
 
+/// A small square picture of a photo on the server (an album's cover, a person's photo).
+pub fn thumb(client: &crate::api::Client, id: Option<&str>, size: i32) -> gtk::Widget {
+    let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).width_request(size).height_request(size).build();
+    if let Some(id) = id {
+        let p = pic.downgrade();
+        crate::data::thumbs::load(client, id, crate::data::thumbs::Size::Thumb, move |t| {
+            if let (Some(p), Some(t)) = (p.upgrade(), t) {
+                p.set_paintable(Some(&t));
+            }
+        });
+    }
+    gtk::Frame::builder().child(&pic).css_classes(["album-thumb"]).valign(gtk::Align::Center).halign(gtk::Align::Center).overflow(gtk::Overflow::Hidden).build().upcast()
+}
+
 /// A sub screen's top bar (ScreenTopBar): a 44 square back button with a thin edge, then the page's
 /// title on the left (titleLarge). The title follows the navigation page's; a title widget set later
 /// (a selection count) takes its place, an adw::WindowTitle only gives it its text. No back button on
@@ -160,7 +174,13 @@ pub fn back_bar() -> adw::HeaderBar {
     let hb = adw::HeaderBar::builder().show_back_button(false).show_start_title_buttons(false).show_end_title_buttons(false).css_classes(["ctrl-backbar"]).build();
     let empty = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     hb.set_title_widget(Some(&empty));
-    let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(crate::i18n::t("Back")).css_classes(["square-button", "back"]).valign(gtk::Align::Center).action_name("navigation.pop").visible(false).build();
+    let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(crate::i18n::t("Back")).css_classes(["square-button", "back"]).valign(gtk::Align::Center).visible(false).build();
+    // While photos are selected, back only ends that (as on Android).
+    back.connect_clicked(|b| {
+        if !crate::ui::grid::back_clears_selection() {
+            let _ = b.activate_action("navigation.pop", None);
+        }
+    });
     hb.pack_start(&back);
     let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
     let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-sub"]).visible(false).build();

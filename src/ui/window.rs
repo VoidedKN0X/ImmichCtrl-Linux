@@ -196,6 +196,10 @@ impl Window {
 
     pub fn signed_in(&self, a: Account) {
         self.0.account.replace(Some(a));
+        crate::data::thumbs::forget_private();
+        if let Some(c) = self.client() {
+            crate::ui::actions::learn_server(c);
+        }
         self.0.nav.replace(&[home::page(self)]);
         crate::backup::start(self);
         crate::ui::admin::start_alerts(self);

@@ -49,6 +49,17 @@ pub fn f(template: &'static str, args: &[(&str, &dyn std::fmt::Display)]) -> Str
     out
 }
 
+/// "1 item" or "12 items": `{a0}` is the number (French counts 0 as one).
+pub fn plural(one: &'static str, other: &'static str, n: usize) -> String {
+    let single = n == 1 || (n == 0 && language() == "fr");
+    f(if single { one } else { other }, &[("a0", &count(n as i64))])
+}
+
+/// "12 items"
+pub fn items(n: usize) -> String {
+    plural("{a0} item", "{a0} items", n)
+}
+
 /// A whole number with the language's thousands separator ("%,d" on Android).
 pub fn count(n: i64) -> String {
     let sep = match language() {

@@ -72,8 +72,7 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
             }
         });
     }
-    let title = header.title_widget().unwrap_or_else(|| adw::WindowTitle::new(crate::i18n::t("Photos"), "").upcast());
-    grid::selection_actions(win, &client, &g, header, &title);
+    crate::ui::actions::attach(win, &client, &g, header);
 
     // "On this day".
     let (win2, c2) = (win.clone(), client.clone());

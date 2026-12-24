@@ -22,6 +22,8 @@ pub struct TimelineQuery {
     /// "createdAt" sorts by upload date (Immich 3); None means date taken.
     pub order_by: Option<String>,
     pub user_id: Option<String>,
+    /// "asc" or "desc" (an album's own order).
+    pub order: Option<String>,
 }
 
 impl TimelineQuery {
@@ -38,6 +40,7 @@ impl TimelineQuery {
         put("visibility", &self.visibility);
         put("orderBy", &self.order_by);
         put("userId", &self.user_id);
+        put("order", &self.order);
         for (k, b) in [("isFavorite", self.is_favorite), ("isTrashed", self.is_trashed), ("withPartners", self.with_partners), ("withStacked", self.with_stacked)] {
             if let Some(b) = b {
                 v.push((k, b.to_string()));
@@ -56,6 +59,9 @@ impl Client {
     }
     pub async fn storage(&self) -> Result<ServerStorage> {
         self.get("/server/storage", &[]).await
+    }
+    pub async fn server_config(&self) -> Result<ServerConfig> {
+        self.get("/server/config", &[]).await
     }
     pub async fn login(&self, email: &str, password: &str) -> Result<LoginResponse> {
         self.send(Method::POST, "/auth/login", &json!({"email": email, "password": password})).await
@@ -107,17 +113,30 @@ impl Client {
     pub async fn create_album(&self, name: &str, asset_ids: &[String]) -> Result<Album> {
         self.send(Method::POST, "/albums", &json!({"albumName": name, "assetIds": asset_ids})).await
     }
-    pub async fn add_to_album(&self, album: &str, ids: &[String]) -> Result<()> {
-        self.send_unit(Method::PUT, &format!("/albums/{album}/assets"), Some(&json!({"ids": ids}))).await
+    pub async fn add_to_album(&self, album: &str, ids: &[String]) -> Result<Vec<BulkIdResult>> {
+        self.send(Method::PUT, &format!("/albums/{album}/assets"), &json!({"ids": ids})).await
     }
-    pub async fn remove_from_album(&self, album: &str, ids: &[String]) -> Result<()> {
-        self.send_unit(Method::DELETE, &format!("/albums/{album}/assets"), Some(&json!({"ids": ids}))).await
+    pub async fn remove_from_album(&self, album: &str, ids: &[String]) -> Result<Vec<BulkIdResult>> {
+        self.send(Method::DELETE, &format!("/albums/{album}/assets"), &json!({"ids": ids})).await
     }
     pub async fn delete_album(&self, album: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/albums/{album}"), None).await
     }
     pub async fn people(&self) -> Result<People> {
         self.get("/people", &[("withHidden", "false".into()), ("size", "500".into())]).await
+    }
+    /// Everyone, page after page.
+    pub async fn all_people(&self, hidden: bool) -> Result<Vec<Person>> {
+        let mut all: Vec<Person> = vec![];
+        for page in 1..=50 {
+            let p: People = self.get("/people", &[("withHidden", hidden.to_string()), ("size", "1000".into()), ("page", page.to_string())]).await?;
+            let n = p.people.len();
+            all.extend(p.people);
+            if !p.has_next_page || n == 0 {
+                break;
+            }
+        }
+        Ok(all)
     }
     pub async fn rename_person(&self, id: &str, name: &str) -> Result<()> {
         self.send_unit(Method::PUT, &format!("/people/{id}"), Some(&json!({"name": name}))).await
@@ -162,8 +181,27 @@ impl Client {
     pub async fn update_person(&self, id: &str, fields: Value) -> Result<()> {
         self.send_unit(Method::PUT, &format!("/people/{id}"), Some(&fields)).await
     }
-    pub async fn merge_people(&self, into: &str, ids: &[String]) -> Result<()> {
-        self.send_unit(Method::POST, &format!("/people/{into}/merge"), Some(&json!({"ids": ids}))).await
+    /// Folds `ids` into `into`: their faces become that person's.
+    pub async fn merge_people(&self, into: &str, ids: &[String]) -> Result<Vec<BulkIdResult>> {
+        match self.send(Method::POST, &format!("/people/{into}/merge"), &json!({"ids": ids})).await {
+            // Newer servers have one address for it, with the person that stays first.
+            Err(e) if is_404(&e) => {
+                let all: Vec<&str> = std::iter::once(into).chain(ids.iter().map(String::as_str)).collect();
+                self.send(Method::POST, "/people/merge", &json!({"ids": all})).await
+            }
+            r => r,
+        }
+    }
+    /// Hides or shows several people in one request.
+    pub async fn set_people_hidden(&self, ids: &[String], hidden: bool) -> Result<Vec<BulkIdResult>> {
+        let people: Vec<Value> = ids.iter().map(|id| json!({"id": id, "isHidden": hidden})).collect();
+        self.send(Method::PUT, "/people", &json!({"people": people})).await
+    }
+    pub async fn person(&self, id: &str) -> Result<Person> {
+        self.get(&format!("/people/{id}"), &[]).await
+    }
+    pub async fn person_photos(&self, id: &str) -> Result<i64> {
+        Ok(self.get::<Value>(&format!("/people/{id}/statistics"), &[]).await?["assets"].as_i64().unwrap_or(0))
     }
     pub async fn stack(&self, id: &str) -> Result<Stack> {
         self.get(&format!("/stacks/{id}"), &[]).await
@@ -173,6 +211,25 @@ impl Client {
     }
     pub async fn set_stack_primary(&self, id: &str, asset: &str) -> Result<()> {
         self.send_unit(Method::PUT, &format!("/stacks/{id}"), Some(&json!({"primaryAssetId": asset}))).await
+    }
+    pub async fn remove_from_stack(&self, id: &str, asset: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/stacks/{id}/assets/{asset}"), None).await
+    }
+    /// Takes a face that isn't one (or isn't theirs) off the photo.
+    pub async fn delete_face(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/faces/{id}"), Some(&json!({"force": false}))).await
+    }
+    /// One photo's own fields (description, rating).
+    pub async fn update_asset(&self, id: &str, fields: Value) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/assets/{id}"), Some(&fields)).await
+    }
+    /// "refresh-metadata" or "regenerate-thumbnail".
+    pub async fn asset_job(&self, id: &str, job: &str) -> Result<()> {
+        self.send_unit(Method::POST, "/assets/jobs", Some(&json!({"assetIds": [id], "name": job}))).await
+    }
+    /// The albums a photo is in.
+    pub async fn albums_with(&self, asset: &str) -> Result<Vec<Album>> {
+        self.get("/albums", &[("assetId", asset.to_string())]).await
     }
     pub async fn delete_stack(&self, id: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/stacks/{id}"), None).await
@@ -226,6 +283,9 @@ impl Client {
     pub async fn remove_album_user(&self, id: &str, user: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/albums/{id}/user/{user}"), None).await
     }
+    pub async fn set_album_role(&self, id: &str, user: &str, role: &str) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/albums/{id}/user/{user}"), Some(&json!({"role": role}))).await
+    }
     pub async fn activities(&self, album: &str, asset: Option<&str>) -> Result<Vec<Activity>> {
         let mut q = vec![("albumId", album.to_string())];
         if let Some(a) = asset { q.push(("assetId", a.to_string())); }
@@ -242,6 +302,40 @@ impl Client {
     }
     pub async fn duplicates(&self) -> Result<Vec<DuplicateGroup>> {
         self.get("/duplicates", &[]).await
+    }
+    /// Per group: its id, the ids to keep and the ids to trash. The answer says per group whether it was done.
+    pub async fn resolve_duplicates(&self, groups: &[(String, Vec<String>, Vec<String>)]) -> Result<Vec<BulkIdResult>> {
+        // Never a group nothing would be left of.
+        let groups: Vec<_> = groups.iter().filter(|g| !g.1.is_empty()).collect();
+        if groups.is_empty() {
+            return Ok(vec![]);
+        }
+        let body: Vec<Value> = groups.iter().map(|(id, keep, trash)| json!({"duplicateId": id, "keepAssetIds": keep, "trashAssetIds": trash})).collect();
+        match self.send(Method::POST, "/duplicates/resolve", &json!({"groups": body})).await {
+            // Immich before 2.6: trash the others, then take the kept ones out of the group.
+            Err(e) if is_404(&e) => {
+                let trash: Vec<String> = groups.iter().flat_map(|g| g.2.clone()).collect();
+                if !trash.is_empty() {
+                    self.delete_assets(&trash, false).await?;
+                }
+                let keep: Vec<String> = groups.iter().flat_map(|g| g.1.clone()).collect();
+                self.update_assets(&keep, json!({"duplicateId": null})).await?;
+                Ok(groups.iter().map(|g| BulkIdResult { id: g.0.clone(), success: true, error: None }).collect())
+            }
+            r => r,
+        }
+    }
+    pub async fn dismiss_duplicate(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/duplicates/{id}"), None).await
+    }
+    pub async fn add_partner(&self, user: &str) -> Result<()> {
+        self.send_unit(Method::POST, "/partners", Some(&json!({"sharedWithId": user}))).await
+    }
+    pub async fn remove_partner(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/partners/{id}"), None).await
+    }
+    pub async fn delete_tag(&self, id: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/tags/{id}"), None).await
     }
     pub async fn partners(&self, direction: &str) -> Result<Vec<Partner>> {
         self.get("/partners", &[("direction", direction.to_string())]).await
@@ -288,8 +382,9 @@ impl Client {
     pub async fn create_api_key(&self, name: &str, permissions: &[String]) -> Result<ApiKeyCreated> {
         self.send(Method::POST, "/api-keys", &json!({"name": name, "permissions": permissions})).await
     }
-    pub async fn rename_api_key(&self, id: &str, name: &str) -> Result<()> {
-        self.send_unit(Method::PUT, &format!("/api-keys/{id}"), Some(&json!({"name": name}))).await
+    /// Changes the name, the permissions, or both.
+    pub async fn update_api_key(&self, id: &str, fields: Value) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/api-keys/{id}"), Some(&fields)).await
     }
     pub async fn delete_api_key(&self, id: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/api-keys/{id}"), None).await
@@ -334,6 +429,10 @@ impl Client {
     pub async fn auth_status(&self) -> Result<Value> {
         self.get("/auth/status", &[]).await
     }
+}
+
+fn is_404(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<super::ApiError>().is_some_and(|a| a.status.as_u16() == 404)
 }
 
 pub fn now_iso() -> String {

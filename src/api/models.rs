@@ -79,6 +79,8 @@ pub struct TimeBucketAssets {
     pub file_created_at: Vec<String>,
     pub live_photo_video_id: Vec<Option<String>>,
     pub owner_id: Vec<String>,
+    /// [stack id, number of photos] of photos on top of a stack.
+    pub stack: Vec<Option<(String, serde_json::Value)>>,
 }
 
 /// An asset as the grid knows it.
@@ -92,11 +94,51 @@ pub struct Asset {
     /// A file on this phone that isn't on the server (yet).
     #[serde(default)]
     pub local: Option<String>,
+    /// Whose photo it is (a partner's, or in an album someone shared); empty when not known.
+    #[serde(default)]
+    pub owner: String,
+    /// "timeline", "archive", "locked", "hidden"; empty when not known.
+    #[serde(default)]
+    pub visibility: String,
+    /// How many photos are under this one (it is on top of a stack).
+    #[serde(default)]
+    pub stacked: u32,
+}
+
+/// A video's length in seconds: "0:01:23.456" (Immich 2) or milliseconds (Immich 3).
+pub fn duration_secs(v: &serde_json::Value) -> Option<f64> {
+    let secs = match v {
+        serde_json::Value::Number(n) => n.as_f64()? / 1000.0,
+        serde_json::Value::String(s) => {
+            let s = s.trim();
+            if let Ok(ms) = s.parse::<f64>() {
+                ms / 1000.0
+            } else {
+                let p: Vec<f64> = s.split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+                let [h, m, sec] = p[..] else { return None };
+                h * 3600.0 + m * 60.0 + sec
+            }
+        }
+        _ => return None,
+    };
+    (secs > 0.0).then_some(secs)
+}
+
+/// The length as the app keeps it ("0:01:23.456").
+fn duration_text(v: &serde_json::Value) -> Option<String> {
+    let s = duration_secs(v)?;
+    let whole = s as u64;
+    Some(format!("{}:{:02}:{:06.3}", whole / 3600, whole / 60 % 60, s - (whole / 60 * 60) as f64))
 }
 
 impl Asset {
     pub fn remote(id: String, is_image: bool) -> Self {
         Self { id, is_image, ..Default::default() }
+    }
+
+    /// On the server (not only on this phone).
+    pub fn is_remote(&self) -> bool {
+        self.local.is_none()
     }
 }
 
@@ -108,9 +150,12 @@ impl TimeBucketAssets {
                 id: self.id[i].clone(),
                 is_image: self.is_image.get(i).copied().unwrap_or(true),
                 is_favorite: self.is_favorite.get(i).copied().unwrap_or(false),
-                duration: self.duration.get(i).cloned().flatten().and_then(|d| d.as_str().map(str::to_owned)),
+                duration: self.duration.get(i).cloned().flatten().and_then(|d| duration_text(&d)),
                 created: self.file_created_at.get(i).cloned().unwrap_or_default(),
                 local: None,
+                owner: self.owner_id.get(i).cloned().unwrap_or_default(),
+                visibility: self.visibility.get(i).cloned().flatten().unwrap_or_default(),
+                stacked: self.stack.get(i).cloned().flatten().and_then(|(_, n)| n.as_u64().or_else(|| n.as_str()?.parse().ok())).unwrap_or(0) as u32,
             })
             .collect()
     }
@@ -136,6 +181,8 @@ pub struct Exif {
     pub state: Option<String>,
     pub country: Option<String>,
     pub description: Option<String>,
+    pub rating: Option<f64>,
+    pub time_zone: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -143,6 +190,7 @@ pub struct Exif {
 pub struct PersonRef {
     pub id: String,
     pub name: String,
+    pub is_hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -172,6 +220,8 @@ pub struct AssetDto {
     pub checksum: String,
     pub file_modified_at: String,
     pub created_at: String,
+    pub tags: Option<Vec<Tag>>,
+    pub duplicate_id: Option<String>,
 }
 
 impl AssetDto {
@@ -180,9 +230,12 @@ impl AssetDto {
             id: self.id.clone(),
             is_image: self.kind == "IMAGE",
             is_favorite: self.is_favorite,
-            duration: self.duration.as_ref().and_then(|d| d.as_str().map(str::to_owned)),
+            duration: self.duration.as_ref().and_then(duration_text),
             created: self.file_created_at.clone(),
             local: None,
+            owner: self.owner_id.clone(),
+            visibility: if self.visibility.is_empty() && self.is_archived { "archive".into() } else { self.visibility.clone() },
+            stacked: self.stack.as_ref().map_or(0, |s| s.asset_count as u32),
         }
     }
 }
@@ -201,7 +254,24 @@ pub struct Album {
     pub updated_at: String,
     pub created_at: String,
     pub last_modified_asset_timestamp: Option<String>,
-    pub owner_id: String,
+    pub owner_id: Option<String>,
+    pub owner: Option<User>,
+    pub album_users: Vec<AlbumUser>,
+}
+
+/// Whose album: Immich 3 only lists the owner among the people of the album.
+fn album_owner(id: &Option<String>, owner: &Option<User>, users: &[AlbumUser]) -> String {
+    id.clone().filter(|i| !i.is_empty()).or_else(|| owner.as_ref().map(|o| o.id.clone())).or_else(|| users.iter().find(|u| u.role == "owner").map(|u| u.user.id.clone())).unwrap_or_default()
+}
+
+impl Album {
+    pub fn owner_user(&self) -> String {
+        album_owner(&self.owner_id, &self.owner, &self.album_users)
+    }
+    /// `me` may put photos in it and take them out: its owner and its editors.
+    pub fn can_edit(&self, me: &str) -> bool {
+        self.owner_user() == me || self.album_users.iter().any(|u| u.user.id == me && u.role == "editor")
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -211,6 +281,33 @@ pub struct Person {
     pub name: String,
     pub is_hidden: bool,
     pub is_favorite: bool,
+    /// yyyy-MM-dd.
+    pub birth_date: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// One item's result in a request about many: the server says per item whether it did it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BulkIdResult {
+    pub id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServerConfig {
+    /// Days until the trash is emptied by itself.
+    pub trash_days: i64,
+    /// The address to use in shared links, when the admin set one.
+    pub external_domain: String,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self { trash_days: 30, external_domain: String::new() }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -218,6 +315,7 @@ pub struct Person {
 pub struct People {
     pub people: Vec<Person>,
     pub total: usize,
+    pub has_next_page: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -362,10 +460,26 @@ pub struct AlbumFull {
     pub asset_count: usize,
     pub album_users: Vec<AlbumUser>,
     pub owner: Option<User>,
-    pub owner_id: String,
+    pub owner_id: Option<String>,
     pub shared: bool,
     pub is_activity_enabled: bool,
     pub order: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+}
+
+impl AlbumFull {
+    pub fn owner_user(&self) -> String {
+        album_owner(&self.owner_id, &self.owner, &self.album_users)
+    }
+    pub fn can_edit(&self, me: &str) -> bool {
+        self.owner_user() == me || self.album_users.iter().any(|u| u.user.id == me && u.role == "editor")
+    }
+    /// The people it is shared with (not its owner).
+    pub fn members(&self) -> Vec<AlbumUser> {
+        let owner = self.owner_user();
+        self.album_users.iter().filter(|u| u.role != "owner" && u.user.id != owner).cloned().collect()
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -504,4 +618,45 @@ pub struct Queue {
     pub name: String,
     pub is_paused: bool,
     pub statistics: QueueStats,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lengths_of_videos() {
+        assert_eq!(duration_text(&json!("0:01:23.456")).as_deref(), Some("0:01:23.456"));
+        assert_eq!(duration_text(&json!(83456)).as_deref(), Some("0:01:23.456"));
+        assert_eq!(duration_text(&json!("3683456")).as_deref(), Some("1:01:23.456"));
+        assert_eq!(duration_text(&json!("0:00:00.00000")), None);
+        assert_eq!(duration_text(&json!("nonsense")), None);
+        assert_eq!(duration_text(&json!(null)), None);
+    }
+
+    #[test]
+    fn a_month_that_says_less_than_usual() {
+        // Columns that are missing or shorter leave their field at the careful value.
+        let b: TimeBucketAssets = serde_json::from_value(json!({"id": ["a", "b"], "isImage": [true], "ownerId": ["me"], "visibility": ["archive"], "stack": [["s1", "3"], null]})).unwrap();
+        let v = b.into_assets();
+        assert_eq!((v[0].owner.as_str(), v[0].visibility.as_str(), v[0].stacked), ("me", "archive", 3));
+        assert_eq!((v[1].owner.as_str(), v[1].visibility.as_str(), v[1].stacked, v[1].is_image), ("", "", 0, true));
+    }
+
+    #[test]
+    fn who_owns_an_album() {
+        let old: Album = serde_json::from_value(json!({"id": "a", "ownerId": "me", "albumUsers": [{"user": {"id": "bob"}, "role": "editor"}]})).unwrap();
+        assert!(old.can_edit("me") && old.can_edit("bob") && !old.can_edit("eve"));
+        let new: AlbumFull = serde_json::from_value(json!({"id": "a", "albumUsers": [{"user": {"id": "me"}, "role": "owner"}, {"user": {"id": "bob"}, "role": "viewer"}]})).unwrap();
+        assert_eq!(new.owner_user(), "me");
+        assert!(new.can_edit("me") && !new.can_edit("bob"));
+        assert_eq!(new.members().iter().map(|m| m.user.id.clone()).collect::<Vec<_>>(), ["bob"]);
+    }
+
+    #[test]
+    fn an_answer_without_success_is_not_a_success() {
+        let v: Vec<BulkIdResult> = serde_json::from_value(json!([{"id": "a", "success": true}, {"id": "b", "success": false, "error": "duplicate"}, {"id": "c"}])).unwrap();
+        assert_eq!(v.iter().filter(|r| r.success).count(), 1);
+    }
 }

@@ -6,7 +6,6 @@
 //! while scrolling, pinch for 2 to 7 photos per row, long-press to select.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -17,7 +16,8 @@ use crate::api::models::{Asset, TimeBucket};
 use crate::api::Client;
 use crate::data::{prefs, thumbs};
 use crate::rt;
-use crate::ui::{util, viewer, window::Window};
+use crate::ui::actions::Place;
+use crate::ui::{pull, util, viewer, window::Window};
 
 pub enum Source {
     /// The server's timeline with filters (albums, favourites, archive, trash, a person).
@@ -26,6 +26,87 @@ pub enum Source {
     Photos(TimelineQuery),
     /// A fixed list (search results, a memory).
     List(Vec<Asset>),
+    /// A list that can be asked for again (pull down to refresh).
+    Fetch(Fetch),
+}
+
+pub type Fetch = Rc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<Vec<Asset>>> + Send>>>;
+
+thread_local! {
+    /// The grids on open pages: what an action changes shows in all of them.
+    static LIVE: RefCell<Vec<std::rc::Weak<Inner>>> = const { RefCell::new(vec![]) };
+}
+
+fn live() -> Vec<Rc<Inner>> {
+    LIVE.with(|l| {
+        let mut l = l.borrow_mut();
+        l.retain(|w| w.strong_count() > 0);
+        l.iter().filter_map(|w| w.upgrade()).collect()
+    })
+}
+
+/// These photos went elsewhere (trash, archive, locked folder): out of every open grid.
+pub fn removed(ids: &[String]) {
+    viewer::removed(ids);
+    for g in live() {
+        g.take_out(ids);
+    }
+}
+
+/// Changes these photos in every open grid (the heart).
+pub fn edited(ids: &[String], f: impl Fn(&mut Asset)) {
+    viewer::edited(ids, &f);
+    for g in live() {
+        let changed: Vec<usize> = {
+            let mut bs = g.buckets.borrow_mut();
+            bs.iter_mut()
+                .enumerate()
+                .filter_map(|(i, b)| {
+                    let mut any = false;
+                    for a in b.assets.iter_mut().flatten().filter(|a| ids.contains(&a.id)) {
+                        f(a);
+                        any = true;
+                    }
+                    any.then_some(i)
+                })
+                .collect()
+        };
+        for i in changed {
+            g.rebuild_bucket(i);
+        }
+    }
+}
+
+/// Something changed on the server: every open grid asks again, and months kept on the phone are
+/// thrown away (they are kept by how many photos they have, which a heart doesn't change).
+pub fn refresh_all() {
+    rt::spawn_local(async {
+        rt::run(async { tokio::task::spawn_blocking(purge_months).await.ok() }).await;
+        for g in live() {
+            g.reload(None);
+        }
+    });
+}
+
+/// The kept months go; the list of months stays (Photos opens with it straight away).
+fn purge_months() {
+    for f in std::fs::read_dir(cache_dir()).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().contains('-') {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
+/// The back button while photos are selected: only the selection goes. False when there is none.
+pub fn back_clears_selection() -> bool {
+    let mut any = false;
+    for g in live() {
+        if g.selecting.get() && !g.picking.get() && g.viewport.upgrade().is_some_and(|v| v.is_mapped()) {
+            g.clear();
+            any = true;
+        }
+    }
+    any
 }
 
 #[derive(Clone)]
@@ -51,6 +132,8 @@ struct Bucket {
     local: Vec<Asset>,
     assets: Option<Vec<Asset>>,
     loading: bool,
+    /// What is shown may be old: asked again when it comes into view, and shown until then.
+    stale: bool,
 }
 
 impl Bucket {
@@ -63,7 +146,7 @@ pub struct Grid {
     pub widget: gtk::Widget,
     /// The grid's scroll position (the Photos tab folds its title away once you scroll).
     pub vadj: gtk::Adjustment,
-    pub selection: Rc<RefCell<BTreeSet<String>>>,
+    pub selection: Rc<RefCell<Vec<Asset>>>,
     inner: Rc<Inner>,
 }
 
@@ -76,10 +159,16 @@ struct Inner {
     rows: gio::ListStore,
     columns: Cell<u32>,
     selecting: Cell<bool>,
-    selection: Rc<RefCell<BTreeSet<String>>>,
-    on_selection: RefCell<Option<Box<dyn Fn(usize)>>>,
-    on_selection_extra: RefCell<Vec<Box<dyn Fn(usize)>>>,
-    trash_view: bool,
+    /// In the order they were tapped (the first one goes on top of a stack).
+    selection: Rc<RefCell<Vec<Asset>>>,
+    on_selection: RefCell<Vec<Rc<dyn Fn(usize)>>>,
+    /// Choosing photos for something (an album): selecting never ends by itself.
+    picking: Cell<bool>,
+    place: RefCell<Place>,
+    fetch: Option<Fetch>,
+    stack: glib::WeakRef<gtk::Stack>,
+    /// What an empty grid says: icon, title, text.
+    empty: RefCell<(&'static str, String, String)>,
     /// The rows GTK has built (about 200, far more than fit the screen) and their pictures.
     built: RefCell<Vec<BuiltRow>>,
     viewport: glib::WeakRef<gtk::ScrolledWindow>,
@@ -92,10 +181,32 @@ struct Inner {
 /// A row of photos GTK has built. Its pictures are fetched and held only near the visible part.
 struct BuiltRow {
     line: glib::WeakRef<gtk::Box>,
-    pics: Vec<(glib::WeakRef<gtk::Picture>, Asset)>,
+    pics: Vec<Cellule>,
     on: Rc<Cell<bool>>,
     /// A picture couldn't be fetched: tried again with the check once a minute.
     failed: Rc<Cell<bool>>,
+}
+
+/// One photo's widgets in a built row.
+struct Cellule {
+    pic: glib::WeakRef<gtk::Picture>,
+    overlay: glib::WeakRef<gtk::Overlay>,
+    asset: Asset,
+}
+
+/// The selection mark: shown on every photo while selecting, filled on the selected ones.
+fn mark(overlay: &gtk::Overlay, selecting: bool, selected: bool) {
+    if selecting { overlay.add_css_class("selecting") } else { overlay.remove_css_class("selecting") }
+    if selected { overlay.add_css_class("selected") } else { overlay.remove_css_class("selected") }
+    let mut c = overlay.first_child();
+    while let Some(w) = c {
+        c = w.next_sibling();
+        if w.has_css_class("cell-check") {
+            w.set_visible(selecting);
+        } else if w.has_css_class("cell-cloud") {
+            w.set_visible(!selecting);
+        }
+    }
 }
 
 /// What a row does with its pictures when it lies from `top` to `bottom` in a viewport `page` high:
@@ -149,7 +260,7 @@ fn cache_dir() -> std::path::PathBuf {
 
 fn query_key(q: &TimelineQuery) -> String {
     use sha1::Digest;
-    hex::encode(&sha1::Sha1::digest(format!("{q:?}").as_bytes())[..8])
+    hex::encode(&sha1::Sha1::digest(format!("3{q:?}").as_bytes())[..8])
 }
 
 /// This phone's photos and videos that aren't backed up, newest first.
@@ -181,14 +292,18 @@ fn local_assets() -> Vec<Asset> {
 
 impl Grid {
     pub fn new(win: &Window, client: Client, source: Source) -> Self {
-        let trash_view = matches!(&source, Source::Timeline(q) if q.is_trashed == Some(true));
-        let selection: Rc<RefCell<BTreeSet<String>>> = Default::default();
+        let place = match &source {
+            Source::Timeline(q) | Source::Photos(q) => Place::of(q),
+            _ => Place::Photos,
+        };
+        let selection: Rc<RefCell<Vec<Asset>>> = Default::default();
+        let stack = gtk::Stack::new();
         let inner = Rc::new(Inner {
             win: win.clone(),
             client,
             query: match &source {
                 Source::Timeline(q) | Source::Photos(q) => Some(q.clone()),
-                Source::List(_) => None,
+                _ => None,
             },
             photos: matches!(source, Source::Photos(_)),
             buckets: RefCell::new(vec![]),
@@ -196,14 +311,22 @@ impl Grid {
             columns: Cell::new(prefs::load().columns.clamp(2, 7)),
             selecting: Cell::new(false),
             selection: selection.clone(),
-            on_selection: RefCell::new(None),
-            on_selection_extra: RefCell::new(vec![]),
-            trash_view,
+            on_selection: RefCell::new(vec![]),
+            picking: Cell::new(false),
+            place: RefCell::new(place),
+            fetch: match &source {
+                Source::Fetch(f) => Some(f.clone()),
+                _ => None,
+            },
+            stack: stack.downgrade(),
+            empty: RefCell::new(("image-x-generic-symbolic", crate::i18n::t("Nothing here yet").to_string(), String::new())),
             built: RefCell::new(vec![]),
             viewport: glib::WeakRef::new(),
             near_soon: Cell::new(false),
             changed: Cell::new(false),
         });
+
+        LIVE.with(|l| l.borrow_mut().push(Rc::downgrade(&inner)));
 
         let factory = gtk::SignalListItemFactory::new();
         {
@@ -295,26 +418,37 @@ impl Grid {
         }
         scrolled.add_controller(zoom);
 
-        let stack = gtk::Stack::new();
         stack.add_named(&util::loading_page(crate::i18n::t("Loading photos…")), Some("loading"));
         stack.add_named(&overlay, Some("grid"));
-        stack.add_named(&adw::StatusPage::builder().icon_name("image-x-generic-symbolic").title(crate::i18n::t("Nothing here")).build(), Some("empty"));
+        stack.add_named(&adw::StatusPage::builder().icon_name("image-x-generic-symbolic").title(crate::i18n::t("Nothing here yet")).build(), Some("empty"));
+        // Pull down to refresh, on the photos and on "Nothing here yet".
+        let refresh = pull::Refresh::new(&stack);
+        if !matches!(source, Source::List(_)) {
+            for page in ["grid", "empty"] {
+                let Some(list) = stack.child_by_name(page).and_then(|p| pull::list_in(&p)) else { continue };
+                let (weak, refresh) = (Rc::downgrade(&inner), refresh.clone());
+                pull::on_pull(&list, move || {
+                    let Some(inner) = weak.upgrade() else { return };
+                    if !refresh.begin(true) {
+                        return;
+                    }
+                    let refresh = refresh.clone();
+                    rt::spawn_local(async move {
+                        rt::run(async { tokio::task::spawn_blocking(purge_months).await.ok() }).await;
+                        inner.reload(Some(Box::new(move |failed| {
+                            refresh.end();
+                            if let Some(e) = failed {
+                                pull::failed(&e);
+                            }
+                        })));
+                    });
+                });
+            }
+        }
 
         match source {
-            Source::List(items) => {
-                let mut by_month: Vec<Bucket> = vec![];
-                for a in items {
-                    let key = month_key(&a.created);
-                    match by_month.last_mut() {
-                        Some(b) if b.key == key => b.assets.as_mut().unwrap().push(a),
-                        _ => by_month.push(Bucket { label: month_label(&key), key, server_count: 0, local: vec![], assets: Some(vec![a]), loading: false }),
-                    }
-                }
-                let any = !by_month.is_empty();
-                inner.buckets.replace(by_month);
-                inner.rebuild_rows();
-                stack.set_visible_child_name(if any { "grid" } else { "empty" });
-            }
+            Source::List(items) => inner.set_list(items),
+            Source::Fetch(_) => inner.refresh(None),
             Source::Timeline(_) | Source::Photos(_) => {
                 // What was there last time, straight away.
                 if inner.photos {
@@ -323,52 +457,62 @@ impl Grid {
                         stack.set_visible_child_name("grid");
                     }
                 }
-                inner.refresh(&stack);
+                inner.refresh(None);
                 // Changes from other devices appear by themselves.
-                let (weak, st) = (Rc::downgrade(&inner), stack.downgrade());
+                let weak = Rc::downgrade(&inner);
                 // Only while the grid is on screen: no timer with the window closed.
                 crate::ui::util::every_while_mapped(&stack, 60, move || {
-                    let (Some(inner), Some(stack)) = (weak.upgrade(), st.upgrade()) else { return };
+                    let Some(inner) = weak.upgrade() else { return };
                     if inner.win.widget().is_active() {
-                        inner.refresh(&stack);
+                        inner.refresh(None);
                     }
                 });
             }
         }
-        Grid { widget: stack.upcast(), vadj: scrolled.vadjustment(), selection, inner }
+        Grid { widget: refresh.root.clone().upcast(), vadj: scrolled.vadjustment(), selection, inner }
     }
 
+    /// `f` hears how many are selected, on every change.
     pub fn on_selection(&self, f: impl Fn(usize) + 'static) {
-        self.inner.on_selection.replace(Some(Box::new(f)));
+        self.inner.on_selection.borrow_mut().push(Rc::new(f));
     }
 
-    /// Another listener for the selection count (album "Remove", the photo picker).
-    pub fn on_selection_extra(&self, f: impl Fn(usize) + 'static) {
-        self.inner.on_selection_extra.borrow_mut().push(Box::new(f));
-    }
-
-    pub fn start_selecting(&self) {
+    /// Choosing photos for something: every tap selects.
+    pub fn start_picking(&self) {
+        self.inner.picking.set(true);
         self.inner.selecting.set(true);
     }
 
     pub fn clear_selection(&self) {
-        self.inner.selection.borrow_mut().clear();
-        self.inner.selecting.set(false);
-        self.inner.notify_selection();
-        self.inner.rebuild_rows();
+        self.inner.clear();
     }
 
-    pub fn reload(&self) {
-        let Some(stack) = self.widget.downcast_ref::<gtk::Stack>() else { return };
-        for b in self.inner.buckets.borrow_mut().iter_mut() {
-            b.assets = None;
+    pub fn place(&self) -> Place {
+        self.inner.place.borrow().clone()
+    }
+
+    pub fn set_place(&self, p: Place) {
+        self.inner.place.replace(p);
+    }
+
+    /// What it says when there is nothing in it.
+    pub fn set_empty(&self, icon: &'static str, title: &str, text: &str) {
+        self.inner.empty.replace((icon, title.to_string(), text.to_string()));
+        if let Some(s) = self.inner.stack.upgrade() {
+            self.inner.empty_page(&s, None);
         }
-        self.inner.changed.set(true);
-        self.inner.refresh(stack);
     }
 
-    pub fn is_trash(&self) -> bool {
-        self.inner.trash_view
+    /// `child` floats over the photos at the bottom (the selection bar).
+    pub fn float(&self, child: &impl IsA<gtk::Widget>) {
+        if let Some(o) = self.widget.downcast_ref::<gtk::Overlay>() {
+            o.add_overlay(child);
+        }
+    }
+
+    /// The photos themselves, for a bar that blurs them.
+    pub fn photos(&self) -> gtk::Widget {
+        self.inner.stack.upgrade().map(|s| s.upcast()).unwrap_or_else(|| self.widget.clone())
     }
 
     /// Everything loaded so far (for a slideshow of this view).
@@ -378,6 +522,108 @@ impl Grid {
 }
 
 impl Inner {
+    /// Nothing of the locked folder is kept on the phone.
+    fn private(&self) -> bool {
+        self.query.as_ref().is_some_and(|q| q.visibility.as_deref() == Some("locked"))
+    }
+
+    fn clear(&self) {
+        self.selection.borrow_mut().clear();
+        self.selecting.set(self.picking.get());
+        self.notify_selection();
+        self.marks();
+    }
+
+    /// The marks on the photos that are built.
+    fn marks(&self) {
+        let sel = self.selection.borrow();
+        let on = self.selecting.get();
+        for r in self.built.borrow().iter() {
+            for c in &r.pics {
+                if let Some(o) = c.overlay.upgrade() {
+                    mark(&o, on, sel.iter().any(|a| a.id == c.asset.id));
+                }
+            }
+        }
+    }
+
+    /// Asks everything again; what is shown stays until the answer is there.
+    fn reload(self: &Rc<Self>, done: Option<Done>) {
+        for b in self.buckets.borrow_mut().iter_mut() {
+            b.stale = true;
+        }
+        self.changed.set(true);
+        self.refresh(done);
+    }
+
+    fn set_list(self: &Rc<Self>, items: Vec<Asset>) {
+        let mut by_month: Vec<Bucket> = vec![];
+        for a in items {
+            let key = month_key(&a.created);
+            match by_month.last_mut() {
+                Some(b) if b.key == key => b.assets.get_or_insert_default().push(a),
+                _ => by_month.push(Bucket { label: month_label(&key), key, server_count: 0, local: vec![], assets: Some(vec![a]), loading: false, stale: false }),
+            }
+        }
+        let any = !by_month.is_empty();
+        self.buckets.replace(by_month);
+        self.rebuild_rows();
+        self.show_page(any, None);
+    }
+
+    /// The photos, or why there are none.
+    fn show_page(&self, any: bool, failed: Option<&anyhow::Error>) {
+        let Some(stack) = self.stack.upgrade() else { return };
+        if !any {
+            self.empty_page(&stack, failed);
+        }
+        stack.set_visible_child_name(if any { "grid" } else { "empty" });
+    }
+
+    fn empty_page(&self, stack: &gtk::Stack, failed: Option<&anyhow::Error>) {
+        let Some(p) = stack.child_by_name("empty").and_downcast::<adw::StatusPage>() else { return };
+        let (icon, title, text) = self.empty.borrow().clone();
+        p.set_icon_name(Some(icon));
+        match failed {
+            // Not known whether there is anything: the page says why, not "Nothing here".
+            Some(e) => {
+                p.set_title(crate::i18n::t("The photos couldn't be loaded"));
+                p.set_description(Some(&glib::markup_escape_text(&util::humanize(e))));
+            }
+            None => {
+                p.set_title(&glib::markup_escape_text(&title));
+                p.set_description((!text.is_empty()).then(|| glib::markup_escape_text(&text)).as_deref());
+            }
+        }
+    }
+
+    fn take_out(self: &Rc<Self>, ids: &[String]) {
+        let changed: Vec<usize> = {
+            let mut bs = self.buckets.borrow_mut();
+            bs.iter_mut()
+                .enumerate()
+                .filter_map(|(i, b)| {
+                    let assets = b.assets.as_mut()?;
+                    let before = assets.len();
+                    let remote = assets.iter().filter(|a| a.is_remote() && ids.contains(&a.id)).count();
+                    assets.retain(|a| !ids.contains(&a.id));
+                    b.server_count = b.server_count.saturating_sub(remote);
+                    b.local.retain(|a| !ids.contains(&a.id));
+                    (assets.len() != before).then_some(i)
+                })
+                .collect()
+        };
+        if changed.is_empty() {
+            return;
+        }
+        for i in changed {
+            self.rebuild_bucket(i);
+        }
+        if self.rows.n_items() == 0 {
+            self.show_page(false, None);
+        }
+    }
+
     fn read_cache(&self) -> Option<Vec<TimeBucket>> {
         let q = self.query.as_ref()?;
         let bytes = std::fs::read(cache_dir().join(format!("{}.json", query_key(q)))).ok()?;
@@ -393,14 +639,28 @@ impl Inner {
     }
 
     fn bucket_cache_path(&self, key: &str, count: usize) -> Option<std::path::PathBuf> {
-        let q = self.query.as_ref()?;
+        let q = self.query.as_ref().filter(|_| !self.private())?;
         Some(cache_dir().join(format!("{}-{}-{count}.json", query_key(q), key.get(..10).unwrap_or(key))))
     }
 
     /// Fetches the month list; keeps loaded months whose count didn't change.
-    fn refresh(self: &Rc<Self>, stack: &gtk::Stack) {
-        let Some(q) = self.query.clone() else { return };
-        let (this, stack) = (self.clone(), stack.clone());
+    fn refresh(self: &Rc<Self>, done: Option<Done>) {
+        let done = done.unwrap_or_else(|| Box::new(|_| {}));
+        let this = self.clone();
+        if let Some(f) = &self.fetch {
+            let fut = f();
+            rt::spawn_local(async move {
+                match rt::run(fut).await {
+                    Ok(v) => {
+                        this.set_list(v);
+                        done(None);
+                    }
+                    Err(e) => this.refresh_failed(e, done),
+                }
+            });
+            return;
+        }
+        let Some(q) = self.query.clone() else { return done(None) };
         let with_local = self.photos && prefs::load().show_local;
         rt::spawn_local(async move {
             let client = this.client.clone();
@@ -417,36 +677,30 @@ impl Inner {
                     }
                     let total = bs.iter().map(|b| b.count).sum::<usize>() + local.len();
                     this.apply_buckets(bs, local);
-                    if let Some(p) = stack.child_by_name("empty").and_downcast::<adw::StatusPage>() {
-                        p.set_title(crate::i18n::t("Nothing here"));
-                        p.set_description(None);
-                    }
-                    stack.set_visible_child_name(if total > 0 { "grid" } else { "empty" });
+                    this.show_page(total > 0, None);
+                    done(None);
                 }
-                Err(e) => {
-                    if stack.visible_child_name().as_deref() == Some("loading") {
-                        // Not known whether there is anything: the page says why, not "Nothing here".
-                        if let Some(p) = stack.child_by_name("empty").and_downcast::<adw::StatusPage>() {
-                            p.set_title(crate::i18n::t("The photos couldn't be loaded"));
-                            p.set_description(Some(&glib::markup_escape_text(&util::humanize(&e))));
-                        }
-                        stack.set_visible_child_name("empty");
-                    }
-                }
+                Err(e) => this.refresh_failed(e, done),
             }
         });
     }
 
+    fn refresh_failed(&self, e: anyhow::Error, done: Done) {
+        if self.stack.upgrade().and_then(|s| s.visible_child_name()).as_deref() != Some("grid") {
+            self.show_page(false, Some(&e));
+        }
+        done(Some(e));
+    }
+
     fn apply_buckets(self: &Rc<Self>, bs: Vec<TimeBucket>, local: Vec<Asset>) {
-        let old: Vec<(String, usize, Option<Vec<Asset>>, usize)> = self.buckets.borrow().iter().map(|b| (b.key.clone(), b.server_count, b.assets.clone(), b.local.len())).collect();
         let mut map: std::collections::BTreeMap<String, Bucket> = std::collections::BTreeMap::new();
         for b in bs {
             let key = b.time_bucket.get(..10).unwrap_or(&b.time_bucket).to_string();
-            map.insert(key.clone(), Bucket { label: month_label(&key), key: b.time_bucket, server_count: b.count, local: vec![], assets: None, loading: false });
+            map.insert(key.clone(), Bucket { label: month_label(&key), key: b.time_bucket, server_count: b.count, local: vec![], assets: None, loading: false, stale: false });
         }
         for a in local {
             let key = month_key(&a.created);
-            map.entry(key.clone()).or_insert_with(|| Bucket { label: month_label(&key), key: key.clone(), server_count: 0, local: vec![], assets: None, loading: false }).local.push(a);
+            map.entry(key.clone()).or_insert_with(|| Bucket { label: month_label(&key), key: key.clone(), server_count: 0, local: vec![], assets: None, loading: false, stale: false }).local.push(a);
         }
         let mut list: Vec<Bucket> = map.into_values().rev().collect();
         // Nothing changed (the check once a minute): the rows stay as they are.
@@ -464,11 +718,14 @@ impl Inner {
             self.near_later();
             return;
         }
-        // Months that didn't change keep what's loaded.
-        for b in &mut list {
-            if let Some((_, _, Some(assets), lc)) = old.iter().find(|(k, c, _, lc)| *k == b.key && *c == b.server_count && *lc == b.local.len()) {
-                let _ = lc;
-                b.assets = Some(assets.clone());
+        // Months keep what's loaded; one that changed is asked again when it is in view.
+        {
+            let mut old = self.buckets.borrow_mut();
+            for b in &mut list {
+                if let Some(o) = old.iter_mut().find(|o| o.key == b.key) {
+                    b.stale = o.stale || o.server_count != b.server_count || !o.local.iter().map(|x| &x.id).eq(b.local.iter().map(|x| &x.id));
+                    b.assets = o.assets.take();
+                }
             }
         }
         self.buckets.replace(list);
@@ -478,6 +735,9 @@ impl Inner {
     fn rows_for(&self, bi: usize, b: &Bucket) -> Vec<glib::BoxedAnyObject> {
         let cols = self.columns.get() as usize;
         let mut rows = vec![];
+        if b.count() == 0 {
+            return rows;
+        }
         if !b.label.is_empty() {
             rows.push(glib::BoxedAnyObject::new(Row::Header { label: b.label.clone(), day: false, bucket: bi }));
         }
@@ -547,13 +807,15 @@ impl Inner {
         let (key, q, server_count, local) = {
             let mut bs = self.buckets.borrow_mut();
             let Some(b) = bs.get_mut(bi) else { return };
-            if b.assets.is_some() || b.loading {
+            if (b.assets.is_some() && !b.stale) || b.loading {
                 return;
             }
             b.loading = true;
             (b.key.clone(), self.query.clone().unwrap_or_default(), b.server_count, b.local.clone())
         };
         let cache = self.bucket_cache_path(&key, server_count);
+        let month = key.clone();
+        let private = self.private();
         let this = self.clone();
         rt::spawn_local(async move {
             let client = this.client.clone();
@@ -576,6 +838,15 @@ impl Inner {
                 Ok::<_, anyhow::Error>(v)
             })
             .await;
+            if let (true, Ok(a)) = (private, &res) {
+                // Also what an earlier version kept of them.
+                let ids: Vec<String> = a.iter().map(|a| a.id.clone()).collect();
+                thumbs::keep_private(ids.iter().cloned());
+                thumbs::forget(&ids);
+            }
+            // The months may have been replaced in the meantime (a refresh): by name, not by number.
+            let Some(bi) = this.buckets.borrow().iter().position(|b| b.key == month) else { return };
+            let failed = res.is_err();
             if let Some(b) = this.buckets.borrow_mut().get_mut(bi) {
                 b.loading = false;
                 match res {
@@ -583,6 +854,7 @@ impl Inner {
                         a.extend(local);
                         a.sort_by(|x, y| y.created.cmp(&x.created));
                         b.assets = Some(a);
+                        b.stale = false;
                     }
                     Err(e) => {
                         tracing::warn!("loading {} failed: {e:#}", b.key);
@@ -590,7 +862,10 @@ impl Inner {
                     }
                 }
             }
-            this.rebuild_bucket(bi);
+            // Tried again at the next check (once a minute), not straight away.
+            if !failed {
+                this.rebuild_bucket(bi);
+            }
         });
     }
 
@@ -599,13 +874,10 @@ impl Inner {
     }
 
     fn notify_selection(&self) {
-        let n = if self.selecting.get() { self.selection.borrow().len().max(1) } else { 0 };
-        if let Some(f) = self.on_selection.borrow().as_ref() {
+        let n = self.selection.borrow().len();
+        let all = self.on_selection.borrow().clone();
+        for f in all {
             f(n);
-        }
-        let count = self.selection.borrow().len();
-        for f in self.on_selection_extra.borrow().iter() {
-            f(count);
         }
     }
 
@@ -619,15 +891,15 @@ impl Inner {
                 let cols = self.columns.get() as i32;
                 let width = self.win.widget().width().max(self.win.widget().default_width()).max(320);
                 line.set_size_request(-1, ((width - 2 * (cols - 1)) / cols).max(40));
-                let assets = self.buckets.borrow().get(*bucket).and_then(|b| b.assets.clone());
-                if assets.is_none() {
+                let (assets, stale) = self.buckets.borrow().get(*bucket).map(|b| (b.assets.as_ref().map(|a| a.iter().skip(*start).take(*len).cloned().collect::<Vec<_>>()), b.stale)).unwrap_or_default();
+                if assets.is_none() || stale {
                     self.load_bucket(*bucket);
                 }
                 let mut pics = vec![];
                 for i in 0..self.columns.get() as usize {
                     let cell = gtk::AspectFrame::new(0.5, 0.5, 1.0, false);
                     if i < *len {
-                        cell.set_child(Some(&self.cell(assets.as_ref().and_then(|a| a.get(start + i).cloned()), &mut pics)));
+                        cell.set_child(Some(&self.cell(assets.as_ref().and_then(|a| a.get(i).cloned()), &mut pics)));
                     }
                     line.append(&cell);
                 }
@@ -675,7 +947,7 @@ impl Inner {
             if r.on.replace(on) == on {
                 continue;
             }
-            for (pic, asset) in &r.pics {
+            for Cellule { pic, asset, .. } in &r.pics {
                 let Some(pic) = pic.upgrade() else { continue };
                 if !on {
                     pic.set_paintable(gdk::Paintable::NONE);
@@ -696,15 +968,15 @@ impl Inner {
         }
     }
 
-    fn cell(self: &Rc<Self>, asset: Option<Asset>, pics: &mut Vec<(glib::WeakRef<gtk::Picture>, Asset)>) -> gtk::Widget {
+    fn cell(self: &Rc<Self>, asset: Option<Asset>, pics: &mut Vec<Cellule>) -> gtk::Widget {
         let overlay = gtk::Overlay::new();
         overlay.add_css_class("asset-cell");
         let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
         overlay.set_child(Some(&pic));
         let Some(asset) = asset else { return overlay.upcast() };
-        pics.push((pic.downgrade(), asset.clone()));
+        pics.push(Cellule { pic: pic.downgrade(), overlay: overlay.downgrade(), asset: asset.clone() });
         if asset.local.is_some() && prefs::load().storage_indicator {
-            overlay.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-heart"]).tooltip_text(crate::i18n::t("Only on this phone")).build());
+            overlay.add_overlay(&gtk::Image::builder().icon_name("cloud-disabled-symbolic").halign(gtk::Align::Start).valign(gtk::Align::Start).css_classes(["cell-heart", "cell-cloud"]).tooltip_text(crate::i18n::t("Only on this phone")).build());
         }
         if !asset.is_image {
             let d = asset.duration.as_deref().map(util::short_duration).unwrap_or_default();
@@ -713,57 +985,64 @@ impl Inner {
         if asset.is_favorite {
             overlay.add_overlay(&gtk::Image::builder().icon_name("emblem-favorite-symbolic").halign(gtk::Align::Start).valign(gtk::Align::End).css_classes(["cell-heart"]).build());
         }
-        let check = gtk::Image::builder().icon_name("object-select-symbolic").halign(gtk::Align::End).valign(gtk::Align::End).css_classes(["cell-check"]).build();
-        let selected = self.selection.borrow().contains(&asset.id);
-        check.set_visible(selected);
-        if selected {
-            overlay.add_css_class("selected");
+        if asset.stacked > 1 && self.columns.get() <= 5 {
+            let b = gtk::Box::builder().spacing(3).halign(gtk::Align::End).valign(gtk::Align::End).css_classes(["cell-badge"]).tooltip_text(crate::i18n::t("Stack")).build();
+            b.append(&gtk::Image::builder().icon_name("view-paged-symbolic").pixel_size(11).build());
+            b.append(&gtk::Label::new(Some(&asset.stacked.to_string())));
+            overlay.add_overlay(&b);
         }
-        overlay.add_overlay(&check);
+        overlay.add_overlay(&gtk::Image::builder().icon_name("object-select-symbolic").halign(gtk::Align::Start).valign(gtk::Align::Start).css_classes(["cell-check"]).build());
+        mark(&overlay, self.selecting.get(), self.selection.borrow().iter().any(|a| a.id == asset.id));
         let click = gtk::GestureClick::new();
         {
-            let (this, asset, overlay, check) = (self.clone(), asset.clone(), overlay.clone(), check.clone());
+            let (this, asset, overlay) = (self.clone(), asset.clone(), overlay.clone());
             click.connect_released(move |_, _, _, _| {
                 if this.selecting.get() {
-                    this.toggle(&asset.id, &overlay, &check);
+                    this.toggle(&asset, &overlay);
                 } else {
                     let all = this.loaded_assets();
                     let index = all.iter().position(|a| a.id == asset.id).unwrap_or(0);
-                    viewer::open(&this.win, this.client.clone(), all, index, this.trash_view);
+                    viewer::open(&this.win, this.client.clone(), all, index, this.place.borrow().clone());
                 }
             });
         }
         overlay.add_controller(click);
-        if !prefs::load().read_only {
+        if !prefs::load().read_only && !self.picking.get() {
             let press = gtk::GestureLongPress::new();
-            let (this, asset, overlay2, check) = (self.clone(), asset.clone(), overlay.clone(), check.clone());
-            press.connect_pressed(move |_, _, _| {
-                this.selecting.set(true);
-                this.toggle(&asset.id, &overlay2, &check);
+            let (this, asset, overlay2) = (self.clone(), asset.clone(), overlay.clone());
+            press.connect_pressed(move |g, _, _| {
+                // The finger going up is part of this, not a tap that takes it off again.
+                g.set_state(gtk::EventSequenceState::Claimed);
+                if !this.selecting.replace(true) {
+                    this.marks();
+                }
+                this.toggle(&asset, &overlay2);
             });
             overlay.add_controller(press);
         }
         overlay.upcast()
     }
 
-    fn toggle(&self, id: &str, overlay: &gtk::Overlay, check: &gtk::Image) {
+    fn toggle(&self, asset: &Asset, overlay: &gtk::Overlay) {
         let on = {
             let mut sel = self.selection.borrow_mut();
-            if !sel.remove(id) {
-                sel.insert(id.to_string());
-                true
-            } else {
-                false
+            let before = sel.len();
+            sel.retain(|a| a.id != asset.id);
+            if sel.len() == before {
+                sel.push(asset.clone());
             }
+            sel.len() > before
         };
-        check.set_visible(on);
-        if on { overlay.add_css_class("selected") } else { overlay.remove_css_class("selected") }
-        if self.selection.borrow().is_empty() {
+        mark(overlay, true, on);
+        if self.selection.borrow().is_empty() && !self.picking.get() {
             self.selecting.set(false);
+            self.marks();
         }
         self.notify_selection();
     }
 }
+
+type Done = Box<dyn FnOnce(Option<anyhow::Error>)>;
 
 /// A small decoded copy of a photo on the phone (videos show their icon).
 pub fn load_local_thumb(pic: &gtk::Picture, path: String, is_image: bool) {
@@ -787,122 +1066,6 @@ pub fn load_local_thumb(pic: &gtk::Picture, path: String, is_image: bool) {
         .await;
         if let (Some((w0, h0, data)), Some(p)) = (px, w.upgrade()) {
             p.set_paintable(Some(&gdk::MemoryTexture::new(w0 as i32, h0 as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(data), (w0 * 4) as usize)));
-        }
-    });
-}
-
-/// The selection bar shown over a grid: count, and actions on the selected photos.
-pub fn selection_actions(win: &Window, client: &Client, grid: &Rc<Grid>, header: &adw::HeaderBar, default_title: &gtk::Widget) {
-    let count = gtk::Label::builder().css_classes(["heading"]).build();
-    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    let trash = grid.is_trash();
-    let buttons: Vec<(&str, &str, &str)> = if trash {
-        vec![("edit-undo-symbolic", crate::i18n::t("Restore"), "restore"), ("user-trash-full-symbolic", crate::i18n::t("Delete permanently"), "purge")]
-    } else {
-        vec![
-            ("emblem-favorite-symbolic", crate::i18n::t("Favourite"), "favorite"),
-            ("folder-symbolic", crate::i18n::t("Add to album"), "album"),
-            ("package-x-generic-symbolic", crate::i18n::t("Archive"), "archive"),
-            ("user-trash-symbolic", crate::i18n::t("Move to trash"), "delete"),
-            ("x-office-calendar-symbolic", crate::i18n::t("Change date and time"), "date"),
-            ("mark-location-symbolic", crate::i18n::t("Change location"), "location"),
-            ("view-paged-symbolic", crate::i18n::t("Stack"), "stack"),
-        ]
-    };
-    for (icon, tip, what) in buttons {
-        let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(["flat"]).build();
-        let (win, client, grid) = (win.clone(), client.clone(), grid.clone());
-        b.connect_clicked(move |_| {
-            let ids: Vec<String> = grid.selection.borrow().iter().cloned().collect();
-            if ids.is_empty() {
-                return;
-            }
-            if what == "album" {
-                crate::ui::library::pick_album(&win, client.clone(), ids, {
-                    let grid = grid.clone();
-                    move || grid.clear_selection()
-                });
-                return;
-            }
-            let done = { let grid = grid.clone(); move || { grid.clear_selection(); grid.reload(); } };
-            if what == "date" {
-                return crate::ui::viewer_extra::change_date(&win, client.clone(), ids, "", done);
-            }
-            if what == "location" {
-                return crate::ui::viewer_extra::change_location(&win, client.clone(), ids, done);
-            }
-            if what == "stack" {
-                if ids.len() < 2 {
-                    return win.toast(crate::i18n::t("Pick two or more photos to stack"));
-                }
-                let (c, w) = (client.clone(), win.clone());
-                rt::spawn_local(async move {
-                    match rt::run(async move { c.create_stack(&ids).await }).await {
-                        Ok(_) => { w.toast(crate::i18n::t("Stacked")); done(); }
-                        Err(e) => w.toast(&util::humanize(&e)),
-                    }
-                });
-                return;
-            }
-            let (win, client, grid) = (win.clone(), client.clone(), grid.clone());
-            rt::spawn_local(async move {
-                let c = client.clone();
-                let ids2 = ids.clone();
-                let res = rt::run(async move {
-                    match what {
-                        "favorite" => c.update_assets(&ids2, serde_json::json!({"isFavorite": true})).await,
-                        "archive" => c.update_assets(&ids2, serde_json::json!({"visibility": "archive"})).await,
-                        "delete" => c.delete_assets(&ids2, false).await,
-                        "restore" => c.restore_assets(&ids2).await,
-                        "purge" => c.delete_assets(&ids2, true).await,
-                        _ => Ok(()),
-                    }
-                })
-                .await;
-                match res {
-                    Ok(()) => {
-                        win.toast(&match what {
-                            "favorite" => crate::i18n::f("{a0} added to favourites", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
-                            "archive" => crate::i18n::f("{a0} archived", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
-                            "delete" => crate::i18n::f("{a0} moved to the trash", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
-                            "restore" => crate::i18n::f("{a0} restored", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
-                            _ => crate::i18n::f("{a0} deleted", &[("a0", &ids.len() as &dyn std::fmt::Display)]),
-                        });
-                        grid.clear_selection();
-                        grid.reload();
-                    }
-                    Err(e) => win.toast(&util::humanize(&e)),
-                }
-            });
-        });
-        actions.append(&b);
-    }
-    // Slideshow of what this view shows (Android: any album, search or the timeline).
-    let slideshow = gtk::Button::builder().icon_name("media-playback-start-symbolic").tooltip_text(crate::i18n::t("Slideshow")).css_classes(["flat"]).build();
-    {
-        let (win, client, grid) = (win.clone(), client.clone(), grid.clone());
-        slideshow.connect_clicked(move |_| crate::ui::viewer_extra::slideshow(&win, client.clone(), grid.loaded(), 0));
-    }
-    header.pack_end(&slideshow);
-    actions.set_visible(false);
-    let cancel = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text(crate::i18n::t("Cancel")).visible(false).build();
-    {
-        let grid = grid.clone();
-        cancel.connect_clicked(move |_| grid.clear_selection());
-    }
-    header.pack_start(&cancel);
-    header.pack_end(&actions);
-    let (header, default_title) = (header.clone(), default_title.clone());
-    grid.on_selection(move |n| {
-        let on = n > 0;
-        actions.set_visible(on);
-        cancel.set_visible(on);
-        slideshow.set_visible(!on);
-        if on {
-            count.set_label(&crate::i18n::f("{n} selected", &[("n", &n as &dyn std::fmt::Display)]));
-            header.set_title_widget(Some(&count));
-        } else {
-            header.set_title_widget(Some(&default_title));
         }
     });
 }

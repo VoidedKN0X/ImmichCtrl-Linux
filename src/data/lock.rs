@@ -262,6 +262,16 @@ pub fn remember_folder_pin(pin: &str) {
     });
 }
 
+/// The PIN isn't there any more on the server: what was remembered of it goes.
+pub fn forget_folder_pin() {
+    block(async {
+        let Some(kr) = crate::keyring_open().await else { return };
+        for i in kr.search_items(&folder_attrs()).await.into_iter().flatten() {
+            let _ = i.delete().await;
+        }
+    });
+}
+
 pub fn folder_pin() -> Option<String> {
     block(async {
         let kr = crate::keyring_open().await?;

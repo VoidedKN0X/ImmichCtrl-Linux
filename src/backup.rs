@@ -28,6 +28,9 @@ struct Done {
     size: u64,
     mtime: i64,
     checksum: String,
+    /// The photo's id on the server (empty when backed up by a version that didn't note it).
+    #[serde(default)]
+    id: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -43,14 +46,31 @@ fn load_db() -> Db {
     std::fs::read(db_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn save_db(db: &Db) {
+/// One change at a time, on what is on disk now: a backup run, an upload you picked and a photo saved
+/// to the phone can all note something at once. Written whole or not at all.
+fn change_db(f: impl FnOnce(&mut Db)) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = load_db();
+    f(&mut db);
     let p = db_path();
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    if let Ok(j) = serde_json::to_vec(db) {
-        let _ = std::fs::write(&p, j);
+    if let Ok(j) = serde_json::to_vec(&db) {
+        let tmp = p.with_extension("json.tmp");
+        if std::fs::write(&tmp, j).is_ok() {
+            let _ = std::fs::rename(tmp, p);
+        }
     }
+}
+
+/// Notes that the server has this file.
+fn note(path: &Path, size: u64, mtime: i64, checksum: &str, id: &str) {
+    let done = Done { size, mtime, checksum: checksum.into(), id: id.into() };
+    change_db(|db| {
+        db.files.insert(path.display().to_string(), done);
+    });
 }
 
 #[derive(Clone, Debug, Default)]
@@ -145,7 +165,8 @@ pub fn run_now(win: &Window) {
     let (tx, rx) = async_channel::unbounded::<Status>();
     publish(Status { running: true, ..Default::default() });
     rt::rt().spawn(async move {
-        let result = run(client, p, tx.clone()).await;
+        let result = run(client.clone(), p, tx.clone()).await;
+        let _ = fill_ids(&client).await;
         let mut last = Status::default();
         last.last_run = glib::DateTime::now_local().ok().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string());
         if let Err(e) = result {
@@ -226,7 +247,7 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
     for f in &p.backup_folders {
         scan(Path::new(f), &mut files);
     }
-    let mut db = tokio::task::spawn_blocking(load_db).await?;
+    let db = tokio::task::spawn_blocking(load_db).await?;
     // What's new or changed since the last run.
     let (wifi, since) = (on_wifi(), since_secs(&p.backup_since));
     let mut todo = vec![];
@@ -246,17 +267,30 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
     let mut synced: HashMap<PathBuf, Vec<String>> = HashMap::new();
     for chunk in todo.chunks(50) {
         // Checksums, then ask the server which ones it already has.
-        let mut sums = vec![];
-        for (f, ..) in chunk {
-            let f2 = f.clone();
-            sums.push(tokio::task::spawn_blocking(move || sha1_file(&f2)).await??);
+        // A file that can't be read (gone in the meantime, no permission) doesn't stop the others.
+        let (mut sums, mut readable) = (vec![], vec![]);
+        for item in chunk {
+            let f2 = item.0.clone();
+            match tokio::task::spawn_blocking(move || sha1_file(&f2)).await? {
+                Ok(s) => {
+                    sums.push(s);
+                    readable.push(item.clone());
+                }
+                Err(e) => {
+                    st.done += 1;
+                    let name = item.0.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    st.error = Some(format!("{name}: {}", crate::ui::util::humanize(&e)));
+                }
+            }
         }
+        let chunk = &readable[..];
         let check_items: Vec<(String, String)> = chunk.iter().zip(&sums).map(|((f, ..), s)| (f.display().to_string(), s.clone())).collect();
         let check = client.bulk_upload_check(&check_items).await?;
         let accepted: std::collections::HashSet<String> = check.results.iter().filter(|r| r.action == "accept").map(|r| r.id.clone()).collect();
         // Only what the server really has (and not in its trash) counts as backed up: "Free up space"
         // goes by this list.
-        let safe: std::collections::HashSet<String> = check.results.iter().filter(|r| r.safely_on_server()).map(|r| r.id.clone()).collect();
+        let safe: HashMap<String, String> = check.results.iter().filter(|r| r.safely_on_server()).map(|r| (r.id.clone(), r.asset_id.clone().unwrap_or_default())).collect();
+        let mut noted: Vec<(String, Done)> = vec![];
         // Already on the server: still goes into its folder's album.
         for r in check.results.iter().filter(|r| r.safely_on_server()) {
             if let (Some(id), Some(folder)) = (&r.asset_id, Path::new(&r.id).parent()) {
@@ -269,8 +303,8 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
             if accepted.contains(&key) {
                 uploads.push((f.clone(), *size, *mtime, *modified, sum.clone()));
             } else {
-                if safe.contains(&key) {
-                    db.files.insert(key, Done { size: *size, mtime: *mtime, checksum: sum.clone() });
+                if let Some(id) = safe.get(&key) {
+                    noted.push((key, Done { size: *size, mtime: *mtime, checksum: sum.clone(), id: id.clone() }));
                 }
                 st.done += 1;
             }
@@ -289,35 +323,148 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
             st.done += 1;
             st.current = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             match r {
-                Ok(id) => {
-                    st.uploaded += 1;
+                Ok(s) if s.safe => {
+                    st.uploaded += s.new as usize;
                     if let Some(folder) = f.parent() {
-                        synced.entry(folder.to_path_buf()).or_default().push(id);
+                        synced.entry(folder.to_path_buf()).or_default().push(s.id.clone());
                     }
-                    db.files.insert(f.display().to_string(), Done { size, mtime, checksum: sum });
+                    noted.push((f.display().to_string(), Done { size, mtime, checksum: sum, id: s.id }));
                 }
+                Ok(_) => st.error = Some(in_trash(1)),
                 Err(e) => st.error = Some(format!("{}: {}", st.current, crate::ui::util::humanize(&e))),
             }
             let _ = tx.send(st.clone()).await;
         }
-        save_db(&db);
+        tokio::task::spawn_blocking(move || change_db(|db| db.files.extend(noted))).await?;
     }
-    save_db(&db);
     // Album sync: each phone folder becomes an Immich album of the same name.
+    // A bonus: the photos themselves are already uploaded, so a failure here isn't one of the backup.
     if p.album_sync && !synced.is_empty() {
-        let albums = client.albums(None).await.unwrap_or_default();
-        for (folder, ids) in synced {
-            let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            if name.is_empty() || ids.is_empty() {
-                continue;
-            }
-            match albums.iter().find(|a| a.album_name == name) {
-                Some(a) => { let _ = client.add_to_album(&a.id, &ids).await; }
-                None => { let _ = client.create_album(&name, &ids).await; }
-            }
+        let _ = file_into_albums(&client, synced).await;
+    }
+    Ok(())
+}
+
+/// Puts photos into your own Immich albums named like the phone folders they came from, creating the
+/// albums when needed. It only adds. (Never into an album of the same name that someone shares with you.)
+async fn file_into_albums(client: &Client, by_folder: HashMap<PathBuf, Vec<String>>) -> Result<()> {
+    let me = client.me().await?.id;
+    let albums = client.albums(None).await?;
+    let mut by_name: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (folder, ids) in by_folder {
+        let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !name.trim().is_empty() {
+            by_name.entry(name).or_default().extend(ids.into_iter().filter(|i| !i.is_empty()));
+        }
+    }
+    for (name, ids) in by_name {
+        if ids.is_empty() {
+            continue;
+        }
+        let album = match albums.iter().find(|a| a.album_name == name && a.owner_user() == me) {
+            Some(a) => a.id.clone(),
+            None => client.create_album(&name, &[]).await?.id,
+        };
+        for part in ids.chunks(500) {
+            client.add_to_album(&album, part).await?;
         }
     }
     Ok(())
+}
+
+/// "Reorganise into albums": also files everything that was backed up from this phone before.
+pub async fn reorganise(client: &Client) -> Result<()> {
+    fill_ids(client).await?;
+    let db = tokio::task::spawn_blocking(load_db).await?;
+    let mut by: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    for (p, d) in db.files {
+        let p = PathBuf::from(p);
+        if let (true, Some(folder)) = (p.exists(), p.parent()) {
+            by.entry(folder.to_path_buf()).or_default().push(d.id);
+        }
+    }
+    file_into_albums(client, by).await
+}
+
+/// "Check everything again": forgets what was backed up from this phone. The next backup compares every
+/// photo with the server by its content, so nothing is uploaded twice.
+pub fn forget_all() {
+    change_db(|db| db.files.clear());
+}
+
+/// What "Free up space" leaves on the phone.
+#[derive(Clone, Debug, Default)]
+pub struct FreeUp {
+    /// Only what was taken more than this many days ago.
+    pub days: Option<i64>,
+    pub keep_favourites: bool,
+    pub keep_photos: bool,
+    pub keep_videos: bool,
+    pub keep_folders: std::collections::HashSet<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    pub files: Vec<PathBuf>,
+    pub bytes: u64,
+    pub videos: usize,
+}
+
+/// The folders on this phone with backed-up photos and videos in them, and how many.
+pub fn backed_up_folders() -> std::collections::BTreeMap<String, usize> {
+    let mut v = std::collections::BTreeMap::new();
+    for f in freeable().0 {
+        *v.entry(folder_of(&f)).or_insert(0) += 1;
+    }
+    v
+}
+
+fn folder_of(p: &Path) -> String {
+    p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// What could go from this phone with these choices: backed up from here, unchanged since, and on the
+/// server outside its trash (asked now). [remove_copies] reads and asks again when it really happens.
+pub async fn plan_free_up(client: &Client, opt: FreeUp, now: i64, progress: impl Fn(usize, usize)) -> Result<Plan> {
+    let db = tokio::task::spawn_blocking(load_db).await?;
+    plan_from(client, &db, opt, now, progress).await
+}
+
+async fn plan_from(client: &Client, db: &Db, opt: FreeUp, now: i64, progress: impl Fn(usize, usize)) -> Result<Plan> {
+    let mut files: Vec<PathBuf> = freeable_in(db).0;
+    files.retain(|f| {
+        let Some(d) = db.files.get(&f.display().to_string()) else { return false };
+        opt.days.is_none_or(|n| d.mtime < now - n * 86_400) && !(opt.keep_photos && !is_video(f)) && !(opt.keep_videos && is_video(f)) && !opt.keep_folders.contains(&folder_of(f))
+    });
+    files.sort();
+    // Which ones are favourites is known to the server only. Can't it say, then nothing is offered.
+    let mut favourites = std::collections::HashSet::new();
+    if opt.keep_favourites && !files.is_empty() {
+        for archived in [None, Some("archive".to_string())] {
+            let q = crate::api::calls::TimelineQuery { is_favorite: Some(true), visibility: archived, ..Default::default() };
+            for b in client.buckets(&q).await? {
+                favourites.extend(client.bucket(&q, &b.time_bucket).await?.into_iter().map(|a| a.id));
+            }
+        }
+    }
+    let mut plan = Plan::default();
+    let total = files.len();
+    for (i, part) in files.chunks(100).enumerate() {
+        progress(((i + 1) * 100).min(total), total);
+        let ask: Vec<(String, String)> = part.iter().filter_map(|f| { let k = f.display().to_string(); db.files.get(&k).map(|d| (k.clone(), d.checksum.clone())) }).collect();
+        let check = client.bulk_upload_check(&ask).await?;
+        for f in part {
+            let k = f.display().to_string();
+            let mut said = check.results.iter().filter(|r| r.id == k).peekable();
+            let ok = said.peek().is_some() && said.all(|r| r.safely_on_server() && !r.asset_id.as_ref().is_some_and(|i| favourites.contains(i)));
+            if ok {
+                plan.bytes += db.files.get(&k).map(|d| d.size).unwrap_or(0);
+                plan.videos += is_video(f) as usize;
+                plan.files.push(f.clone());
+            }
+        }
+    }
+    Ok(plan)
 }
 
 /// A file is uploaded in this run: new or changed since it was backed up, not a video that is too
@@ -366,7 +513,20 @@ fn freeable_in(db: &Db) -> (Vec<PathBuf>, u64) {
     (files, size)
 }
 
-async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str) -> Result<String> {
+/// What came of sending one file.
+struct Stored {
+    id: String,
+    /// The server made it just now (it didn't have it yet).
+    new: bool,
+    /// The server has it, and not in its trash.
+    safe: bool,
+}
+
+fn in_trash(n: usize) -> String {
+    crate::i18n::f("{a0} in the server's trash (not backed up: restore them there)", &[("a0", &crate::i18n::items(n))])
+}
+
+async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str) -> Result<Stored> {
     let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
     let file = tokio::fs::File::open(f).await?;
     let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::from(file), size).file_name(name.clone());
@@ -383,17 +543,198 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
         let status = resp.status();
         return Err(crate::api::ApiError { status, message: status.canonical_reason().unwrap_or("error").into() }.into());
     }
-    let v: serde_json::Value = resp.json().await.unwrap_or_default();
-    Ok(v["id"].as_str().unwrap_or_default().to_string())
+    // An answer that can't be read, or that names no photo, is not "backed up".
+    let v: serde_json::Value = resp.json().await?;
+    let id = v["id"].as_str().unwrap_or_default().to_string();
+    if id.is_empty() {
+        return Err(crate::api::Said::t("The server's answer wasn't understood. Check the server's address.").into());
+    }
+    let new = v["status"].as_str() == Some("created");
+    // "I have this already" doesn't say where: it may be in the server's trash.
+    let safe = new || client.bulk_upload_check(&[("0".into(), sum.to_string())]).await?.results.iter().any(|r| r.safely_on_server());
+    Ok(Stored { id, new, safe })
 }
 
-/// Uploads one file now (a trimmed video, or something shared with ImmichCtrl).
-pub async fn upload_file(client: &Client, path: &Path) -> Result<()> {
+/// Uploads one file now (a trimmed video, or something shared with ImmichCtrl). Returns its id.
+pub async fn upload_file(client: &Client, path: &Path) -> Result<String> {
+    Ok(send_file(client, path).await?.0.id)
+}
+
+async fn send_file(client: &Client, path: &Path) -> Result<(Stored, u64, i64, String)> {
     let md = tokio::fs::metadata(path).await?;
     let p2 = path.to_path_buf();
     let sum = tokio::task::spawn_blocking(move || sha1_file(&p2)).await??;
     let device_id = format!("immichctrl-linux-{}", glib::host_name());
-    upload(client, &device_id, path, md.len(), md.modified().unwrap_or(std::time::SystemTime::now()), &sum).await.map(|_| ())
+    let s = upload(client, &device_id, path, md.len(), md.modified().unwrap_or(std::time::SystemTime::now()), &sum).await?;
+    if !s.safe {
+        return Err(crate::api::Said(in_trash(1)).into());
+    }
+    Ok((s, md.len(), mtime_secs(&md), sum))
+}
+
+/// Uploads the phone's photos you picked, whatever the backup rules say. Returns their ids on the
+/// server, and why the last one that failed did.
+pub async fn upload_picked(client: &Client, paths: Vec<PathBuf>) -> (Vec<String>, Option<anyhow::Error>) {
+    let (mut ids, mut failed) = (vec![], None);
+    for p in paths {
+        match send_file(client, &p).await {
+            Ok((s, size, mtime, sum)) => {
+                ids.push(s.id.clone());
+                let _ = tokio::task::spawn_blocking(move || note(&p, size, mtime, &sum, &s.id)).await;
+            }
+            Err(e) => failed = Some(e),
+        }
+    }
+    (ids, failed)
+}
+
+/// A photo saved from the server to this phone: it is backed up already. `checksum` is the server's.
+/// False when the file isn't what the server has (cut off, or changed on the way).
+pub fn saved_from_server(path: &Path, checksum: &str, id: &str) -> Result<bool> {
+    let sum = sha1_file(path)?;
+    if crate::data::files::checksum_hex(checksum).is_some_and(|s| s != sum) {
+        return Ok(false);
+    }
+    let md = std::fs::metadata(path)?;
+    note(path, md.len(), mtime_secs(&md), &sum, id);
+    Ok(true)
+}
+
+/// This phone's copies of these photos that are still what was backed up: (id, file).
+pub fn phone_copies(ids: &[String]) -> Vec<(String, PathBuf)> {
+    let want: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    load_db()
+        .files
+        .into_iter()
+        .filter(|(p, d)| want.contains(d.id.as_str()) && std::fs::metadata(p).is_ok_and(|m| m.len() == d.size && mtime_secs(&m) == d.mtime))
+        .map(|(p, d)| (d.id, PathBuf::from(p)))
+        .collect()
+}
+
+/// What came of removing files from this phone.
+#[derive(Default, Debug)]
+pub struct Removed {
+    pub files: Vec<PathBuf>,
+    pub size: u64,
+    /// Files left alone: the server doesn't have them (any more), or they changed.
+    pub kept: usize,
+    /// Why it stopped before the end, or why a file couldn't go.
+    pub error: Option<anyhow::Error>,
+}
+
+/// Moves copies of backed-up photos to the phone's trash. Every file is read again and the server asked
+/// about exactly that content just before: one it doesn't have, or has in its trash, stays.
+pub async fn remove_copies(client: &Client, files: Vec<PathBuf>) -> Removed {
+    let out = remove_with(client, files, std::sync::Arc::new(|p: &Path| Ok(gio::File::for_path(p).trash(gio::Cancellable::NONE)?))).await;
+    let gone: Vec<String> = out.files.iter().map(|p| p.display().to_string()).collect();
+    let _ = tokio::task::spawn_blocking(move || {
+        change_db(|db| {
+            for g in &gone {
+                db.files.remove(g);
+            }
+        })
+    })
+    .await;
+    out
+}
+
+type Trash = std::sync::Arc<dyn Fn(&Path) -> Result<()> + Send + Sync>;
+
+async fn remove_with(client: &Client, files: Vec<PathBuf>, trash: Trash) -> Removed {
+    let mut out = Removed::default();
+    let total = files.len();
+    for chunk in files.chunks(50) {
+        let mut items = vec![];
+        for (i, f) in chunk.iter().enumerate() {
+            let f2 = f.clone();
+            let read = tokio::task::spawn_blocking(move || -> Result<_> {
+                let m = std::fs::metadata(&f2)?;
+                Ok((m.len(), mtime_secs(&m), sha1_file(&f2)?))
+            })
+            .await;
+            if let Ok(Ok((size, mtime, sum))) = read {
+                items.push((i.to_string(), f.clone(), size, mtime, sum));
+            } else {
+                out.kept += 1;
+            }
+        }
+        let ask: Vec<(String, String)> = items.iter().map(|x| (x.0.clone(), x.4.clone())).collect();
+        let check = match client.bulk_upload_check(&ask).await {
+            Ok(c) => c,
+            Err(e) => {
+                // Not known what the server has: this file and all after it stay.
+                out.error = Some(e);
+                out.kept = total - out.files.len();
+                return out;
+            }
+        };
+        for (key, f, size, mtime, _) in items {
+            // Every answer about this file has to say it is there.
+            let there = {
+                let mut said = check.results.iter().filter(|r| r.id == key).peekable();
+                said.peek().is_some() && said.all(|r| r.safely_on_server())
+            };
+            if !there {
+                out.kept += 1;
+                continue;
+            }
+            let (f2, trash) = (f.clone(), trash.clone());
+            let done = tokio::task::spawn_blocking(move || -> Result<bool> {
+                let m = std::fs::metadata(&f2)?;
+                if m.len() != size || mtime_secs(&m) != mtime {
+                    return Ok(false);
+                }
+                trash(&f2)?;
+                Ok(true)
+            })
+            .await;
+            match done {
+                Ok(Ok(true)) => {
+                    out.size += size;
+                    out.files.push(f);
+                }
+                Ok(Ok(false)) | Err(_) => out.kept += 1,
+                Ok(Err(e)) => {
+                    out.kept += 1;
+                    out.error = Some(e);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Photos that are only on this phone go to the phone's trash (you were asked, and told so).
+pub fn trash_local(files: &[PathBuf]) -> (usize, Option<anyhow::Error>) {
+    let (mut n, mut failed) = (0, None);
+    for f in files {
+        match gio::File::for_path(f).trash(gio::Cancellable::NONE) {
+            Ok(()) => n += 1,
+            Err(e) => failed = Some(e.into()),
+        }
+    }
+    (n, failed)
+}
+
+/// Asks the server for the ids of files backed up by a version that didn't note them (only what was
+/// noted already is sent: the checksums).
+async fn fill_ids(client: &Client) -> Result<()> {
+    let db = tokio::task::spawn_blocking(load_db).await?;
+    let missing: Vec<(String, String)> = db.files.into_iter().filter(|(_, d)| d.id.is_empty() && !d.checksum.is_empty()).map(|(p, d)| (p, d.checksum)).collect();
+    for chunk in missing.chunks(500) {
+        let found: Vec<(String, String)> = client.bulk_upload_check(chunk).await?.results.into_iter().filter(|r| r.safely_on_server()).map(|r| (r.id.clone(), r.asset_id.unwrap_or_default())).collect();
+        tokio::task::spawn_blocking(move || {
+            change_db(|db| {
+                for (p, id) in found {
+                    if let Some(d) = db.files.get_mut(&p) {
+                        d.id = id;
+                    }
+                }
+            })
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// Every phone file that's backed up (or found on the server), for "On this device".
@@ -428,7 +769,7 @@ mod tests {
         p.backup_max_video_mb = 0;
         p.backup_videos_wifi_only = false;
         p.backup_since = String::new();
-        let done = Done { size: 100, mtime: 5000, checksum: "x".into() };
+        let done = Done { size: 100, mtime: 5000, checksum: "x".into(), id: String::new() };
         // New: yes. Backed up and unchanged: no. Changed in size or time: again.
         assert!(wanted(None, 100, 5000, false, &p, false, 0));
         assert!(!wanted(Some(&done), 100, 5000, false, &p, false, 0));
@@ -484,11 +825,11 @@ mod tests {
         let (touched, s3, t3) = file("touched.jpg", b"abcdef");
         let (never, ..) = file("never.jpg", b"zzz");
         let mut db = Db::default();
-        db.files.insert(same.clone(), Done { size: s1, mtime: t1, checksum: String::new() });
+        db.files.insert(same.clone(), Done { size: s1, mtime: t1, checksum: String::new(), id: String::new() });
         // Backed up when it was larger, and edited (same size) after its backup.
-        db.files.insert(resized, Done { size: s2 + 7, mtime: t2, checksum: String::new() });
-        db.files.insert(touched, Done { size: s3, mtime: t3 - 60, checksum: String::new() });
-        db.files.insert(d.join("gone.jpg").display().to_string(), Done { size: 4, mtime: 1, checksum: String::new() });
+        db.files.insert(resized, Done { size: s2 + 7, mtime: t2, checksum: String::new(), id: String::new() });
+        db.files.insert(touched, Done { size: s3, mtime: t3 - 60, checksum: String::new(), id: String::new() });
+        db.files.insert(d.join("gone.jpg").display().to_string(), Done { size: 4, mtime: 1, checksum: String::new(), id: String::new() });
         let (files, size) = freeable_in(&db);
         assert_eq!(files, [PathBuf::from(&same)]);
         assert_eq!(size, 10);
@@ -512,5 +853,147 @@ mod tests {
         scan(&d.join("missing"), &mut out);
         assert_eq!(out.len(), 4);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    use crate::api::fake::{serve, Answer};
+
+    /// Files with contents of their own, and a "trash" that notes what went into it.
+    fn three(name: &str) -> (PathBuf, Vec<PathBuf>, Trash, std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>) {
+        let d = dir(name);
+        let files: Vec<PathBuf> = (0..3).map(|i| d.join(format!("p{i}.jpg"))).collect();
+        for (i, f) in files.iter().enumerate() {
+            std::fs::write(f, format!("photo {i}")).unwrap();
+        }
+        let bin: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>> = Default::default();
+        let b = bin.clone();
+        (d, files, std::sync::Arc::new(move |p: &Path| { b.lock().unwrap().push(p.to_path_buf()); Ok(()) }), bin)
+    }
+
+    fn has(id: u8) -> String {
+        format!(r#"{{"id":"{id}","action":"reject","reason":"duplicate","assetId":"x{id}","isTrashed":false}}"#)
+    }
+
+    #[tokio::test]
+    async fn only_what_the_server_has_leaves_the_phone() {
+        let (d, files, trash, bin) = three("rm1");
+        // 0: has it. 1: in the server's trash. 2: doesn't have it.
+        let f = serve(|_, _, _| Answer::Json(200, format!(r#"{{"results":[{},{{"id":"1","action":"reject","reason":"duplicate","assetId":"y","isTrashed":true}},{{"id":"2","action":"accept"}}]}}"#, has(0))));
+        let r = remove_with(&f.client, files.clone(), trash).await;
+        assert_eq!((r.files.len(), r.kept), (1, 2));
+        assert_eq!(*bin.lock().unwrap(), vec![files[0].clone()]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Three files as they were backed up, taken 10 days ago.
+    fn noted(files: &[PathBuf]) -> Db {
+        let mut db = Db::default();
+        for (i, f) in files.iter().enumerate() {
+            let m = std::fs::metadata(f).unwrap();
+            db.files.insert(f.display().to_string(), Done { size: m.len(), mtime: mtime_secs(&m), checksum: format!("s{i}"), id: format!("x{i}") });
+        }
+        db
+    }
+
+    /// The server has all three; x1 is a favourite.
+    fn has_all(files: &[PathBuf]) -> crate::api::fake::Fake {
+        let all: Vec<String> = files.iter().enumerate().map(|(i, f)| format!(r#"{{"id":"{}","action":"reject","reason":"duplicate","assetId":"x{i}","isTrashed":false}}"#, f.display())).collect();
+        serve(move |_, p, _| {
+            Answer::Json(200, if p.contains("/buckets") { r#"[{"timeBucket":"2026-10-01","count":1}]"#.into() } else if p.contains("/bucket?") { r#"{"id":["x1"],"isImage":[true]}"#.into() } else { format!(r#"{{"results":[{}]}}"#, all.join(",")) })
+        })
+    }
+
+    #[tokio::test]
+    async fn free_up_keeps_what_was_asked_to_stay() {
+        let (d, files, ..) = three("plan1");
+        let (f, db) = (has_all(&files), noted(&files));
+        let now = db.files.values().next().unwrap().mtime + 10 * 86_400;
+        let plan = |o: FreeUp| { let (c, db) = (f.client.clone(), &db); async move { plan_from(&c, db, o, now, |_, _| {}).await.unwrap().files.len() } };
+        assert_eq!(plan(FreeUp::default()).await, 3);
+        assert_eq!(plan(FreeUp { keep_favourites: true, ..Default::default() }).await, 2);
+        assert_eq!(plan(FreeUp { days: Some(30), ..Default::default() }).await, 0);
+        assert_eq!(plan(FreeUp { days: Some(5), ..Default::default() }).await, 3);
+        assert_eq!(plan(FreeUp { keep_photos: true, ..Default::default() }).await, 0);
+        assert_eq!(plan(FreeUp { keep_folders: [folder_of(&files[0])].into(), ..Default::default() }).await, 0);
+        std::fs::write(&files[2], "edited since the backup").unwrap();
+        assert_eq!(plan(FreeUp::default()).await, 2);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn free_up_offers_nothing_when_the_server_cannot_say() {
+        let (d, files, ..) = three("plan2");
+        let db = noted(&files);
+        for how in 0..3 {
+            let f = serve(move |_, p, _| match how {
+                // The favourites don't come: nothing is offered, or a favourite could go.
+                0 if p.contains("bucket") => Answer::Json(500, "{}".into()),
+                1 => Answer::HangUp,
+                2 if p.contains("check") => Answer::Cut(br#"{"results":["#.to_vec()),
+                _ => Answer::Json(200, "[]".into()),
+            });
+            assert!(plan_from(&f.client, &db, FreeUp { keep_favourites: true, ..Default::default() }, i64::MAX, |_, _| {}).await.is_err(), "case {how}");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn half_an_answer_keeps_the_rest() {
+        let (d, files, trash, bin) = three("rm2");
+        let f = serve(|_, _, _| Answer::Json(200, format!(r#"{{"results":[{}]}}"#, has(1))));
+        let r = remove_with(&f.client, files.clone(), trash).await;
+        assert_eq!(*bin.lock().unwrap(), vec![files[1].clone()]);
+        assert_eq!(r.kept, 2);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_refuses_or_hangs_up_keeps_everything() {
+        for how in 0..4 {
+            let (d, files, trash, bin) = three("rm3");
+            let f = serve(move |_, _, _| match how {
+                0 => Answer::Json(500, "{}".into()),
+                1 => Answer::HangUp,
+                2 => Answer::Cut(br#"{"results":["#.to_vec()),
+                _ => Answer::Json(200, "<html>sign in</html>".into()),
+            });
+            let r = remove_with(&f.client, files, trash).await;
+            assert!(r.error.is_some() && r.files.is_empty() && bin.lock().unwrap().is_empty(), "case {how}");
+            assert_eq!(r.kept, 3);
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_photo_changed_meanwhile_stays() {
+        let (d, files, trash, bin) = three("rm4");
+        let hit = files[0].clone();
+        let f = serve(move |_, _, _| {
+            std::fs::write(&hit, "edited just now, and longer").unwrap();
+            Answer::Json(200, format!(r#"{{"results":[{},{},{}]}}"#, has(0), has(1), has(2)))
+        });
+        let r = remove_with(&f.client, files.clone(), trash).await;
+        assert_eq!(r.kept, 1);
+        assert!(!bin.lock().unwrap().contains(&files[0]));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn an_upload_without_a_clear_answer_is_not_backed_up() {
+        for answer in ["{}", "<html></html>", r#"{"status":"created"}"#] {
+            let d = dir("up1");
+            std::fs::write(d.join("a.jpg"), "a").unwrap();
+            let f = serve(move |_, _, _| Answer::Json(200, answer.into()));
+            assert!(send_file(&f.client, &d.join("a.jpg")).await.is_err(), "{answer}");
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upload_the_server_has_in_its_trash_is_not_backed_up() {
+        let d = dir("up2");
+        std::fs::write(d.join("a.jpg"), "a").unwrap();
+        let f = serve(|_, p, _| Answer::Json(200, if p.contains("bulk-upload-check") { r#"{"results":[{"id":"0","action":"reject","reason":"duplicate","assetId":"x","isTrashed":true}]}"#.into() } else { r#"{"id":"x","status":"duplicate"}"#.into() }));
+        assert!(send_file(&f.client, &d.join("a.jpg")).await.is_err());
+        let _ = std::fs::remove_dir_all(d);
     }
 }

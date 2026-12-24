@@ -121,133 +121,274 @@ fn unescape(title: &str) -> String {
     gtk::pango::parse_markup(title, '\0').map(|(_, text, _)| text.to_string()).unwrap_or_else(|_| title.to_string())
 }
 
-const PERMISSIONS: &[(&str, &str)] = &[
-    ("all", "All permissions"),
-    ("asset.read", "View photos"),
-    ("asset.upload", "Upload photos"),
-    ("asset.update", "Change photos"),
-    ("asset.delete", "Delete photos"),
-    ("asset.download", "Download photos"),
-    ("album.read", "View albums"),
-    ("album.create", "Create albums"),
-    ("album.update", "Change albums"),
-    ("timeline.read", "View the timeline"),
-    ("person.read", "View people"),
-    ("library.read", "View libraries"),
+/// What an Immich API key can be allowed to do: the server's own names (ApiPermissions.kt); "all" stands
+/// for everything. A server that doesn't know one yet refuses the key and says so.
+#[rustfmt::skip]
+const PERMISSIONS: &[&str] = &[
+    "activity.create", "activity.read", "activity.update", "activity.delete", "activity.statistics", "apiKey.create",
+    "apiKey.read", "apiKey.update", "apiKey.delete", "apiKey.rotate", "asset.read", "asset.update", "asset.delete",
+    "asset.statistics", "asset.share", "asset.view", "asset.download", "asset.upload", "asset.copy", "asset.derive",
+    "assetFile.read", "assetFile.delete", "assetFile.download", "album.create", "album.read", "album.update",
+    "album.delete", "album.statistics", "album.share", "album.download", "albumAsset.create", "albumAsset.delete",
+    "albumUser.create", "albumUser.update", "albumUser.delete", "auth.changePassword", "authDevice.delete",
+    "archive.read", "backup.list", "backup.download", "backup.upload", "backup.delete", "clusterGroup.read",
+    "clusterGroup.leave", "clusterGroup.admin", "clusterGroupRequest.create", "clusterGroupRequest.read",
+    "clusterGroupRequest.delete", "adminConfig.read", "adminConfig.update", "userConfig.read", "duplicate.read",
+    "duplicate.delete", "face.create", "face.read", "face.update", "face.delete", "folder.read", "job.create",
+    "job.read", "library.create", "library.read", "library.update", "library.delete", "library.statistics",
+    "timeline.read", "timeline.download", "maintenance", "map.read", "map.search", "memory.create", "memory.read",
+    "memory.update", "memory.delete", "memory.statistics", "memoryAsset.create", "memoryAsset.delete",
+    "notification.create", "notification.read", "notification.update", "notification.delete", "partner.create",
+    "partner.read", "partner.update", "partner.delete", "passkey.read", "passkey.update", "passkey.delete",
+    "person.create", "person.read", "person.update", "person.delete", "person.statistics", "person.merge",
+    "person.reassign", "pinCode.create", "pinCode.update", "pinCode.delete", "plugin.create", "plugin.read",
+    "plugin.update", "plugin.delete", "server.about", "server.apkLinks", "server.storage", "server.statistics",
+    "server.versionCheck", "serverLicense.read", "serverLicense.update", "serverLicense.delete", "session.create",
+    "session.read", "session.update", "session.delete", "session.lock", "sharedLink.create", "sharedLink.read",
+    "sharedLink.update", "sharedLink.delete", "stack.create", "stack.read", "stack.update", "stack.delete",
+    "sync.stream", "syncCheckpoint.read", "syncCheckpoint.update", "syncCheckpoint.delete", "systemConfig.read",
+    "systemConfig.update", "systemMetadata.read", "systemMetadata.update", "tag.create", "tag.read", "tag.update",
+    "tag.delete", "tag.asset", "user.read", "user.update", "userLicense.create", "userLicense.read",
+    "userLicense.update", "userLicense.delete", "userOnboarding.read", "userOnboarding.update",
+    "userOnboarding.delete", "userPreference.read", "userPreference.update", "userProfileImage.create",
+    "userProfileImage.read", "userProfileImage.update", "userProfileImage.delete", "queue.read", "queue.update",
+    "queueJob.create", "queueJob.read", "queueJob.update", "queueJob.delete", "workflow.create", "workflow.read",
+    "workflow.update", "workflow.delete", "workflow.logs", "adminUser.create", "adminUser.read", "adminUser.update",
+    "adminUser.delete", "adminSession.read", "adminAuth.unlinkAll",
 ];
+
+/// "asset.read" is listed under "asset"; what a key may do that isn't known here gets its own place too.
+fn grouped(also: &[String]) -> Vec<(String, Vec<String>)> {
+    let mut v: Vec<(String, Vec<String>)> = vec![];
+    for p in PERMISSIONS.iter().map(|p| p.to_string()).chain(also.iter().filter(|p| *p != "all" && !PERMISSIONS.contains(&p.as_str())).cloned()) {
+        let g = p.split('.').next().unwrap_or_default().to_string();
+        match v.iter_mut().find(|x| x.0 == g) {
+            Some(x) => x.1.push(p),
+            None => v.push((g, vec![p])),
+        }
+    }
+    v
+}
+
+fn permissions_label(p: &[String]) -> String {
+    if p.iter().any(|p| p == "all") { crate::i18n::t("All permissions").into() } else { crate::i18n::plural("{a0} permission", "{a0} permissions", p.len()) }
+}
 
 /// API keys for other apps and scripts.
 pub fn api_keys(win: &Window, client: Client) {
     let page = adw::PreferencesPage::new();
-    let g = adw::PreferencesGroup::builder().description(crate::i18n::t("An API key lets another app or a script use your Immich account without your password. Immich never shows a key's secret again after it is made.")).build();
+    let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Tap a key to rename it, change what it may do, or delete it. Immich never shows a key's secret again after it is made.")).build();
     let new = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text(crate::i18n::t("New API key")).css_classes(["flat"]).build();
     g.set_header_suffix(Some(&new));
     page.add(&g);
-    let reload: Rc<dyn Fn()> = Rc::new({
-        let (w, c, g) = (win.clone(), client.clone(), g.clone());
-        // The rows shown now: replaced when the list is read again after making a key.
+    let reload: Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let again = {
+        let r = Rc::downgrade(&reload);
+        move || {
+            let f = r.upgrade().and_then(|r| r.borrow().clone());
+            if let Some(f) = f {
+                f();
+            }
+        }
+    };
+    let read: Rc<dyn Fn()> = Rc::new({
+        let (w, c, g, again) = (win.clone(), client.clone(), g.clone(), again.clone());
+        // The rows shown now: replaced when the list is read again.
         let shown: Rc<std::cell::RefCell<Vec<adw::ActionRow>>> = Rc::default();
         move || {
-            let (w, c, g, shown) = (w.clone(), c.clone(), g.clone(), shown.clone());
+            let (w, c, g, shown, again) = (w.clone(), c.clone(), g.clone(), shown.clone(), again.clone());
             let c2 = c.clone();
-            run(&w.clone(), async move { c2.api_keys().await }, move |keys| {
+            run(&w.clone(), async move {
+                let keys = c2.api_keys().await?;
+                // Signed in with a key: which one (deleting that one signs this app out).
+                let own = if c2.uses_api_key() { c2.get::<crate::api::models::ApiKey>("/api-keys/me", &[]).await.map(|k| k.id).ok() } else { None };
+                Ok((keys, own))
+            }, move |(mut keys, own)| {
                 for row in shown.take() {
-                    // (A deleted key's row is gone already.)
-                    if row.parent().is_some() {
-                        g.remove(&row);
-                    }
+                    g.remove(&row);
                 }
+                keys.sort_by_key(|k| k.name.to_lowercase());
                 for k in keys {
-                    let row = adw::ActionRow::builder().title(glib::markup_escape_text(if k.name.is_empty() { crate::i18n::t("Unnamed key") } else { &k.name })).subtitle(k.created_at.as_deref().map(|c| crate::i18n::f("Created {a0}", &[("a0", &util::date_label(c) as &dyn std::fmt::Display)])).unwrap_or_default()).build();
-                    let ren = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Rename")).css_classes(["flat"]).build();
-                    let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Delete key")).css_classes(["flat"]).build();
-                    row.add_suffix(&ren);
-                    row.add_suffix(&del);
-                    {
-                        let (w, c, id, row2) = (w.clone(), c.clone(), k.id.clone(), row.clone());
-                        ren.connect_clicked(move |_| {
-                            let (w2, c, id, row2) = (w.clone(), c.clone(), id.clone(), row2.clone());
-                            crate::ui::library::ask_name(&w, crate::i18n::t("Rename"), move |n| {
-                                let (c, id, row2, n2) = (c.clone(), id.clone(), row2.clone(), n.clone());
-                                run(&w2, async move { c.rename_api_key(&id, &n).await }, move |_| row2.set_title(&glib::markup_escape_text(&n2)));
-                            });
-                        });
+                    let is_own = own.as_deref() == Some(&k.id);
+                    let name = if k.name.is_empty() { crate::i18n::t("Unnamed key").to_string() } else { k.name.clone() };
+                    let mut sub = vec![];
+                    if is_own {
+                        sub.push(crate::i18n::t("ImmichCtrl signs in with this key").to_string());
                     }
-                    {
-                        let (w, c, id, g, row2) = (w.clone(), c.clone(), k.id.clone(), g.clone(), row.clone());
-                        del.connect_clicked(move |_| {
-                            let (w2, c, id, g, row2) = (w.clone(), c.clone(), id.clone(), g.clone(), row2.clone());
-                            // (The name as it is now, after a rename.)
-                            let name = unescape(&row2.title());
-                            confirm(&w, &crate::i18n::f("Delete {name}?", &[("name", &name as &dyn std::fmt::Display)]), crate::i18n::t("Anything that signs in with this key stops working straight away. This can't be undone."), crate::i18n::t("Delete"), move || {
-                                let (c, id, g, row2) = (c.clone(), id.clone(), g.clone(), row2.clone());
-                                run(&w2, async move { c.delete_api_key(&id).await }, move |_| g.remove(&row2));
-                            });
-                        });
-                    }
+                    sub.push(permissions_label(&k.permissions));
+                    sub.extend(k.created_at.as_deref().map(|c| crate::i18n::f("Created {a0}", &[("a0", &crate::ui::collections::short_date(c) as &dyn std::fmt::Display)])));
+                    let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name)).subtitle(glib::markup_escape_text(&sub.join("  ·  "))).activatable(true).build();
+                    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+                    let (w, c, again) = (w.clone(), c.clone(), again.clone());
+                    row.connect_activated(move |_| key_menu(&w, &c, &k, &name, is_own, again.clone()));
                     g.add(&row);
                     shown.borrow_mut().push(row);
                 }
             });
         }
     });
-    reload();
+    read();
+    reload.replace(Some(read));
     {
+        // (Holds the list for as long as this page is open.)
         let (w, c, reload) = (win.clone(), client.clone(), reload.clone());
         new.connect_clicked(move |_| {
-            let page = adw::PreferencesPage::new();
-            let gg = adw::PreferencesGroup::new();
-            let name = adw::EntryRow::builder().title(crate::i18n::t("Name")).build();
-            gg.add(&name);
-            let perms = adw::PreferencesGroup::builder().title(crate::i18n::t("What it may do")).build();
-            let checks: Vec<(adw::SwitchRow, &str)> = PERMISSIONS.iter().map(|(k, t)| (adw::SwitchRow::builder().title(crate::i18n::t(t)).active(*k == "all").build(), *k)).collect();
-            for (r, _) in &checks {
-                perms.add(r);
-            }
-            let bg = adw::PreferencesGroup::new();
-            let make = gtk::Button::builder().label(crate::i18n::t("Create key")).css_classes(["suggested-action", "pill"]).build();
-            bg.add(&make);
-            page.add(&gg);
-            page.add(&perms);
-            page.add(&bg);
-            // A key that may do nothing can't be made (a message would show behind this sheet).
-            let rows: Rc<Vec<glib::WeakRef<adw::SwitchRow>>> = Rc::new(checks.iter().map(|(r, _)| r.downgrade()).collect());
-            for (r, _) in &checks {
-                let (all, make, perms) = (rows.clone(), make.clone(), perms.clone());
-                r.connect_active_notify(move |_| {
-                    let any = all.iter().filter_map(|r| r.upgrade()).any(|r| r.is_active());
-                    make.set_sensitive(any);
-                    perms.set_description((!any).then(|| crate::i18n::t("Tick at least one permission")));
-                });
-            }
-            let tv = adw::ToolbarView::new();
-            tv.add_top_bar(&adw::HeaderBar::new());
-            tv.set_content(Some(&page));
-            let d = adw::Dialog::builder().title(crate::i18n::t("New API key")).content_height(620).child(&tv).build();
-            d.present(Some(w.widget()));
-            let (w, c, reload) = (w.clone(), c.clone(), reload.clone());
-            make.connect_clicked(move |_| {
-                let chosen: Vec<String> = checks.iter().filter(|(r, _)| r.is_active()).map(|(_, k)| k.to_string()).collect();
-                let (c, n, d, w2, reload) = (c.clone(), name.text().to_string(), d.clone(), w.clone(), reload.clone());
-                run(&w, async move { c.create_api_key(&n, &chosen).await }, move |created| {
-                    d.close();
-                    reload();
+            let (w2, c, reload) = (w.clone(), c.clone(), reload.clone());
+            key_editor(&w, crate::i18n::t("New API key"), crate::i18n::t("Create key"), true, &["all".to_string()], move |n, chosen| {
+                let (c, w3, reload) = (c.clone(), w2.clone(), reload.clone());
+                run(&w2, async move { c.create_api_key(&n, &chosen).await }, move |created| {
+                    let f = reload.borrow().clone();
+                    if let Some(f) = f {
+                        f();
+                    }
                     let msg = adw::AlertDialog::new(Some(crate::i18n::t("Your new API key")), Some(&crate::i18n::f("{a0}\n\nCopy it now. Immich shows it only this once, and ImmichCtrl doesn't keep it.", &[("a0", &created.secret as &dyn std::fmt::Display)])));
                     msg.add_responses(&[("close", crate::i18n::t("Close")), ("copy", crate::i18n::t("Copy key"))]);
-                    let s = created.secret.clone();
-                    let w3 = w2.clone();
+                    let (s, w4) = (created.secret.clone(), w3.clone());
                     msg.connect_response(None, move |_, r| {
                         if r == "copy" {
-                            w3.widget().clipboard().set_text(&s);
-                            w3.toast(crate::i18n::t("Copied"));
+                            w4.widget().clipboard().set_text(&s);
+                            w4.toast(crate::i18n::t("Copied"));
                         }
                     });
-                    msg.present(Some(w2.widget()));
+                    msg.present(Some(w3.widget()));
                 });
             });
         });
     }
     win.push(&util::toolbar_page(crate::i18n::t("API keys"), &crate::ui::util::back_bar(), &page));
+}
+
+fn key_menu(win: &Window, client: &Client, k: &crate::api::models::ApiKey, name: &str, own: bool, again: impl Fn() + Clone + 'static) {
+    use crate::ui::sheet::{danger, item};
+    let saved = {
+        let (w, again) = (win.clone(), again.clone());
+        move |c: Client, id: String, fields: serde_json::Value| {
+            let (w2, again) = (w.clone(), again.clone());
+            run(&w, async move { c.update_api_key(&id, fields).await }, move |_| {
+                w2.toast(crate::i18n::t("API key saved"));
+                again();
+            });
+        }
+    };
+    let rename = {
+        let (w, c, id, name, saved) = (win.clone(), client.clone(), k.id.clone(), k.name.clone(), saved.clone());
+        move || {
+            let (c, id, saved) = (c.clone(), id.clone(), saved.clone());
+            crate::ui::sheet::ask_text(&w, crate::i18n::t("Rename"), crate::i18n::t("Name"), &name, crate::i18n::t("Save"), false, move |n| saved(c.clone(), id.clone(), serde_json::json!({"name": n})));
+        }
+    };
+    let change = {
+        let (w, c, id, now, saved) = (win.clone(), client.clone(), k.id.clone(), k.permissions.clone(), saved.clone());
+        move || {
+            let (c, id, saved) = (c.clone(), id.clone(), saved.clone());
+            key_editor(&w, crate::i18n::t("Change permissions"), crate::i18n::t("Save"), false, &now, move |_, p| saved(c.clone(), id.clone(), serde_json::json!({"permissions": p})));
+        }
+    };
+    let delete = {
+        let (w, c, id, name) = (win.clone(), client.clone(), k.id.clone(), name.to_string());
+        move || {
+            let (w2, c, id, again) = (w.clone(), c.clone(), id.clone(), again.clone());
+            let body = if own { crate::i18n::t("ImmichCtrl signs in with this key. If you delete it, this app can't reach your server any more until you sign in again. This can't be undone.") } else { crate::i18n::t("Anything that signs in with this key stops working straight away. This can't be undone.") };
+            confirm(&w, &crate::i18n::f("Delete {name}?", &[("name", &name as &dyn std::fmt::Display)]), body, crate::i18n::t("Delete"), move || {
+                let (c, id, again, w3) = (c.clone(), id.clone(), again.clone(), w2.clone());
+                run(&w2, async move { c.delete_api_key(&id).await }, move |_| {
+                    w3.toast(crate::i18n::t("API key deleted"));
+                    again();
+                });
+            });
+        }
+    };
+    crate::ui::sheet::actions(win, name, vec![
+        item("document-edit-symbolic", crate::i18n::t("Rename"), rename),
+        item("emblem-system-symbolic", crate::i18n::t("Change permissions"), change),
+        danger("user-trash-symbolic", crate::i18n::t("Delete key"), delete),
+    ]);
+}
+
+/// The name (with `ask_name`) and what the key may do: everything, or a ticked list. What the key may do
+/// already and isn't known here stays ticked, and is sent back unchanged.
+fn key_editor(win: &Window, title: &str, ok: &str, ask_name: bool, now: &[String], save: impl Fn(String, Vec<String>) + 'static) {
+    let page = adw::PreferencesPage::new();
+    let top = adw::PreferencesGroup::new();
+    let name = adw::EntryRow::builder().title(crate::i18n::t("Name")).visible(ask_name).build();
+    let all = adw::SwitchRow::builder().title(crate::i18n::t("Allow everything")).subtitle(crate::i18n::t("The key can do anything your account can")).active(now.iter().any(|p| p == "all")).build();
+    top.add(&name);
+    top.add(&all);
+    page.add(&top);
+    let picked: Rc<std::cell::RefCell<Vec<String>>> = Rc::new(std::cell::RefCell::new(now.iter().filter(|p| *p != "all").cloned().collect()));
+    let list = adw::PreferencesGroup::new();
+    page.add(&list);
+    let make = gtk::Button::builder().label(ok).css_classes(["suggested-action", "pill"]).margin_start(24).margin_end(24).margin_top(8).margin_bottom(16).build();
+    let count = gtk::Label::builder().css_classes(["dim-label"]).margin_top(8).build();
+    let check: Rc<dyn Fn()> = Rc::new({
+        let (name, all, picked, list, make, count) = (name.downgrade(), all.downgrade(), picked.clone(), list.downgrade(), make.downgrade(), count.downgrade());
+        move || {
+            let (Some(name), Some(all), Some(list), Some(make), Some(count)) = (name.upgrade(), all.upgrade(), list.upgrade(), make.upgrade(), count.upgrade()) else { return };
+            let n = picked.borrow().len();
+            list.set_visible(!all.is_active());
+            count.set_visible(!all.is_active());
+            count.set_label(&if n == 0 { crate::i18n::t("Tick at least one permission").to_string() } else { crate::i18n::plural("{a0} permission", "{a0} permissions", n) });
+            make.set_sensitive((all.is_active() || n > 0) && (!ask_name || !name.text().trim().is_empty()));
+        }
+    });
+    for (group, names) in grouped(now) {
+        let ex = adw::ExpanderRow::builder().title(glib::markup_escape_text(&group)).build();
+        let sub = {
+            let (ex, picked, names) = (ex.downgrade(), picked.clone(), names.clone());
+            move || {
+                if let Some(ex) = ex.upgrade() {
+                    let n = names.iter().filter(|p| picked.borrow().contains(p)).count();
+                    ex.set_subtitle(&if n == 0 { String::new() } else { crate::i18n::plural("{a0} permission", "{a0} permissions", n) });
+                }
+            }
+        };
+        sub();
+        for p in names {
+            let r = adw::ActionRow::builder().title(glib::markup_escape_text(&p)).build();
+            let c = gtk::CheckButton::builder().valign(gtk::Align::Center).active(picked.borrow().contains(&p)).build();
+            r.add_suffix(&c);
+            r.set_activatable_widget(Some(&c));
+            let (picked, check, sub) = (picked.clone(), check.clone(), sub.clone());
+            c.connect_toggled(move |c| {
+                picked.borrow_mut().retain(|x| *x != p);
+                if c.is_active() {
+                    picked.borrow_mut().push(p.clone());
+                }
+                sub();
+                check();
+            });
+            ex.add_row(&r);
+        }
+        list.add(&ex);
+    }
+    check();
+    {
+        let check = check.clone();
+        all.connect_active_notify(move |_| check());
+    }
+    name.connect_changed(move |_| check());
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    page.set_vexpand(true);
+    b.append(&page);
+    b.append(&count);
+    b.append(&make);
+    let d = crate::ui::sheet::open(win, title, &b, 620);
+    make.connect_clicked(move |_| {
+        let p = if all.is_active() { vec!["all".to_string()] } else { picked.borrow().clone() };
+        d.close();
+        save(name.text().trim().to_string(), p);
+    });
+}
+
+#[cfg(test)]
+mod key_tests {
+    #[test]
+    fn unknown_permissions_are_kept() {
+        let g = super::grouped(&["all".into(), "asset.fly".into(), "moon.read".into()]);
+        assert!(g.iter().find(|x| x.0 == "asset").unwrap().1.contains(&"asset.fly".to_string()));
+        assert_eq!(g.last().unwrap(), &("moon".to_string(), vec!["moon.read".to_string()]));
+        assert_eq!(g.iter().map(|x| x.1.len()).sum::<usize>(), super::PERMISSIONS.len() + 2);
+    }
 }
 
 /// The server's notification inbox.

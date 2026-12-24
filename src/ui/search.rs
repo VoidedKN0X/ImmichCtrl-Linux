@@ -27,10 +27,15 @@ struct Filters {
     favourites: bool,
     archived: bool,
     not_in_album: bool,
+    oldest_first: bool,
 }
 
 impl Filters {
-    fn apply(&self, body: &mut Value) {
+    fn apply(&self, body: &mut Value, smart: bool) {
+        // Smart search is ordered by how well photos match, so only the others can be sorted.
+        if !smart {
+            body["order"] = json!(if self.oldest_first { "asc" } else { "desc" });
+        }
         if !self.people.is_empty() {
             body["personIds"] = json!(self.people.iter().map(|p| p.0.clone()).collect::<Vec<_>>());
         }
@@ -45,8 +50,8 @@ impl Filters {
         if self.favourites {
             body["isFavorite"] = json!(true);
         }
-        if self.archived {
-            body["visibility"] = json!("archive");
+        if !self.archived {
+            body["visibility"] = json!("timeline");
         }
         if self.not_in_album {
             body["isNotInAlbum"] = json!(true);
@@ -63,8 +68,9 @@ impl Filters {
             v.push(if k == "VIDEO" { crate::i18n::t("Videos").into() } else { crate::i18n::t("Photos").into() });
         }
         if self.favourites { v.push(crate::i18n::t("Favourites").into()); }
-        if self.archived { v.push(crate::i18n::t("Archived").into()); }
+        if self.archived { v.push(crate::i18n::t("With archived").into()); }
         if self.not_in_album { v.push(crate::i18n::t("Not in an album").into()); }
+        if self.oldest_first { v.push(crate::i18n::t("Oldest first").into()); }
         v.join(" · ")
     }
 }
@@ -110,7 +116,7 @@ pub fn view(win: &Window) -> gtk::Widget {
                 let c = client.clone();
                 let res = rt::run(async move {
                     let mut body = json!({"size": 250});
-                    f.apply(&mut body);
+                    f.apply(&mut body, m == 0 && !q.is_empty());
                     match m {
                         0 if !q.is_empty() => {
                             body["query"] = json!(q);
@@ -220,9 +226,10 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
     let before = adw::EntryRow::builder().title(crate::i18n::t("To (YYYY-MM-DD)")).text(f.borrow().before.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
     let kind = adw::ComboRow::builder().title(crate::i18n::t("Show")).model(&gtk::StringList::new(&[crate::i18n::t("Photos and videos"), crate::i18n::t("Photos"), crate::i18n::t("Videos")])).selected(match f.borrow().kind { Some("IMAGE") => 1, Some("VIDEO") => 2, _ => 0 }).build();
     let fav = adw::SwitchRow::builder().title(crate::i18n::t("Favourites only")).active(f.borrow().favourites).build();
-    let arch = adw::SwitchRow::builder().title(crate::i18n::t("Archived")).active(f.borrow().archived).build();
+    let arch = adw::SwitchRow::builder().title(crate::i18n::t("Include archived")).active(f.borrow().archived).build();
     let nia = adw::SwitchRow::builder().title(crate::i18n::t("Not in any album")).active(f.borrow().not_in_album).build();
-    for r in [after.upcast_ref::<gtk::Widget>(), before.upcast_ref(), kind.upcast_ref(), fav.upcast_ref(), arch.upcast_ref(), nia.upcast_ref()] {
+    let oldest = adw::SwitchRow::builder().title(crate::i18n::t("Oldest first (not for smart search)")).active(f.borrow().oldest_first).build();
+    for r in [after.upcast_ref::<gtk::Widget>(), before.upcast_ref(), kind.upcast_ref(), fav.upcast_ref(), arch.upcast_ref(), nia.upcast_ref(), oldest.upcast_ref()] {
         when.add(r);
     }
     page.add(&when);
@@ -277,6 +284,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
             b.favourites = fav.is_active();
             b.archived = arch.is_active();
             b.not_in_album = nia.is_active();
+            b.oldest_first = oldest.is_active();
         }
         d.close();
         done(f.borrow().clone());

@@ -109,7 +109,22 @@ pub fn list() -> Vec<OfflineAlbum> {
         .filter_map(|e| std::fs::read(e.path().join("album.json")).ok())
         .filter_map(|b| open(&b))
         .filter_map(|j| serde_json::from_slice(&j).ok())
+        .map(|mut a: OfflineAlbum| {
+            a.files.retain(|f| std::path::Path::new(f).exists());
+            a
+        })
         .collect()
+}
+
+/// Removes these photos' files from every offline album (they went into the locked folder).
+pub fn drop_photos(ids: &[String]) {
+    let Ok(rd) = std::fs::read_dir(root()) else { return };
+    for f in rd.flatten().filter_map(|d| std::fs::read_dir(d.path()).ok()).flatten().flatten() {
+        let name = f.file_name().to_string_lossy().to_string();
+        if ids.iter().any(|i| name.strip_prefix(i.as_str()).is_some_and(|r| r.starts_with('-'))) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
 }
 
 pub fn remove(id: &str) {

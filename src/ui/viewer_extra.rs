@@ -10,11 +10,12 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde_json::json;
 
-use crate::api::models::{Asset, Edit};
+use crate::api::models::{Asset, Edit, Face};
 use crate::api::Client;
 use crate::data::{prefs, thumbs};
+use crate::i18n::t;
 use crate::rt;
-use crate::ui::{util, window::Window};
+use crate::ui::{sheet, util, window::Window};
 
 fn dialog(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i32) -> adw::Dialog {
     let tv = adw::ToolbarView::new();
@@ -140,42 +141,149 @@ pub fn copy_text(win: &Window, client: Client, id: String) {
 
 // ---------- Faces ----------
 
-/// Who's in the photo; tap a face to change who it is.
+/// Who's in the photo; tap a face to change who it is, or to say it isn't one.
 pub fn faces(win: &Window, client: Client, id: String, refresh: impl Fn() + 'static) {
     let (w, c) = (win.clone(), client.clone());
-    let refresh = Rc::new(refresh);
-    run(win, async move { client.faces(&id).await }, move |faces| {
-        let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_bottom(12).build();
-        if faces.is_empty() {
-            list.append(&adw::ActionRow::builder().title(crate::i18n::t("No faces found in this photo")).build());
-        }
-        let d = dialog(&w, crate::i18n::t("People in this photo"), &gtk::ScrolledWindow::builder().child(&list).build(), 420);
+    let refresh: Rc<dyn Fn()> = Rc::new(refresh);
+    let id2 = id.clone();
+    run(win, async move { tokio::try_join!(client.faces(&id), async { Ok(client.bytes(&format!("/assets/{id}/thumbnail"), &[("size", "preview")]).await.ok()) }) }, move |(faces, picture)| {
+        let list = sheet::list();
+        let d = sheet::open(&w, t("People in this photo"), &sheet::scrolling(&list), 0);
+        list.append(&adw::ActionRow::builder().title(if faces.is_empty() { t("No faces found") } else { t("Tap a face to change who it is") }).css_classes(["dim-label"]).build());
+        let picture = picture.and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
         for f in faces {
-            let name = f.person.as_ref().map(|p| if p.name.is_empty() { crate::i18n::t("Unnamed").to_string() } else { p.name.clone() }).unwrap_or_else(|| crate::i18n::t("Not recognised").into());
-            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name)).subtitle(crate::i18n::t("Tap to change who this is")).activatable(true).build();
-            let av = adw::Avatar::new(40, Some(&name), true);
-            if let Some(p) = &f.person {
-                load_person_avatar(&c, &p.id, &av);
+            let name = f.person.as_ref().map(|p| if p.name.is_empty() { t("Unnamed").to_string() } else { p.name.clone() }).unwrap_or_else(|| t("Who is this?").into());
+            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name)).activatable(true).build();
+            let av = adw::Avatar::new(48, Some(&name), true);
+            // The face as it is in this photo, not the person's usual picture: that is what is asked about.
+            match picture.as_ref().and_then(|p| face_in(p, &f)) {
+                Some(p) => av.set_custom_image(Some(&p)),
+                None => {
+                    if let Some(p) = &f.person {
+                        load_person_avatar(&c, &p.id, &av);
+                    }
+                }
             }
             row.add_prefix(&av);
-            let (w, c, d, refresh, face) = (w.clone(), c.clone(), d.clone(), refresh.clone(), f.id.clone());
+            let (w, c, d, refresh, id) = (w.clone(), c.clone(), d.downgrade(), refresh.clone(), id2.clone());
             row.connect_activated(move |_| {
-                d.close();
-                let (w2, c2, refresh) = (w.clone(), c.clone(), refresh.clone());
-                let face = face.clone();
-                pick_person(&w, c.clone(), move |person_id| {
-                    let (c3, face) = (c2.clone(), face.clone());
-                    let refresh = refresh.clone();
-                    let w3 = w2.clone();
-                    run(&w2, async move { c3.reassign_face(&face, &person_id).await }, move |_| {
-                        w3.toast(crate::i18n::t("Face updated"));
+                if let Some(d) = d.upgrade() {
+                    d.close();
+                }
+                // Changed: the list again, with who is in it now.
+                let again = {
+                    let (w, c, id, refresh) = (w.clone(), c.clone(), id.clone(), refresh.clone());
+                    move || {
                         refresh();
-                    });
-                });
+                        crate::ui::grid::refresh_all();
+                        let refresh = refresh.clone();
+                        faces_again(&w, &c, &id, refresh);
+                    }
+                };
+                face_sheet(&w, &c, &f, Rc::new(again));
             });
             list.append(&row);
         }
     });
+}
+
+fn faces_again(w: &Window, c: &Client, id: &str, refresh: Rc<dyn Fn()>) {
+    faces(w, c.clone(), id.to_string(), move || refresh());
+}
+
+/// The piece of the photo with this face, a little wider than the box.
+fn face_in(photo: &gdk::Texture, f: &Face) -> Option<gdk::Paintable> {
+    let (iw, ih) = (f.image_width as f32, f.image_height as f32);
+    if iw < 1.0 || ih < 1.0 || f.bounding_box_x2 <= f.bounding_box_x1 {
+        return None;
+    }
+    let k = photo.width() as f32 / iw;
+    let (cx, cy) = ((f.bounding_box_x1 + f.bounding_box_x2) as f32 / 2.0 * k, (f.bounding_box_y1 + f.bounding_box_y2) as f32 / 2.0 * k);
+    let side = ((f.bounding_box_x2 - f.bounding_box_x1).max(f.bounding_box_y2 - f.bounding_box_y1)) as f32 * k * 1.4;
+    let s = gtk::Snapshot::new();
+    let out = 96.0;
+    let z = out / side;
+    s.push_clip(&gtk::graphene::Rect::new(0.0, 0.0, out, out));
+    s.append_texture(photo, &gtk::graphene::Rect::new(-(cx - side / 2.0) * z, -(cy - side / 2.0) * z, photo.width() as f32 * z, photo.height() as f32 * z));
+    s.pop();
+    s.to_paintable(Some(&gtk::graphene::Size::new(out, out)))
+}
+
+/// Who one face is: someone new, no face at all, or one of the people with a name.
+fn face_sheet(win: &Window, client: &Client, face: &Face, changed: Rc<dyn Fn()>) {
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    col.append(&gtk::Label::builder().label(t("Pick the right person, or add someone new")).wrap(true).css_classes(["dim-label"]).margin_start(20).margin_end(20).margin_bottom(12).build());
+    let list = sheet::list();
+    col.append(&list);
+    let title = match face.person.as_ref().filter(|p| !p.name.is_empty()) {
+        Some(p) => crate::i18n::f("This is {a0}?", &[("a0", &p.name)]),
+        None => t("Who is this?").to_string(),
+    };
+    let d = sheet::open(win, &title, &sheet::scrolling(&col), 0);
+    let close = {
+        let d = d.downgrade();
+        Rc::new(move || {
+            if let Some(d) = d.upgrade() {
+                d.close();
+            }
+        })
+    };
+    let new = sheet::row("list-add-symbolic", t("Someone new"));
+    list.append(&new);
+    {
+        let (w, c, id, changed, close) = (win.clone(), client.clone(), face.id.clone(), changed.clone(), close.clone());
+        new.connect_activated(move |_| {
+            close();
+            let (w2, c, id, changed) = (w.clone(), c.clone(), id.clone(), changed.clone());
+            sheet::ask_text(&w, t("New person"), t("Name"), "", t("Save"), false, move |name| {
+                let (c, id, changed) = (c.clone(), id.clone(), changed.clone());
+                let said = crate::i18n::f("Saved as {a0}", &[("a0", &name)]);
+                sheet::task(&w2, said, async move {
+                    let p = c.create_person(&name).await?;
+                    c.reassign_face(&id, &p.id).await
+                }, move || changed());
+            });
+        });
+    }
+    if face.person.is_some() {
+        let no = sheet::row("user-trash-symbolic", t("Not a face, remove it"));
+        no.add_css_class("danger");
+        list.append(&no);
+        let (w, c, id, changed, close) = (win.clone(), client.clone(), face.id.clone(), changed.clone(), close.clone());
+        no.connect_activated(move |_| {
+            close();
+            let (c, id, changed) = (c.clone(), id.clone(), changed.clone());
+            sheet::task(&w, t("Face removed").into(), async move { c.delete_face(&id).await }, move || changed());
+        });
+    }
+    let grid = adw::WrapBox::builder().child_spacing(8).line_spacing(8).margin_start(16).margin_end(16).margin_bottom(20).build();
+    col.append(&grid);
+    let (w, c, id, c2) = (win.clone(), client.clone(), face.id.clone(), client.clone());
+    run(win, async move { c2.people().await }, move |p| {
+        let mut people: Vec<_> = p.people.into_iter().filter(|p| !p.name.trim().is_empty()).collect();
+        people.sort_by_key(|p| p.name.to_lowercase());
+        for p in people {
+            let b = person_button(&c, &p);
+            let (w, c, id, changed, close) = (w.clone(), c.clone(), id.clone(), changed.clone(), close.clone());
+            b.connect_clicked(move |_| {
+                close();
+                let (c, id, pid, changed) = (c.clone(), id.clone(), p.id.clone(), changed.clone());
+                sheet::task(&w, crate::i18n::f("Changed to {a0}", &[("a0", &p.name)]), async move { c.reassign_face(&id, &pid).await }, move || changed());
+            });
+            grid.append(&b);
+        }
+    });
+}
+
+/// A face with a name under it, to pick.
+pub fn person_button(client: &Client, p: &crate::api::models::Person) -> gtk::Button {
+    let name = if p.name.is_empty() { t("Unnamed") } else { &p.name };
+    let av = adw::Avatar::new(56, Some(name), true);
+    load_person_avatar(client, &p.id, &av);
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    b.append(&av);
+    b.append(&gtk::Label::builder().label(name).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(8).max_width_chars(8).css_classes(["caption"]).build());
+    gtk::Button::builder().child(&b).css_classes(["flat"]).tooltip_text(name).build()
 }
 
 pub fn load_person_avatar(client: &Client, person: &str, av: &adw::Avatar) {
@@ -329,102 +437,57 @@ pub fn change_location(win: &Window, client: Client, ids: Vec<String>, done: imp
     });
 }
 
-// ---------- Stacks ----------
+// ---------- Editing: crop, rotate, mirror (saved on the server, undoable) ----------
 
-pub fn open_stack(win: &Window, client: Client, stack_id: String) {
-    let (w, c) = (win.clone(), client.clone());
-    run(win, async move { client.stack(&stack_id).await }, move |stack| {
-        let flow = gtk::FlowBox::builder().min_children_per_line(3).max_children_per_line(4).selection_mode(gtk::SelectionMode::None).homogeneous(true).margin_start(12).margin_end(12).build();
-        for a in &stack.assets {
-            let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(110).build();
-            let p = pic.downgrade();
-            thumbs::load(&c, &a.id, thumbs::Size::Thumb, move |t| {
-                if let (Some(p), Some(t)) = (p.upgrade(), t) {
-                    p.set_paintable(Some(&t));
-                }
-            });
-            let ov = gtk::Overlay::new();
-            ov.set_child(Some(&pic));
-            if a.id == stack.primary_asset_id {
-                ov.add_overlay(&gtk::Label::builder().label(crate::i18n::t("Cover")).halign(gtk::Align::Start).valign(gtk::Align::Start).css_classes(["cell-badge"]).build());
-            }
-            let menu = gio::Menu::new();
-            menu.append(Some(crate::i18n::t("Open")), Some(&format!("stack.open::{}", a.id)));
-            menu.append(Some(crate::i18n::t("Make cover")), Some(&format!("stack.cover::{}", a.id)));
-            let mb = gtk::MenuButton::builder().child(&ov).menu_model(&menu).css_classes(["flat"]).build();
-            flow.append(&mb);
-        }
-        let unstack = gtk::Button::builder().label(crate::i18n::t("Unstack")).css_classes(["pill"]).halign(gtk::Align::Center).margin_top(12).margin_bottom(12).build();
-        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        col.append(&gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build());
-        col.append(&unstack);
-        let d = dialog(&w, &crate::i18n::f("Stack of {a0}", &[("a0", &stack.assets.len() as &dyn std::fmt::Display)]), &col, 520);
-        let group = gio::SimpleActionGroup::new();
-        let assets: Vec<Asset> = stack.assets.iter().map(|a| a.to_asset()).collect();
-        let open = gio::SimpleAction::new("open", Some(glib::VariantTy::STRING));
-        {
-            let (w, c, d, assets) = (w.clone(), c.clone(), d.clone(), assets.clone());
-            open.connect_activate(move |_, v| {
-                let id = v.and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
-                let i = assets.iter().position(|a| a.id == id).unwrap_or(0);
-                d.close();
-                crate::ui::viewer::open(&w, c.clone(), assets.clone(), i, false);
-            });
-        }
-        let cover = gio::SimpleAction::new("cover", Some(glib::VariantTy::STRING));
-        {
-            let (w, c, d, sid) = (w.clone(), c.clone(), d.clone(), stack.id.clone());
-            cover.connect_activate(move |_, v| {
-                let id = v.and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
-                let (c, sid, d, w2) = (c.clone(), sid.clone(), d.clone(), w.clone());
-                run(&w, async move { c.set_stack_primary(&sid, &id).await }, move |_| {
-                    w2.toast(crate::i18n::t("Cover changed"));
-                    d.close();
-                });
-            });
-        }
-        group.add_action(&open);
-        group.add_action(&cover);
-        d.insert_action_group("stack", Some(&group));
-        let (w2, c2, sid) = (w.clone(), c.clone(), stack.id.clone());
-        unstack.connect_clicked(move |_| {
-            let (c, sid, d, w3) = (c2.clone(), sid.clone(), d.clone(), w2.clone());
-            run(&w2, async move { c.delete_stack(&sid).await }, move |_| {
-                w3.toast(crate::i18n::t("Unstacked"));
-                d.close();
-            });
-        });
-    });
+/// Width : height of the crops, in the list's order.
+const RATIOS: [Option<f64>; 6] = [None, Some(1.0), Some(4.0 / 3.0), Some(3.0 / 4.0), Some(16.0 / 9.0), Some(9.0 / 16.0)];
+
+/// The biggest piece of `w` x `h` with this ratio.
+fn crop_size(w: f64, h: f64, ratio: f64) -> (f64, f64) {
+    if w / h > ratio { (h * ratio, h) } else { (w, w / ratio) }
 }
 
-// ---------- Editing: crop, rotate, mirror (saved on the server, undoable) ----------
+/// The photo cropped, mirrored and turned, in the server's order.
+fn edited_look(p: &gdk::Texture, ratio: Option<f64>, flip_x: bool, flip_y: bool, turn: i32) -> Option<gdk::Paintable> {
+    let (w, h) = (p.width() as f64, p.height() as f64);
+    let (cw, ch) = ratio.map_or((w, h), |r| crop_size(w, h, r));
+    let (ow, oh) = if turn % 180 == 0 { (cw, ch) } else { (ch, cw) };
+    let s = gtk::Snapshot::new();
+    s.translate(&gtk::graphene::Point::new(ow as f32 / 2.0, oh as f32 / 2.0));
+    s.rotate(turn as f32);
+    s.scale(if flip_x { -1.0 } else { 1.0 }, if flip_y { -1.0 } else { 1.0 });
+    s.push_clip(&gtk::graphene::Rect::new(-cw as f32 / 2.0, -ch as f32 / 2.0, cw as f32, ch as f32));
+    s.append_texture(p, &gtk::graphene::Rect::new(-w as f32 / 2.0, -h as f32 / 2.0, w as f32, h as f32));
+    s.pop();
+    s.to_paintable(Some(&gtk::graphene::Size::new(ow as f32, oh as f32)))
+}
 
 pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f64, done: impl Fn() + 'static) {
     let done = Rc::new(done);
     let rotation = Rc::new(Cell::new(0i32));
     let flip_x = Rc::new(Cell::new(false));
     let flip_y = Rc::new(Cell::new(false));
-    let crop = Rc::new(RefCell::new(crate::i18n::t("Original").to_string()));
+    let crop = Rc::new(Cell::new(0usize));
+    let photo: Rc<RefCell<Option<gdk::Texture>>> = Default::default();
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).vexpand(true).build();
     {
-        let p = pic.downgrade();
+        let (p, photo) = (pic.downgrade(), photo.clone());
         thumbs::load(&client, &asset.id, thumbs::Size::Preview, move |t| {
             if let (Some(p), Some(t)) = (p.upgrade(), t) {
                 p.set_paintable(Some(&t));
+                photo.replace(Some(t));
             }
         });
     }
     let status = gtk::Label::builder().css_classes(["dim-label"]).build();
     let update = {
-        let (status, rotation, flip_x, flip_y, crop, pic) = (status.clone(), rotation.clone(), flip_x.clone(), flip_y.clone(), crop.clone(), pic.clone());
+        let (status, rotation, flip_x, flip_y, crop, pic, photo) = (status.clone(), rotation.clone(), flip_x.clone(), flip_y.clone(), crop.clone(), pic.clone(), photo.clone());
         move || {
-            status.set_label(&crate::i18n::f("Crop: {a0} · Rotation: {a1}° {a2}{a3}", &[("a0", &crop.borrow() as &dyn std::fmt::Display), ("a1", &rotation.get() as &dyn std::fmt::Display), ("a2", &if flip_x.get() { crate::i18n::t("· Mirrored ") } else { "" } as &dyn std::fmt::Display), ("a3", &if flip_y.get() { crate::i18n::t("· Flipped") } else { "" } as &dyn std::fmt::Display)]));
-            // A preview of the rotation and mirroring.
-            let mut t = gtk::gsk::Transform::new();
-            let (w, h) = (pic.width() as f32, pic.height() as f32);
-            t = t.translate(&gtk::graphene::Point::new(w / 2.0, h / 2.0)).rotate(rotation.get() as f32).scale(if flip_x.get() { -1.0 } else { 1.0 }, if flip_y.get() { -1.0 } else { 1.0 }).translate(&gtk::graphene::Point::new(-w / 2.0, -h / 2.0));
-            let _ = t;
-            pic.queue_draw();
+            status.set_label(&crate::i18n::f("Crop: {a0} · Rotation: {a1}° {a2}{a3}", &[("a0", &[t("Original"), t("Square"), "4:3", "3:4", "16:9", "9:16"][crop.get()] as &dyn std::fmt::Display), ("a1", &rotation.get() as &dyn std::fmt::Display), ("a2", &if flip_x.get() { crate::i18n::t("· Mirrored ") } else { "" } as &dyn std::fmt::Display), ("a3", &if flip_y.get() { crate::i18n::t("· Flipped") } else { "" } as &dyn std::fmt::Display)]));
+            // The photo as it will be.
+            if let Some(p) = photo.borrow().as_ref().and_then(|p| edited_look(p, RATIOS[crop.get()], flip_x.get(), flip_y.get(), rotation.get())) {
+                pic.set_paintable(Some(&p));
+            }
         }
     };
     update();
@@ -462,8 +525,7 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
     {
         let (c, u) = (crop.clone(), update.clone());
         ratios.connect_selected_notify(move |d| {
-            let names = [crate::i18n::t("Original"), crate::i18n::t("Square"), "4:3", "3:4", "16:9", "9:16"];
-            c.replace(names[d.selected() as usize].to_string());
+            c.set(d.selected() as usize);
             u();
         });
     }
@@ -495,16 +557,9 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
     save.connect_clicked(move |_| {
         // Crop (centred, in the original's pixels), then mirror, then rotate: Immich's order.
         let mut edits = vec![];
-        let ratio = match crop.borrow().as_str() {
-            "Square" => Some(1.0),
-            "4:3" => Some(4.0 / 3.0),
-            "3:4" => Some(3.0 / 4.0),
-            "16:9" => Some(16.0 / 9.0),
-            "9:16" => Some(9.0 / 16.0),
-            _ => None,
-        };
+        let ratio = RATIOS[crop.get()];
         if let (Some(r), true) = (ratio, width > 0.0 && height > 0.0) {
-            let (cw, ch) = if width / height > r { (height * r, height) } else { (width, width / r) };
+            let (cw, ch) = crop_size(width, height, r);
             edits.push(Edit { action: "crop".into(), parameters: json!({"x": ((width - cw) / 2.0).round() as i64, "y": ((height - ch) / 2.0).round() as i64, "width": cw.round() as i64, "height": ch.round() as i64}) });
         }
         if flip_x.get() {
@@ -565,16 +620,30 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
 }
 
 async fn trim_job(c: &Client, a: &Asset, s: f64, e: f64, to_server: bool) -> anyhow::Result<std::path::PathBuf> {
-    let d = c.asset(&a.id).await?;
     let dir = glib::user_cache_dir().join("immichctrl").join("trim");
+    if let Some(p) = &a.local {
+        // Only on this phone: straight from the file, which stays as it is.
+        tokio::fs::create_dir_all(&dir).await?;
+        let src = std::path::PathBuf::from(p);
+        let stem = src.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let to = if to_server { dir } else { glib::user_special_dir(glib::UserDirectory::Videos).unwrap_or_else(glib::home_dir) };
+        let out = crate::data::files::free_path(&to, &format!("{stem}-trimmed.mp4"));
+        let out2 = out.clone();
+        tokio::task::spawn_blocking(move || remux_trim(&src, &out2, s, e)).await??;
+        if to_server {
+            crate::backup::upload_file(c, &out).await?;
+            let _ = tokio::fs::remove_file(&out).await;
+        }
+        return Ok(out);
+    }
+    let d = c.asset(&a.id).await?;
     tokio::fs::create_dir_all(&dir).await?;
-    let src = dir.join(&d.original_file_name);
+    let name = crate::data::files::safe_name(&d.original_file_name, "video.mp4");
+    let src = dir.join(&name);
     c.download(&format!("/assets/{}/original", a.id), &src).await?;
-    let stem = std::path::Path::new(&d.original_file_name).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "video".into());
-    let ext = std::path::Path::new(&d.original_file_name).extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
+    let stem = crate::data::files::split(&name).0;
     let out_dir = if to_server { dir.clone() } else { glib::user_special_dir(glib::UserDirectory::Videos).unwrap_or_else(glib::home_dir) };
-    let _ = ext;
-    let out = out_dir.join(format!("{stem}-trimmed.mp4"));
+    let out = crate::data::files::free_path(&out_dir, &format!("{stem}-trimmed.mp4"));
     // Remuxed, not re-encoded: no quality loss (cuts land on keyframes). GStreamer is
     // already on the phone as GTK's media engine, so nothing extra is needed.
     let (src2, out2) = (src.clone(), out.clone());
@@ -589,119 +658,275 @@ async fn trim_job(c: &Client, a: &Asset, s: f64, e: f64, to_server: bool) -> any
 
 // ---------- Sharing ----------
 
-/// Linux's stand-in for Android's share sheet: open the photo with another app, or copy it,
-/// at full size or smaller, without its location if that's on.
-pub fn share(win: &Window, client: Client, asset: Asset) {
+/// Linux's stand-in for Android's share sheet: open with another app, copy the files, save a copy or make
+/// a link; at full size or smaller (asked first, unless chosen in the settings), without the location if
+/// that's on. `done` runs once something is chosen.
+pub fn share(win: &Window, client: Client, assets: Vec<Asset>, done: impl Fn() + 'static) {
+    let done: Rc<dyn Fn()> = Rc::new(done);
+    let assets = Rc::new(assets);
+    let act = |how: How| {
+        let (w, c, assets, done) = (win.clone(), client.clone(), assets.clone(), done.clone());
+        move || {
+            let (w2, c, assets2, done) = (w.clone(), c.clone(), assets.clone(), done.clone());
+            ask_size(&w, &assets, move |small| {
+                done();
+                send(&w2, c.clone(), assets2.to_vec(), small, how);
+            });
+        }
+    };
+    let mut v = vec![];
+    if assets.len() == 1 {
+        v.push(sheet::item("send-to-symbolic", t("Open with another app"), act(How::Open)));
+    }
+    v.push(sheet::item("edit-copy-symbolic", t("Copy, to paste in another app"), act(How::Copy)));
+    v.push(sheet::item("folder-download-symbolic", t("Save a copy in Downloads"), act(How::Save)));
+    let ids: Vec<String> = assets.iter().filter(|a| a.is_remote()).map(|a| a.id.clone()).collect();
+    if !ids.is_empty() {
+        let (w, c, done) = (win.clone(), client.clone(), done.clone());
+        v.push(sheet::item("insert-link-symbolic", t("Share a link"), move || {
+            let done = done.clone();
+            shared_link_dialog(&w, c.clone(), None, Some(ids.clone()), move || done());
+        }));
+    }
+    sheet::actions(win, t("Share"), v);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Open,
+    Copy,
+    Save,
+}
+
+/// Original or a smaller file (ShareSizeDialog), when that has to be asked.
+fn ask_size(win: &Window, assets: &[Asset], then: impl Fn(bool) + 'static) {
     let p = prefs::load();
-    let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_bottom(12).build();
-    let mk = |t: &str, s: &str| adw::ActionRow::builder().title(t).subtitle(s).activatable(true).build();
-    let open_full = mk(crate::i18n::t("Open with another app"), crate::i18n::t("Full size"));
-    let open_small = mk(crate::i18n::t("Open with another app"), crate::i18n::t("Smaller file"));
-    let copy = mk(crate::i18n::t("Copy the picture"), crate::i18n::t("To paste in another app"));
-    let save = mk(crate::i18n::t("Save a copy"), crate::i18n::t("In Downloads"));
-    let link = mk(crate::i18n::t("Share a link"), crate::i18n::t("With an expiry date, a password and download options"));
-    for r in [&open_full, &open_small, &copy, &save, &link] {
-        list.append(r);
+    match p.share_size.as_str() {
+        "full" => return then(false),
+        "smaller" => return then(true),
+        _ if !assets.iter().any(|a| a.is_remote() && a.is_image) => return then(false),
+        _ => {}
     }
-    let d = dialog(win, crate::i18n::t("Share"), &list, 460);
-    let strip = p.share_strip_location;
-    for (row, small, how) in [(open_full, false, "open"), (open_small, true, "open"), (save, false, "save")] {
-        let (w, c, a, d) = (win.clone(), client.clone(), asset.clone(), d.clone());
-        row.connect_activated(move |_| {
-            d.close();
-            let (c, a, w2) = (c.clone(), a.clone(), w.clone());
-            run(&w, async move { export(&c, &a, small, strip, how == "save").await }, move |path| {
-                if how == "save" {
-                    w2.toast(&crate::i18n::f("Saved to {a0}", &[("a0", &path.display() as &dyn std::fmt::Display)]));
-                } else {
-                    gtk::FileLauncher::new(Some(&gio::File::for_path(&path))).launch(Some(w2.widget()), gio::Cancellable::NONE, |_| {});
-                }
-            });
+    let list = sheet::list();
+    let keep = adw::SwitchRow::builder().title(t("Always use this")).build();
+    let d = sheet::open(win, t("Share as"), &list, 0);
+    let then = Rc::new(then);
+    for (label, small) in [(t("Original"), false), (t("Large (smaller file)"), true)] {
+        let r = sheet::row("image-x-generic-symbolic", label);
+        let (d, then, keep) = (d.downgrade(), then.clone(), keep.downgrade());
+        r.connect_activated(move |_| {
+            if keep.upgrade().is_some_and(|k| k.is_active()) {
+                let mut p = prefs::load();
+                p.share_size = if small { "smaller" } else { "full" }.into();
+                prefs::save(&p);
+            }
+            if let Some(d) = d.upgrade() {
+                d.close();
+            }
+            then(small);
         });
+        list.append(&r);
     }
-    {
-        let (w, c, a, d) = (win.clone(), client.clone(), asset.clone(), d.clone());
-        copy.connect_activated(move |_| {
-            d.close();
-            let w2 = w.clone();
-            thumbs::load(&c, &a.id, thumbs::Size::Preview, move |t| {
-                if let Some(t) = t {
-                    w2.widget().clipboard().set_texture(&t);
-                    w2.toast(crate::i18n::t("Picture copied"));
+    list.append(&keep);
+}
+
+fn send(win: &Window, client: Client, assets: Vec<Asset>, small: bool, how: How) {
+    let strip = prefs::load().share_strip_location;
+    let w = win.clone();
+    win.toast(t("Getting ready…"));
+    rt::spawn_local(async move {
+        let (paths, failed) = rt::run(async move {
+            let _ = tokio::fs::remove_dir_all(crate::ui::actions::shared_dir()).await;
+            let (mut paths, mut failed) = (vec![], None);
+            for a in &assets {
+                match export(&client, a, small, strip, how == How::Save).await {
+                    Ok(p) => paths.push(p),
+                    Err(e) => failed = Some(e),
                 }
-            });
-        });
-    }
-    let (w, c, a) = (win.clone(), client, asset);
-    link.connect_activated(move |_| {
-        d.close();
-        shared_link_dialog(&w, c.clone(), None, Some(vec![a.id.clone()]));
+            }
+            (paths, failed)
+        })
+        .await;
+        if let Some(e) = failed {
+            w.toast(&util::humanize(&e));
+        }
+        if paths.is_empty() {
+            return;
+        }
+        match how {
+            How::Save => w.toast(&if paths.len() == 1 { crate::i18n::f("Saved to {a0}", &[("a0", &paths[0].display())]) } else { crate::i18n::f("Saved {a0} in Downloads", &[("a0", &crate::i18n::items(paths.len()))]) }),
+            How::Open => {
+                let w2 = w.clone();
+                gtk::FileLauncher::new(Some(&gio::File::for_path(&paths[0]))).launch(Some(w.widget()), gio::Cancellable::NONE, move |r| {
+                    if r.as_ref().is_err_and(|e| !e.matches(gtk::DialogError::Dismissed)) {
+                        w2.toast(t("No app on this phone can open it"));
+                    }
+                });
+            }
+            How::Copy => {
+                // As files for a file manager or a chat, and one picture as a picture too.
+                let files: Vec<gio::File> = paths.iter().map(gio::File::for_path).collect();
+                let list = gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value());
+                let provider = match paths.as_slice() {
+                    [one] => match gdk::Texture::from_filename(one) {
+                        Ok(tex) => gdk::ContentProvider::new_union(&[list, gdk::ContentProvider::for_value(&tex.to_value())]),
+                        Err(_) => list,
+                    },
+                    _ => list,
+                };
+                if w.widget().clipboard().set_content(Some(&provider)).is_ok() {
+                    w.toast(&crate::i18n::f("Copied {a0}", &[("a0", &crate::i18n::items(paths.len()))]));
+                }
+            }
+        }
     });
 }
 
-/// Fetches the photo for sharing: the original, or the smaller preview; without GPS if asked.
-async fn export(c: &Client, a: &Asset, small: bool, strip_location: bool, keep: bool) -> anyhow::Result<std::path::PathBuf> {
-    let d = c.asset(&a.id).await?;
-    let dir = if keep { glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir) } else { glib::user_cache_dir().join("immichctrl").join("shared") };
+/// A copy of the photo for sharing: the original, or Immich's smaller preview; without where it was taken
+/// if asked. A photo whose location can't be taken out safely goes as the preview, which has none.
+async fn export(c: &Client, a: &Asset, small: bool, strip: bool, keep: bool) -> anyhow::Result<std::path::PathBuf> {
+    use crate::data::files;
+    let dir = if keep { glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir) } else { crate::ui::actions::shared_dir() };
     tokio::fs::create_dir_all(&dir).await?;
-    let stem = std::path::Path::new(&d.original_file_name).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| a.id.clone());
-    if small || (strip_location && a.is_image) {
-        // Immich's preview is a JPEG without the original's location data.
-        let bytes = c.bytes(&format!("/assets/{}/thumbnail", a.id), &[("size", "preview")]).await?;
-        let path = dir.join(format!("{stem}.jpg"));
-        if small || !strip_location {
-            tokio::fs::write(&path, bytes).await?;
-            return Ok(path);
+    let write = async |name: String, bytes: Vec<u8>| -> anyhow::Result<std::path::PathBuf> {
+        let path = files::free_path(&dir, &name);
+        tokio::fs::write(&path, bytes).await?;
+        Ok(path)
+    };
+    if let Some(p) = &a.local {
+        let src = std::path::PathBuf::from(p);
+        if !strip || !a.is_image {
+            if !keep {
+                return Ok(src);
+            }
+            let dest = files::free_path(&dir, &src.file_name().unwrap_or_default().to_string_lossy());
+            tokio::fs::copy(&src, &dest).await?;
+            return Ok(dest);
         }
-        // Full size without location: the original, re-saved without its metadata.
-        let orig = c.bytes(&format!("/assets/{}/original", a.id), &[]).await?;
-        let out = path.clone();
-        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            let img = image::load_from_memory(&orig)?;
-            img.save_with_format(&out, image::ImageFormat::Jpeg)?;
-            Ok(())
-        })
-        .await??;
+        let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let bytes = tokio::fs::read(&src).await?;
+        return match files::without_location(&bytes) {
+            Some(b) => write(name, b).await,
+            None => Err(crate::api::Said::t("The location couldn't be taken out of this photo, so it wasn't shared").into()),
+        };
+    }
+    let d = c.asset(&a.id).await?;
+    let name = files::safe_name(&d.original_file_name, &format!("{}.jpg", a.id));
+    if !a.is_image || !(small || strip) {
+        let path = files::free_path(&dir, &name);
+        c.download(&format!("/assets/{}/original", a.id), &path).await?;
         return Ok(path);
     }
-    let path = dir.join(&d.original_file_name);
-    c.download(&format!("/assets/{}/original", a.id), &path).await?;
-    Ok(path)
+    if !small {
+        let orig = c.bytes(&format!("/assets/{}/original", a.id), &[]).await?;
+        if let Some(b) = tokio::task::spawn_blocking(move || files::without_location(&orig)).await? {
+            return write(name, b).await;
+        }
+    }
+    let bytes = c.bytes(&format!("/assets/{}/thumbnail", a.id), &[("size", "preview")]).await?;
+    let jpg = tokio::task::spawn_blocking(move || files::as_jpeg(&bytes)).await?.ok_or_else(|| crate::api::Said::t("The picture couldn't be read"))?;
+    write(format!("{}.jpg", files::split(&name).0), jpg).await
 }
 
-/// Make a shared link for an album or for photos (SharedLinks in Library).
-pub fn shared_link_dialog(win: &Window, client: Client, album: Option<String>, assets: Option<Vec<String>>) {
+/// What a shared link can be told (LinkOptions.kt).
+#[derive(Clone, Debug, PartialEq)]
+struct LinkOptions {
+    description: String,
+    /// Days until it stops working; 0 for never.
+    days: i32,
+    password: String,
+    download: bool,
+    upload: bool,
+    metadata: bool,
+    /// Editing: leave the date it has.
+    keep_expiry: bool,
+}
+
+impl LinkOptions {
+    fn expires_at(&self) -> Option<String> {
+        (self.days > 0).then(|| glib::DateTime::now_utc().ok()?.add_days(self.days).ok()?.format_iso8601().ok().map(|s| s.to_string())).flatten()
+    }
+
+    /// The fields for changing a link. The date is left out when it is kept; "never" is said as null, and
+    /// servers before Immich 3 need `changeExpiryTime` with it.
+    fn fields(&self, major: u32) -> serde_json::Value {
+        let mut v = json!({"description": self.description, "password": self.password, "allowDownload": self.download, "allowUpload": self.upload, "showMetadata": self.metadata});
+        if !self.keep_expiry {
+            v["expiresAt"] = json!(self.expires_at());
+            if major < 3 {
+                v["changeExpiryTime"] = json!(true);
+            }
+        }
+        v
+    }
+}
+
+/// The options of a shared link. `expiry`: the date it has now, offered as "keep".
+fn link_options(win: &Window, title: &str, now: LinkOptions, uploads: bool, expiry: Option<&str>, ok: &str, then: impl Fn(LinkOptions) + 'static) {
     let page = adw::PreferencesPage::new();
-    let g = adw::PreferencesGroup::new();
-    let desc = adw::EntryRow::builder().title(crate::i18n::t("Description (optional)")).build();
-    let expiry = adw::ComboRow::builder().title(crate::i18n::t("Expires")).model(&gtk::StringList::new(&[crate::i18n::t("Never"), crate::i18n::t("1 day"), crate::i18n::t("7 days"), crate::i18n::t("30 days"), crate::i18n::t("3 months"), crate::i18n::t("1 year")])).build();
-    let pass = adw::PasswordEntryRow::builder().title(crate::i18n::t("Password (optional)")).build();
-    let dl = adw::SwitchRow::builder().title(crate::i18n::t("Allow downloads")).active(true).build();
-    let up = adw::SwitchRow::builder().title(crate::i18n::t("Allow uploads")).active(false).visible(album.is_some()).build();
-    let meta = adw::SwitchRow::builder().title(crate::i18n::t("Show photo details")).active(true).build();
-    for r in [desc.upcast_ref::<gtk::Widget>(), expiry.upcast_ref(), pass.upcast_ref(), dl.upcast_ref(), up.upcast_ref(), meta.upcast_ref()] {
+    let g = adw::PreferencesGroup::builder().description(t("Anyone with the link can open it, without signing in. Add a password or an end date to limit who sees it. \"Show photo details\" also shares where the photos were taken.")).build();
+    let desc = adw::EntryRow::builder().title(t("Description (optional)")).text(&now.description).build();
+    let mut names = vec![t("Never").to_string(), t("1 day").into(), t("7 days").into(), t("30 days").into(), t("90 days").into(), t("1 year").into()];
+    let mut days = vec![Some(0), Some(1), Some(7), Some(30), Some(90), Some(365)];
+    if let Some(e) = expiry {
+        let date = glib::DateTime::from_iso8601(e, Some(&glib::TimeZone::utc())).ok().and_then(|d| d.to_local().ok()).map(|d| crate::i18n::format_date(&d, "%e %b %Y").trim().to_string());
+        names.insert(0, match date {
+            Some(d) => crate::i18n::f("Keep: {a0}", &[("a0", &d)]),
+            None => t("Keep current date").into(),
+        });
+        days.insert(0, None);
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let stops = adw::ComboRow::builder().title(t("Stops working")).model(&gtk::StringList::new(&names)).build();
+    let pass = adw::PasswordEntryRow::builder().title(t("Password (optional)")).text(&now.password).build();
+    let dl = adw::SwitchRow::builder().title(t("Allow downloads")).active(now.download).build();
+    let up = adw::SwitchRow::builder().title(t("Let people add photos")).active(now.upload).visible(uploads).build();
+    let meta = adw::SwitchRow::builder().title(t("Show photo details")).active(now.metadata).build();
+    for r in [desc.upcast_ref::<gtk::Widget>(), stops.upcast_ref(), pass.upcast_ref(), dl.upcast_ref(), up.upcast_ref(), meta.upcast_ref()] {
         g.add(r);
     }
     page.add(&g);
     let bg = adw::PreferencesGroup::new();
-    let make = gtk::Button::builder().label(crate::i18n::t("Create link")).css_classes(["suggested-action", "pill"]).build();
+    let make = gtk::Button::builder().label(ok).css_classes(["suggested-action", "pill"]).build();
     bg.add(&make);
     page.add(&bg);
-    let d = dialog(win, crate::i18n::t("Share a link"), &page, 560);
-    let w = win.clone();
+    let d = sheet::open(win, title, &page, 620);
     make.connect_clicked(move |_| {
-        let days = [0, 1, 7, 30, 91, 365][expiry.selected() as usize];
-        let expires = if days == 0 { None } else { glib::DateTime::now_utc().ok().and_then(|n| n.add_days(days).ok()).and_then(|t| t.format_iso8601().ok()).map(|s| s.to_string()) };
-        let (c, album, assets) = (client.clone(), album.clone(), assets.clone());
-        let (de, pa, allow_dl, allow_up, show_meta) = (desc.text().to_string(), pass.text().to_string(), dl.is_active(), up.is_active(), meta.is_active());
         d.close();
-        let w2 = w.clone();
-        let base = client.base.trim_end_matches("/api").to_string();
-        run(&w, async move { c.create_shared_link(album.as_deref(), assets.as_deref(), Some(&de), expires.as_deref(), allow_dl, allow_up, show_meta, Some(&pa)).await }, move |link| {
-            let url = format!("{base}/share/{}", link.slug.clone().unwrap_or(link.key.clone()));
-            w2.widget().clipboard().set_text(&url);
-            w2.toast(crate::i18n::t("Link copied"));
+        let day = days.get(stops.selected() as usize).copied().flatten();
+        then(LinkOptions { description: desc.text().trim().to_string(), days: day.unwrap_or(0), password: pass.text().to_string(), download: dl.is_active(), upload: up.is_active(), metadata: meta.is_active(), keep_expiry: day.is_none() });
+    });
+}
+
+/// Make a shared link for an album or for photos; it goes to the clipboard. `done` runs once it is asked for.
+pub fn shared_link_dialog(win: &Window, client: Client, album: Option<String>, assets: Option<Vec<String>>, done: impl Fn() + 'static) {
+    let now = LinkOptions { description: String::new(), days: 0, password: String::new(), download: true, upload: false, metadata: true, keep_expiry: false };
+    let w = win.clone();
+    link_options(win, t("Share a link"), now, album.is_some(), None, t("Create link"), move |o| {
+        let (c, c2, album, assets, w2) = (client.clone(), client.clone(), album.clone(), assets.clone(), w.clone());
+        run(&w, async move { c.create_shared_link(album.as_deref(), assets.as_deref(), Some(&o.description), o.expires_at().as_deref(), o.download, o.upload, o.metadata, Some(&o.password)).await }, move |link| {
+            w2.widget().clipboard().set_text(&crate::ui::actions::link_url(&c2, &link.key, link.slug.as_deref()));
+            w2.toast(t("Link copied"));
         });
+        done();
+    });
+}
+
+/// Change a link that is there. `then` runs when the server has done it.
+pub fn edit_link(win: &Window, client: Client, l: &crate::api::models::SharedLink, then: impl Fn() + 'static) {
+    let now = LinkOptions {
+        description: l.description.clone().unwrap_or_default(),
+        days: 0,
+        password: l.password.clone().unwrap_or_default(),
+        download: l.allow_download,
+        upload: l.allow_upload,
+        metadata: l.show_metadata,
+        keep_expiry: l.expires_at.is_some(),
+    };
+    let (w, id, then) = (win.clone(), l.id.clone(), Rc::new(then));
+    link_options(win, t("Link options"), now, l.album.is_some(), l.expires_at.as_deref(), t("Save"), move |o| {
+        let (c, id, then) = (client.clone(), id.clone(), then.clone());
+        sheet::task(&w, t("Link updated").into(), async move { c.update_shared_link(&id, o.fields(crate::ui::actions::server().major)).await }, move || then());
     });
 }
 
@@ -765,4 +990,21 @@ fn remux_trim(src: &std::path::Path, out: &std::path::Path, start: f64, end: f64
     })();
     pipeline.set_state(gst::State::Null)?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_keeps_its_date_unless_another_is_chosen() {
+        let mut o = LinkOptions { description: "x".into(), days: 0, password: String::new(), download: true, upload: false, metadata: true, keep_expiry: true };
+        assert!(o.fields(3).get("expiresAt").is_none());
+        o.keep_expiry = false;
+        let v = o.fields(2);
+        assert!(v["expiresAt"].is_null() && v.as_object().unwrap().contains_key("expiresAt"));
+        assert_eq!(v["changeExpiryTime"], json!(true));
+        o.days = 7;
+        assert!(o.fields(3)["expiresAt"].is_string() && o.fields(3).get("changeExpiryTime").is_none());
+    }
 }

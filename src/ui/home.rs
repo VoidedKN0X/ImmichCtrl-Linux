@@ -3,6 +3,9 @@
 
 use adw::prelude::*;
 
+#[cfg(feature = "testhooks")]
+use crate::api::calls::TimelineQuery;
+
 use crate::ui::{library, photos, search, util, window::Window, you};
 
 /// The floating tab bar (CtrlBottomBar): a pill only as wide as its tabs, centred, in the see-through
@@ -54,6 +57,19 @@ fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static
     update(stack);
     stack.connect_visible_child_name_notify(update);
     bar
+}
+
+thread_local! {
+    static BAR: gtk::glib::WeakRef<gtk::Widget> = gtk::glib::WeakRef::new();
+}
+
+/// The tab bar makes room for the selection bar.
+pub fn hide_tabs(hide: bool) {
+    if let Some(b) = BAR.with(|b| b.upgrade()) {
+        b.set_opacity(if hide { 0.0 } else { 1.0 });
+        b.set_can_target(!hide);
+        b.set_sensitive(!hide);
+    }
 }
 
 /// The main tabs' top bar (CtrlTopBar): the "ImmichCtrl" wordmark on the left, the tab's controls and
@@ -166,6 +182,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     bar.set_halign(gtk::Align::Center);
     bar.set_valign(gtk::Align::End);
     bar.set_visible(!read_only);
+    BAR.with(|b| b.set(Some(bar.upcast_ref())));
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stack));
     overlay.add_overlay(&bar);
@@ -203,7 +220,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 let Some(c) = w.client() else { return };
                 let assets = || (1..13).map(|i| crate::api::models::Asset::remote(format!("2026-10-{i:03}"), true)).collect::<Vec<_>>();
                 match p {
-                    "viewer" => crate::ui::viewer::open(&w, c, assets(), 5, false),
+                    "viewer" => crate::ui::viewer::open(&w, c, assets(), 5, crate::ui::actions::Place::Photos),
                     "slideshow" => crate::ui::viewer_extra::slideshow(&w, c, assets(), 3),
                     "album" => crate::ui::album::open(&w, c, "a2".into(), "A long album name that has to wrap".into()),
                     "people" => crate::ui::collections::people(&w, c),
@@ -215,7 +232,27 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     "shared-links" => crate::ui::collections::shared_links(&w, c),
                     "devices" => crate::ui::account::devices(&w, c),
                     "accounts" => crate::ui::account::accounts(&w),
-                    _ => {}
+                    "free-up" => w.push(&crate::ui::free_up::page(&w)),
+                    "api-keys" => crate::ui::account::api_keys(&w, c),
+                    "partners" => crate::ui::collections::partners(&w, c),
+                    "locked" => crate::ui::library::unlock_then(&w, c.clone(), {
+                        let w = w.clone();
+                        move || crate::ui::library::open_collection(&w, c.clone(), crate::i18n::t("Locked folder"), TimelineQuery { visibility: Some("locked".into()), ..Default::default() })
+                    }),
+                    "archive" | "favourites" | "trash" => {
+                        let q = match p {
+                            "archive" => TimelineQuery { visibility: Some("archive".into()), with_stacked: Some(true), ..Default::default() },
+                            "trash" => TimelineQuery { is_trashed: Some(true), ..Default::default() },
+                            _ => TimelineQuery { is_favorite: Some(true), visibility: Some("timeline".into()), with_stacked: Some(true), ..Default::default() },
+                        };
+                        crate::ui::library::open_collection(&w, c, p, q)
+                    }
+                    _ => match p.split_once(':') {
+                        Some(("album", id)) => crate::ui::album::open(&w, c, id.into(), "Album".into()),
+                        Some(("person", id)) => crate::ui::collections::person_page(&w, c, id.into(), String::new()),
+                        Some(("viewer", ids)) => crate::ui::viewer::open(&w, c, ids.split(',').map(|i| crate::api::models::Asset::remote(i.into(), true)).collect(), 0, crate::ui::actions::Place::Photos),
+                        _ => {}
+                    },
                 }
             }
             _ => w.push(&you::page(&w)),
@@ -246,8 +283,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     ("you", _) => w.push(&you::page(&w)),
                     ("accounts", _) => crate::ui::account::accounts(&w),
                     (_, None) => {}
-                    ("viewer:5", Some(c)) => crate::ui::viewer::open(&w, c, assets(), 5, false),
-                    ("viewer:50", Some(c)) => crate::ui::viewer::open(&w, c, assets(), 50, false),
+                    ("viewer:5", Some(c)) => crate::ui::viewer::open(&w, c, assets(), 5, crate::ui::actions::Place::Photos),
+                    ("viewer:50", Some(c)) => crate::ui::viewer::open(&w, c, assets(), 50, crate::ui::actions::Place::Photos),
                     ("slideshow", Some(c)) => crate::ui::viewer_extra::slideshow(&w, c, assets(), 3),
                     ("people", Some(c)) => crate::ui::collections::people(&w, c),
                     ("places", Some(c)) => crate::ui::collections::places(&w, c),

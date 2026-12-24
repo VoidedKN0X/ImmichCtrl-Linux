@@ -63,6 +63,13 @@ impl<T: Clone> Recent<T> {
         Some(t)
     }
 
+    fn drop(&mut self, id: &str) {
+        if let Some((_, n)) = self.items.remove(id) {
+            self.bytes -= n;
+            self.order.retain(|x| x != id);
+        }
+    }
+
     fn put(&mut self, id: &str, t: T, size: usize, budget: usize) {
         if let Some((_, old)) = self.items.insert(id.to_string(), (t, size)) {
             self.bytes -= old;
@@ -82,6 +89,43 @@ impl<T: Clone> Recent<T> {
 thread_local! {
     static MEM: RefCell<HashMap<Size, Recent<gdk::Texture>>> = RefCell::new(HashMap::new());
     static PENDING: RefCell<HashMap<(String, Size), Vec<Box<dyn FnOnce(Option<gdk::Texture>)>>>> = RefCell::new(HashMap::new());
+}
+
+/// Photos of the locked folder: never written to this phone, and forgotten on leaving it.
+static PRIVATE: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+pub fn keep_private(ids: impl Iterator<Item = String>) {
+    PRIVATE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().extend(ids);
+}
+
+pub fn is_private(id: &str) -> bool {
+    PRIVATE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.contains(id))
+}
+
+/// Where a video is kept to play it: private ones in the memory-backed runtime folder only.
+pub fn video_path(id: &str) -> PathBuf {
+    let dir = if is_private(id) { glib::user_runtime_dir().join("immichctrl-locked") } else { glib::user_cache_dir().join("immichctrl").join("video") };
+    dir.join(format!("{id}.mp4"))
+}
+
+/// Takes everything the app kept of these photos off the phone: pictures in memory, thumbnails,
+/// previews, fetched videos and copies in offline albums.
+pub fn forget(ids: &[String]) {
+    MEM.with(|m| m.borrow_mut().values_mut().for_each(|r| ids.iter().for_each(|i| r.drop(i))));
+    for id in ids {
+        for size in [Size::Thumb, Size::Preview] {
+            let _ = std::fs::remove_file(disk_path(id, size));
+        }
+        let _ = std::fs::remove_file(glib::user_cache_dir().join("immichctrl").join("video").join(format!("{id}.mp4")));
+    }
+    crate::data::offline::drop_photos(ids);
+}
+
+/// The locked folder is closed: its pictures leave the memory, its videos the runtime folder.
+pub fn forget_private() {
+    let ids: Vec<String> = PRIVATE.lock().unwrap_or_else(|e| e.into_inner()).take().into_iter().flatten().collect();
+    MEM.with(|m| m.borrow_mut().values_mut().for_each(|r| ids.iter().for_each(|i| r.drop(i))));
+    let _ = std::fs::remove_dir_all(glib::user_runtime_dir().join("immichctrl-locked"));
 }
 
 fn disk_path(id: &str, size: Size) -> PathBuf {
@@ -124,8 +168,13 @@ pub fn load(client: &Client, id: &str, size: Size, done: impl FnOnce(Option<gdk:
         return;
     }
     let (client, id2) = (client.clone(), id.to_string());
+    let private = is_private(id);
     rt::spawn_local(async move {
         let decoded = rt::run(async move {
+            if private {
+                let b = client.bytes(&format!("/assets/{id2}/thumbnail"), &[("size", size.name())]).await.ok()?;
+                return tokio::task::spawn_blocking(move || decode(&b)).await.ok().flatten();
+            }
             let path = disk_path(&id2, size);
             let bytes = match tokio::fs::read(&path).await {
                 Ok(b) => b,
@@ -142,7 +191,8 @@ pub fn load(client: &Client, id: &str, size: Size, done: impl FnOnce(Option<gdk:
         })
         .await;
         let tex = decoded.map(|(w, h, px)| to_texture(w, h, px));
-        if let Some(t) = &tex {
+        // Not when the locked folder was closed in the meantime.
+        if let Some(t) = tex.as_ref().filter(|_| !private || is_private(&key.0)) {
             remember(&key.0, size, t);
         }
         #[cfg(feature = "testhooks")]
@@ -177,5 +227,9 @@ mod tests {
         assert_eq!((r.bytes, r.items.len()), (100, 1));
         r.put("y", 2, 10, 35);
         assert_eq!((r.bytes, r.items.len()), (10, 1));
+        // Forgotten (moved into the locked folder): gone, also from the count.
+        r.drop("y");
+        r.drop("never there");
+        assert_eq!((r.bytes, r.items.len(), r.order.len()), (0, 0, 0));
     }
 }

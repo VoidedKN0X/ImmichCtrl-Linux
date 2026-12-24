@@ -1,334 +1,588 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! One album (AlbumScreen.kt): its photos, sharing with people (editors and viewers),
-//! comments and likes, shared link, rename, description, order, offline and delete.
+//! comments and likes, shared link, rename, description, order, offline, leaving and deleting.
 
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::json;
 
 use crate::api::calls::TimelineQuery;
+use crate::api::models::{Activity, AlbumFull, Asset};
 use crate::api::Client;
+use crate::i18n::{f, items, t};
 use crate::rt;
+use crate::ui::actions::{self, Place};
+use crate::ui::sheet::{self, danger, item, run};
 use crate::ui::{grid, library, util, viewer_extra, window::Window};
 
-fn run<T: Send + 'static>(win: &Window, fut: impl std::future::Future<Output = anyhow::Result<T>> + Send + 'static, ok: impl FnOnce(T) + 'static) {
-    let win = win.clone();
-    rt::spawn_local(async move {
-        match rt::run(fut).await {
-            Ok(v) => ok(v),
-            Err(e) => win.toast(&util::humanize(&e)),
-        }
+thread_local! {
+    /// The albums on open pages, so a change made elsewhere shows in them.
+    static OPEN: RefCell<Vec<Weak<Page>>> = const { RefCell::new(vec![]) };
+}
+
+struct Page {
+    win: Window,
+    client: Client,
+    id: String,
+    nav: adw::NavigationPage,
+    album: RefCell<AlbumFull>,
+    facts: gtk::Label,
+    text: gtk::Label,
+    faces: gtk::Box,
+    /// What the page was built for: another order or other rights build it again.
+    built: RefCell<Option<Look>>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Look {
+    order: Option<String>,
+    owner: bool,
+    edit: bool,
+    activity: bool,
+}
+
+/// Albums changed (photos added, renamed, …): the open album pages follow.
+pub fn changed() {
+    let open: Vec<Rc<Page>> = OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        o.retain(|w| w.strong_count() > 0);
+        o.iter().filter_map(|w| w.upgrade()).collect()
     });
+    for p in open.into_iter().filter(|p| p.built.borrow().is_some()) {
+        p.load();
+    }
 }
 
 pub fn open(win: &Window, client: Client, id: String, name: String) {
-    let header = crate::ui::util::back_bar();
-    let title = adw::WindowTitle::new(&name, "");
-    header.set_title_widget(Some(&title));
-    let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { album_id: Some(id.clone()), ..Default::default() })));
-    grid::selection_actions(win, &client, &g, &header, title.upcast_ref());
-    // Remove the selected photos from this album.
-    let remove = gtk::Button::builder().icon_name("list-remove-symbolic").tooltip_text(crate::i18n::t("Remove from album")).visible(false).build();
-    header.pack_end(&remove);
-    {
-        let (win, client, id, g) = (win.clone(), client.clone(), id.clone(), g.clone());
-        remove.connect_clicked(move |_| {
-            let ids: Vec<String> = g.selection.borrow().iter().cloned().collect();
-            let (c, id, g2, w) = (client.clone(), id.clone(), g.clone(), win.clone());
-            run(&win, async move { c.remove_from_album(&id, &ids).await }, move |_| {
-                w.toast(crate::i18n::t("Removed from the album"));
-                g2.clear_selection();
-                g2.reload();
-            });
-        });
-    }
-    {
-        let remove = remove.clone();
-        let g2 = g.clone();
-        let prev = g2.selection.clone();
-        let _ = prev;
-        g.on_selection_extra(move |n| remove.set_visible(n > 0));
-    }
-    let menu = gio::Menu::new();
-    let s1 = gio::Menu::new();
-    s1.append(Some(crate::i18n::t("Add photos")), Some("album.add"));
-    s1.append(Some(crate::i18n::t("Share with people")), Some("album.people"));
-    s1.append(Some(crate::i18n::t("Share a link")), Some("album.link"));
-    s1.append(Some(crate::i18n::t("Comments and likes")), Some("album.comments"));
-    menu.append_section(None, &s1);
-    let s2 = gio::Menu::new();
-    s2.append(Some(crate::i18n::t("Rename")), Some("album.rename"));
-    s2.append(Some(crate::i18n::t("Description")), Some("album.description"));
-    s2.append(Some(crate::i18n::t("Newest or oldest first")), Some("album.order"));
-    s2.append(Some(crate::i18n::t("Keep offline")), Some("album.offline"));
-    menu.append_section(None, &s2);
-    let s3 = gio::Menu::new();
-    s3.append(Some(crate::i18n::t("Delete album")), Some("album.delete"));
-    menu.append_section(None, &s3);
-    header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text(crate::i18n::t("More")).menu_model(&menu).build());
+    let name = if name.trim().is_empty() { t("Untitled").to_string() } else { name };
+    let spin = adw::Spinner::builder().width_request(48).height_request(48).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    let nav = util::toolbar_page(&name, &util::back_bar(), &spin);
+    let p = Rc::new(Page {
+        win: win.clone(),
+        client,
+        id,
+        nav: nav.clone(),
+        album: Default::default(),
+        facts: gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label", "heading"]).build(),
+        text: gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(4).ellipsize(gtk::pango::EllipsizeMode::End).margin_top(6).build(),
+        faces: gtk::Box::builder().spacing(4).margin_top(10).build(),
+        built: Default::default(),
+    });
+    OPEN.with(|o| o.borrow_mut().push(Rc::downgrade(&p)));
+    p.load();
+    // The page keeps it for as long as it is open.
+    let keep = RefCell::new(Some(p));
+    nav.connect_hidden(move |n| {
+        if n.parent().is_none() {
+            keep.take();
+        }
+    });
+    win.push(&nav);
+}
 
-    let page = util::toolbar_page(&name, &header, &g.widget);
-    let group = gio::SimpleActionGroup::new();
-    let add = |n: &str, f: Box<dyn Fn()>| {
-        let a = gio::SimpleAction::new(n, None);
-        a.connect_activate(move |_, _| f());
-        group.add_action(&a);
-    };
-    {
-        let (w, c, id, g) = (win.clone(), client.clone(), id.clone(), g.clone());
-        add("add", Box::new(move || pick_photos(&w, c.clone(), id.clone(), g.clone())));
+/// "3 Mar 2024 – 9 Mar 2024", one date when both are the same.
+fn range(from: &str, to: &str) -> String {
+    match (from, to) {
+        ("", x) | (x, "") => x.to_string(),
+        (a, b) if a == b => a.to_string(),
+        (a, b) => format!("{a} – {b}"),
     }
-    {
-        let (w, c, id) = (win.clone(), client.clone(), id.clone());
-        add("people", Box::new(move || share_people(&w, c.clone(), id.clone())));
+}
+
+fn day(iso: Option<&str>) -> String {
+    iso.and_then(|i| glib::DateTime::from_iso8601(i, Some(&glib::TimeZone::utc())).ok()).map(|d| crate::i18n::format_date(&d, "%e %b %Y").trim().to_string()).unwrap_or_default()
+}
+
+impl Page {
+    fn me(&self) -> String {
+        self.win.account().map(|a| a.user_id).unwrap_or_default()
     }
-    {
-        let (w, c, id) = (win.clone(), client.clone(), id.clone());
-        add("link", Box::new(move || viewer_extra::shared_link_dialog(&w, c.clone(), Some(id.clone()), None)));
-    }
-    {
-        let (w, c, id) = (win.clone(), client.clone(), id.clone());
-        add("comments", Box::new(move || comments(&w, c.clone(), id.clone())));
-    }
-    {
-        let (w, c, id, title) = (win.clone(), client.clone(), id.clone(), title.clone());
-        add("rename", Box::new(move || {
-            let (w2, c, id, title) = (w.clone(), c.clone(), id.clone(), title.clone());
-            library::ask_name(&w, crate::i18n::t("Rename album"), move |n| {
-                let (c, id, title, n2) = (c.clone(), id.clone(), title.clone(), n.clone());
-                run(&w2, async move { c.update_album(&id, json!({"albumName": n})).await }, move |_| {
-                    title.set_title(&n2);
-                    library::reload_albums();
-                });
-            });
-        }));
-    }
-    {
-        let (w, c, id, title) = (win.clone(), client.clone(), id.clone(), title.clone());
-        add("description", Box::new(move || {
-            let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Description")).activates_default(true).build();
-            let d = adw::AlertDialog::new(Some(crate::i18n::t("Description")), None);
-            d.set_extra_child(Some(&entry));
-            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Save"))]);
-            d.set_default_response(Some("ok"));
-            let (w2, c, id, title) = (w.clone(), c.clone(), id.clone(), title.clone());
-            d.connect_response(None, move |_, r| {
-                if r != "ok" {
-                    return;
-                }
-                let (c, id, title, text) = (c.clone(), id.clone(), title.clone(), entry.text().to_string());
-                let t2 = text.clone();
-                run(&w2, async move { c.update_album(&id, json!({"description": text})).await }, move |_| title.set_subtitle(&t2));
-            });
-            d.present(Some(w.widget()));
-        }));
-    }
-    {
-        let (w, c, id, g) = (win.clone(), client.clone(), id.clone(), g.clone());
-        add("order", Box::new(move || {
-            let (c, id, g, w2) = (c.clone(), id.clone(), g.clone(), w.clone());
-            run(&w, async move {
-                let a = c.album_full(&id).await?;
-                let next = if a.order.as_deref() == Some("asc") { "desc" } else { "asc" };
-                c.update_album(&id, json!({"order": next})).await?;
-                Ok(next)
-            }, move |next| {
-                w2.toast(if next == "asc" { crate::i18n::t("Oldest first") } else { crate::i18n::t("Newest first") });
-                g.reload();
-            });
-        }));
-    }
-    {
-        let (w, c, id, name) = (win.clone(), client.clone(), id.clone(), name.clone());
-        add("offline", Box::new(move || keep_offline(&w, c.clone(), id.clone(), name.clone())));
-    }
-    {
-        let (w, c, id) = (win.clone(), client.clone(), id.clone());
-        add("delete", Box::new(move || {
-            let d = adw::AlertDialog::new(Some(crate::i18n::t("Delete this album?")), Some(crate::i18n::t("The photos stay in your library.")));
-            d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Delete"))]);
-            d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
-            let (w2, c, id) = (w.clone(), c.clone(), id.clone());
-            d.connect_response(None, move |_, r| {
-                if r != "ok" {
-                    return;
-                }
-                let (c, id, w3) = (c.clone(), id.clone(), w2.clone());
-                run(&w2, async move { c.delete_album(&id).await }, move |_| {
-                    w3.nav().pop();
-                    library::reload_albums();
-                });
-            });
-            d.present(Some(w.widget()));
-        }));
-    }
-    page.insert_action_group("album", Some(&group));
-    {
-        let (c, id, title) = (client.clone(), id.clone(), title.clone());
-        run(win, async move { c.album_full(&id).await }, move |a| {
-            if !a.description.is_empty() {
-                title.set_subtitle(&a.description);
-            } else if a.shared {
-                title.set_subtitle(&crate::i18n::f("Shared with {a0}", &[("a0", &a.album_users.len() as &dyn std::fmt::Display)]));
+
+    fn load(self: &Rc<Self>) {
+        let (this, c, id) = (self.clone(), self.client.clone(), self.id.clone());
+        rt::spawn_local(async move {
+            match rt::run(async move { c.album_full(&id).await }).await {
+                Ok(a) => this.show(a),
+                Err(e) if this.built.borrow().is_none() => this.failed(&e),
+                Err(e) => tracing::info!("album not read again: {e:#}"),
             }
         });
     }
-    win.push(&page);
-}
 
-/// Pick photos from the timeline to add.
-fn pick_photos(win: &Window, client: Client, album: String, target: Rc<grid::Grid>) {
-    let header = crate::ui::util::back_bar();
-    let t = adw::WindowTitle::new(crate::i18n::t("Add photos"), crate::i18n::t("Long-press, then tap to choose"));
-    header.set_title_widget(Some(&t));
-    let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Timeline(TimelineQuery { visibility: Some("timeline".into()), ..Default::default() })));
-    g.start_selecting();
-    let done = gtk::Button::builder().label(crate::i18n::t("Add")).css_classes(["suggested-action"]).build();
-    header.pack_end(&done);
-    let page = util::toolbar_page(crate::i18n::t("Add photos"), &header, &g.widget);
-    {
-        let t = t.clone();
-        g.on_selection_extra(move |n| t.set_subtitle(&crate::i18n::f("{n} chosen", &[("n", &n as &dyn std::fmt::Display)])));
+    fn failed(self: &Rc<Self>, e: &anyhow::Error) {
+        let s = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").title(t("Couldn't load this")).description(glib::markup_escape_text(&util::humanize(e))).build();
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        // No connection, but it's saved on the phone.
+        if let Some(o) = crate::data::offline::list().into_iter().find(|o| o.id == self.id) {
+            let b = gtk::Button::builder().label(t("Offline album")).css_classes(["pill", "suggested-action"]).halign(gtk::Align::Center).build();
+            let (w, c) = (self.win.clone(), self.client.clone());
+            b.connect_clicked(move |_| crate::ui::local::folder_page(&w, c.clone(), o.files.iter().map(std::path::PathBuf::from).collect()));
+            col.append(&b);
+        }
+        let again = gtk::Button::builder().label(t("Retry")).css_classes(["pill"]).halign(gtk::Align::Center).build();
+        let this = self.clone();
+        again.connect_clicked(move |_| this.load());
+        col.append(&again);
+        s.set_child(Some(&col));
+        self.set(&util::back_bar(), &s);
     }
-    let w = win.clone();
-    done.connect_clicked(move |_| {
-        let ids: Vec<String> = g.selection.borrow().iter().cloned().collect();
-        if ids.is_empty() {
-            return;
-        }
-        let (c, album, target, w2) = (client.clone(), album.clone(), target.clone(), w.clone());
-        run(&w, async move { c.add_to_album(&album, &ids).await.map(|_| ids.len()) }, move |n| {
-            w2.toast(&crate::i18n::f("Added {n}", &[("n", &n as &dyn std::fmt::Display)]));
-            w2.nav().pop();
-            target.reload();
-            library::reload_albums();
-        });
-    });
-    win.push(&page);
-}
 
-/// Share with other people on the server, as editors or viewers.
-fn share_people(win: &Window, client: Client, album: String) {
-    let page = adw::PreferencesPage::new();
-    let shared = adw::PreferencesGroup::builder().title(crate::i18n::t("Shared with")).build();
-    let others = adw::PreferencesGroup::builder().title(crate::i18n::t("Add people")).build();
-    page.add(&shared);
-    page.add(&others);
-    let tv = adw::ToolbarView::new();
-    tv.add_top_bar(&adw::HeaderBar::new());
-    tv.set_content(Some(&page));
-    let d = adw::Dialog::builder().title(crate::i18n::t("Share with people")).content_height(560).child(&tv).build();
-    d.present(Some(win.widget()));
-    let (w, c) = (win.clone(), client.clone());
-    run(win, async move { Ok((client.album_full(&album).await?, client.users().await?, album)) }, move |(a, users, album)| {
-        let in_album: Vec<String> = a.album_users.iter().map(|u| u.user.id.clone()).collect();
-        for u in &a.album_users {
-            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&u.user.name)).subtitle(if u.role == "editor" { crate::i18n::t("Can add and remove photos") } else { crate::i18n::t("Can view") }).build();
-            let rm = gtk::Button::builder().icon_name("list-remove-symbolic").tooltip_text(crate::i18n::t("Remove")).valign(gtk::Align::Center).css_classes(["flat"]).build();
-            row.add_suffix(&rm);
-            let (w, c, album, uid, group, row2) = (w.clone(), c.clone(), album.clone(), u.user.id.clone(), shared.clone(), row.clone());
-            rm.connect_clicked(move |_| {
-                let (c, album, uid, shared, row2) = (c.clone(), album.clone(), uid.clone(), group.clone(), row2.clone());
-                run(&w, async move { c.remove_album_user(&album, &uid).await }, move |_| shared.remove(&row2));
-            });
-            shared.add(&row);
+    fn set(&self, header: &adw::HeaderBar, child: &impl IsA<gtk::Widget>) {
+        let tv = adw::ToolbarView::new();
+        tv.add_top_bar(header);
+        tv.set_content(Some(child));
+        let old = self.nav.child();
+        self.nav.set_child(Some(&tv));
+        if let Some(old) = old {
+            crate::ui::release::removed(&old);
         }
-        for u in users.into_iter().filter(|u| !in_album.contains(&u.id) && Some(&u.id) != a.owner.as_ref().map(|o| &o.id)) {
-            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&u.name)).subtitle(glib::markup_escape_text(&u.email)).build();
-            for (label, role) in [(crate::i18n::t("Viewer"), "viewer"), (crate::i18n::t("Editor"), "editor")] {
-                let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).css_classes(["flat"]).build();
-                let (w, c, album, uid) = (w.clone(), c.clone(), album.clone(), u.id.clone());
-                b.connect_clicked(move |b| {
-                    let (c, album, uid, b2, w2) = (c.clone(), album.clone(), uid.clone(), b.clone(), w.clone());
-                    run(&w, async move { c.add_album_users(&album, &[uid], role).await }, move |_| {
-                        b2.set_sensitive(false);
-                        w2.toast(crate::i18n::t("Shared"));
+    }
+
+    fn show(self: &Rc<Self>, a: AlbumFull) {
+        self.nav.set_title(if a.album_name.trim().is_empty() { t("Untitled") } else { &a.album_name });
+        let dates = range(&day(a.start_date.as_deref()), &day(a.end_date.as_deref()));
+        let n = items(a.asset_count);
+        self.facts.set_label(&if dates.is_empty() { n } else { format!("{dates}  ·  {n}") });
+        self.text.set_label(&a.description);
+        self.text.set_visible(!a.description.trim().is_empty());
+        while let Some(c) = self.faces.first_child() {
+            self.faces.remove(&c);
+        }
+        let members = a.members();
+        self.faces.set_visible(!members.is_empty());
+        for u in a.owner.iter().chain(members.iter().map(|m| &m.user)) {
+            self.faces.append(&adw::Avatar::builder().size(32).text(&u.name).show_initials(true).tooltip_text(&u.name).build());
+        }
+        let me = self.me();
+        let ro = crate::data::prefs::load().read_only;
+        let look = Look { order: a.order.clone(), owner: a.owner_user() == me && !ro, edit: a.can_edit(&me) && !ro, activity: a.shared && a.is_activity_enabled };
+        self.album.replace(a);
+        if self.built.borrow().as_ref() != Some(&look) {
+            self.build(&look);
+            self.built.replace(Some(look));
+        }
+    }
+
+    fn build(self: &Rc<Self>, look: &Look) {
+        let header = util::back_bar();
+        let btn = |icon: &str, tip: &str, run: fn(&Rc<Page>)| {
+            let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(["flat"]).build();
+            let w = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(p) = w.upgrade() {
+                    run(&p);
+                }
+            });
+            b
+        };
+        header.pack_end(&btn("view-more-symbolic", t("More"), |p| p.menu()));
+        if look.activity {
+            header.pack_end(&btn("chat-message-new-symbolic", t("Activity"), |p| p.activity()));
+        }
+        if look.owner {
+            header.pack_end(&btn("contact-new-symbolic", t("Share"), |p| p.people()));
+        }
+        if look.edit {
+            header.pack_end(&btn("list-add-symbolic", t("Add photos"), |p| p.add_menu()));
+        }
+        let g = Rc::new(grid::Grid::new(&self.win, self.client.clone(), grid::Source::Timeline(TimelineQuery { album_id: Some(self.id.clone()), order: look.order.clone(), ..Default::default() })));
+        g.set_place(Place::Album { id: self.id.clone(), can_edit: look.edit });
+        g.set_empty("folder-pictures-symbolic", t("This album is empty"), if look.edit { t("Add photos from your library or this phone.") } else { "" });
+        actions::attach_bar(&self.win, &self.client, &g);
+        if let Some(p) = self.facts.parent().and_downcast::<gtk::Box>() {
+            for w in [self.facts.upcast_ref::<gtk::Widget>(), self.text.upcast_ref(), self.faces.upcast_ref()] {
+                p.remove(w);
+            }
+        }
+        let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(20).margin_end(20).margin_top(4).margin_bottom(8).build();
+        for w in [self.facts.upcast_ref::<gtk::Widget>(), self.text.upcast_ref(), self.faces.upcast_ref()] {
+            head.append(w);
+        }
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        col.append(&head);
+        col.append(&g.widget);
+        self.set(&header, &col);
+    }
+
+    /// Changes the album, then shows it.
+    fn change(self: &Rc<Self>, v: serde_json::Value) {
+        let (c, id) = (self.client.clone(), self.id.clone());
+        run(&self.win, async move { c.update_album(&id, v).await }, |_| library::reload_albums());
+    }
+
+    fn add_menu(self: &Rc<Self>) {
+        let name = self.album.borrow().album_name.clone();
+        let (a, b) = (self.clone(), self.clone());
+        sheet::actions(&self.win, &f("Add to {a0}", &[("a0", &name)]), vec![
+            item("folder-pictures-symbolic", t("From your Immich library"), move || pick_photos(&a)),
+            item("phone-symbolic", t("Upload from this phone"), move || b.upload()),
+        ]);
+    }
+
+    fn upload(self: &Rc<Self>) {
+        let filter = gtk::FileFilter::new();
+        filter.add_mime_type("image/*");
+        filter.add_mime_type("video/*");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let this = self.clone();
+        gtk::FileDialog::builder().title(t("Upload from this phone")).filters(&filters).build().open_multiple(Some(self.win.widget()), gio::Cancellable::NONE, move |r| {
+            let Ok(list) = r else { return };
+            let files: Vec<Asset> = (0..list.n_items())
+                .filter_map(|i| list.item(i).and_downcast::<gio::File>()?.path())
+                .map(|p| Asset { id: format!("local:{}", p.display()), is_image: true, local: Some(p.display().to_string()), ..Default::default() })
+                .collect();
+            let name = this.album.borrow().album_name.clone();
+            actions::upload(&this.win, &this.client, &files, Some((this.id.clone(), name)));
+        });
+    }
+
+    fn menu(self: &Rc<Self>) {
+        let a = self.album.borrow().clone();
+        let look = self.built.borrow().clone();
+        let Some(look) = look else { return };
+        let ro = crate::data::prefs::load().read_only;
+        let act = |run: fn(&Rc<Page>)| {
+            let p = self.clone();
+            move || run(&p)
+        };
+        let mut v = vec![];
+        if crate::data::offline::list().iter().any(|o| o.id == self.id) {
+            v.push(item("folder-download-symbolic", t("Remove offline copy"), act(|p| {
+                crate::data::offline::remove(&p.id);
+                p.win.toast(t("Removed from this phone"));
+            })));
+        } else {
+            v.push(item("folder-download-symbolic", t("Make available offline"), act(|p| keep_offline(&p.win, p.client.clone(), p.id.clone(), p.album.borrow().album_name.clone()))));
+        }
+        if look.edit {
+            v.push(item("document-edit-symbolic", t("Rename"), act(|p| {
+                let (this, name) = (p.clone(), p.album.borrow().album_name.clone());
+                sheet::ask_text(&p.win, t("Rename album"), t("Name"), &name, t("Save"), false, move |n| this.change(json!({"albumName": n})));
+            })));
+            v.push(item("insert-text-symbolic", t("Edit description"), act(|p| {
+                let (this, text) = (p.clone(), p.album.borrow().description.clone());
+                sheet::ask_text(&p.win, t("Description"), t("Description"), &text, t("Save"), true, move |n| this.change(json!({"description": n})));
+            })));
+        }
+        if look.owner {
+            let oldest = a.order.as_deref() == Some("asc");
+            let p = self.clone();
+            v.push(item("view-sort-descending-symbolic", if oldest { t("Show newest first") } else { t("Show oldest first") }, move || p.change(json!({"order": if oldest { "desc" } else { "asc" }}))));
+            v.push(item("insert-link-symbolic", t("Share a link"), act(|p| viewer_extra::shared_link_dialog(&p.win, p.client.clone(), Some(p.id.clone()), None, || {}))));
+            let (p, on) = (self.clone(), !a.is_activity_enabled);
+            v.push(item("chat-message-new-symbolic", if on { t("Turn on comments and likes") } else { t("Turn off comments and likes") }, move || p.change(json!({"isActivityEnabled": on}))));
+            v.push(danger("user-trash-symbolic", t("Delete album"), act(|p| {
+                let this = p.clone();
+                let name = p.album.borrow().album_name.clone();
+                sheet::confirm(&p.win, &f("Delete \"{a0}\"?", &[("a0", &name)]), t("The album goes away for everyone it's shared with. The photos in it stay in your library."), t("Delete"), true, move || {
+                    let (c, id) = (this.client.clone(), this.id.clone());
+                    let p = this.clone();
+                    sheet::task(&this.win, t("Album deleted").into(), async move { c.delete_album(&id).await }, move || p.gone());
+                });
+            })));
+        } else if !ro {
+            v.push(danger("system-log-out-symbolic", t("Leave album"), act(|p| {
+                let this = p.clone();
+                let name = p.album.borrow().album_name.clone();
+                sheet::confirm(&p.win, &f("Leave \"{a0}\"?", &[("a0", &name)]), t("You'll no longer see this album unless it's shared with you again."), t("Leave"), true, move || {
+                    let (c, id) = (this.client.clone(), this.id.clone());
+                    let p = this.clone();
+                    sheet::task(&this.win, t("Left the album").into(), async move { c.remove_album_user(&id, "me").await }, move || p.gone());
+                });
+            })));
+        }
+        v.push(item("media-playback-start-symbolic", t("Play as slideshow"), act(|p| p.play())));
+        sheet::actions(&self.win, &a.album_name, v);
+    }
+
+    /// The album is no longer there for you: its page goes, the lists follow.
+    fn gone(&self) {
+        self.built.replace(None);
+        if self.win.nav().visible_page().as_ref() == Some(&self.nav) {
+            self.win.nav().pop();
+        }
+        library::reload_albums();
+    }
+
+    fn play(self: &Rc<Self>) {
+        let (c, q) = (self.client.clone(), TimelineQuery { album_id: Some(self.id.clone()), order: self.album.borrow().order.clone(), ..Default::default() });
+        let (w, c2) = (self.win.clone(), self.client.clone());
+        run(&self.win, async move { all_in(&c, &q).await }, move |a| viewer_extra::slideshow(&w, c2, a, 0));
+    }
+
+    /// Who it is shared with, what they may do, and adding more people.
+    fn people(self: &Rc<Self>) {
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let a = self.album.borrow().clone();
+        let members = a.members();
+        if members.is_empty() {
+            col.append(&gtk::Label::builder().label(t("Only you can see this album")).wrap(true).css_classes(["dim-label"]).margin_start(20).margin_end(20).margin_bottom(12).build());
+        }
+        let list = sheet::list();
+        col.append(&list);
+        let d = sheet::open(&self.win, t("Shared with"), &sheet::scrolling(&col), 0);
+        for m in &members {
+            let editor = m.role == "editor";
+            let r = adw::ActionRow::builder().title(glib::markup_escape_text(&m.user.name)).subtitle(if editor { t("Can add and remove photos") } else { t("Can view") }).build();
+            r.add_prefix(&adw::Avatar::new(40, Some(&m.user.name), true));
+            let role = gtk::Button::builder().icon_name(if editor { "view-reveal-symbolic" } else { "document-edit-symbolic" }).tooltip_text(if editor { t("Make viewer") } else { t("Make editor") }).css_classes(["flat", "circular"]).valign(gtk::Align::Center).build();
+            let out = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(f("Remove {a0}", &[("a0", &m.user.name)])).css_classes(["flat", "circular"]).valign(gtk::Align::Center).build();
+            r.add_suffix(&role);
+            r.add_suffix(&out);
+            // Done: the list again, as it is on the server now.
+            let done = {
+                let (this, d) = (self.clone(), d.downgrade());
+                Rc::new(move || {
+                    if let Some(d) = d.upgrade() {
+                        d.close();
+                    }
+                    library::reload_albums();
+                    let (c, id, this) = (this.client.clone(), this.id.clone(), this.clone());
+                    run(&this.win.clone(), async move { c.album_full(&id).await }, move |a| {
+                        this.show(a);
+                        this.people();
                     });
+                })
+            };
+            {
+                let (this, uid, done) = (self.clone(), m.user.id.clone(), done.clone());
+                role.connect_clicked(move |_| {
+                    let (c, id, uid, done) = (this.client.clone(), this.id.clone(), uid.clone(), done.clone());
+                    run(&this.win, async move { c.set_album_role(&id, &uid, if editor { "viewer" } else { "editor" }).await }, move |_| done());
                 });
-                row.add_suffix(&b);
             }
-            others.add(&row);
-        }
-    });
-}
-
-/// Comments and likes on a shared album.
-fn comments(win: &Window, client: Client, album: String) {
-    let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).build();
-    let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("Add a comment")).hexpand(true).build();
-    let like = gtk::Button::builder().icon_name("emblem-favorite-symbolic").tooltip_text(crate::i18n::t("Like")).build();
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    bar.set_margin_start(12);
-    bar.set_margin_end(12);
-    bar.set_margin_bottom(12);
-    bar.append(&entry);
-    bar.append(&like);
-    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    col.append(&gtk::ScrolledWindow::builder().child(&list).vexpand(true).build());
-    col.append(&bar);
-    let tv = adw::ToolbarView::new();
-    tv.add_top_bar(&adw::HeaderBar::new());
-    tv.set_content(Some(&col));
-    let d = adw::Dialog::builder().title(crate::i18n::t("Comments and likes")).content_height(560).child(&tv).build();
-    d.present(Some(win.widget()));
-    let load: Rc<dyn Fn()> = Rc::new({
-        let (w, c, album, list) = (win.clone(), client.clone(), album.clone(), list.clone());
-        move || {
-            let (c, album, list) = (c.clone(), album.clone(), list.clone());
-            run(&w, async move { c.activities(&album, None).await }, move |acts| {
-                while let Some(ch) = list.first_child() {
-                    list.remove(&ch);
-                }
-                if acts.is_empty() {
-                    list.append(&adw::ActionRow::builder().title(crate::i18n::t("No comments yet")).build());
-                }
-                for a in acts {
-                    let text = if a.kind == "like" { "❤️".to_string() } else { a.comment.clone().unwrap_or_default() };
-                    list.append(&adw::ActionRow::builder().title(glib::markup_escape_text(&a.user.name)).subtitle(glib::markup_escape_text(&text)).subtitle_lines(0).build());
-                }
+            let (this, uid) = (self.clone(), m.user.id.clone());
+            out.connect_clicked(move |_| {
+                let (c, id, uid, done) = (this.client.clone(), this.id.clone(), uid.clone(), done.clone());
+                run(&this.win, async move { c.remove_album_user(&id, &uid).await }, move |_| done());
             });
+            list.append(&r);
         }
-    });
-    load();
-    {
-        let (w, c, album, load) = (win.clone(), client.clone(), album.clone(), load.clone());
-        entry.connect_activate(move |e| {
-            let t = e.text().trim().to_string();
-            if t.is_empty() {
+        let add = sheet::row("contact-new-symbolic", t("Add people"));
+        list.append(&add);
+        let this = self.clone();
+        let asked = Cell::new(false);
+        add.connect_activated(move |_| {
+            if asked.replace(true) {
                 return;
             }
-            e.set_text("");
-            let (c, album, load) = (c.clone(), album.clone(), load.clone());
-            run(&w, async move { c.add_activity(&album, None, Some(&t)).await }, move |_| load());
+            let has: Vec<String> = this.album.borrow().album_users.iter().map(|u| u.user.id.clone()).chain([this.me(), this.album.borrow().owner_user()]).collect();
+            let (c, list, d, p) = (this.client.clone(), list.clone(), d.downgrade(), this.clone());
+            run(&this.win, async move { c.users().await }, move |users| {
+                let others: Vec<_> = users.into_iter().filter(|u| !has.contains(&u.id)).collect();
+                if others.is_empty() {
+                    list.append(&adw::ActionRow::builder().title(t("Everyone on this server already has access.")).css_classes(["dim-label"]).build());
+                }
+                for u in others {
+                    let r = adw::ActionRow::builder().title(glib::markup_escape_text(&u.name)).subtitle(glib::markup_escape_text(&u.email)).activatable(true).build();
+                    r.add_prefix(&adw::Avatar::new(40, Some(&u.name), true));
+                    let (p, d) = (p.clone(), d.clone());
+                    r.connect_activated(move |_| {
+                        if let Some(d) = d.upgrade() {
+                            d.close();
+                        }
+                        let (c, id, uid) = (p.client.clone(), p.id.clone(), u.id.clone());
+                        sheet::task(&p.win, f("Shared with {a0}", &[("a0", &u.name)]), async move { c.add_album_users(&id, &[uid], "editor").await }, library::reload_albums);
+                    });
+                    list.append(&r);
+                }
+            });
         });
     }
-    let (w, c) = (win.clone(), client);
-    like.connect_clicked(move |_| {
-        let (c, album, load) = (c.clone(), album.clone(), load.clone());
-        run(&w, async move { c.add_activity(&album, None, None).await }, move |_| load());
+
+    /// Comments and likes on a shared album.
+    fn activity(self: &Rc<Self>) {
+        let list = sheet::list();
+        let entry = gtk::Entry::builder().placeholder_text(t("Say something")).hexpand(true).build();
+        let send = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text(t("Send")).css_classes(["circular", "suggested-action"]).build();
+        let bar = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).build();
+        bar.append(&entry);
+        bar.append(&send);
+        let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
+        let header = adw::HeaderBar::new();
+        let like = gtk::Button::builder().icon_name("heart-outline-symbolic").tooltip_text(t("Like")).css_classes(["flat", "circular"]).sensitive(false).build();
+        header.pack_start(&like);
+        let tv = adw::ToolbarView::new();
+        tv.add_top_bar(&header);
+        tv.set_content(Some(&scroll));
+        tv.add_bottom_bar(&bar);
+        let d = adw::Dialog::builder().title(t("Activity")).content_height(560).child(&tv).build();
+        let my_like: Rc<RefCell<Option<String>>> = Default::default();
+        let load: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Default::default();
+        let fill: Rc<dyn Fn()> = Rc::new({
+            let (this, list, like, my_like, load) = (self.clone(), list.clone(), like.clone(), my_like.clone(), Rc::downgrade(&load));
+            move || {
+                let (c, id, me) = (this.client.clone(), this.id.clone(), this.me());
+                let (win, client, list, like, my_like, load) = (this.win.clone(), this.client.clone(), list.clone(), like.clone(), my_like.clone(), load.clone());
+                run(&this.win, async move { c.activities(&id, None).await }, move |mut acts: Vec<Activity>| {
+                    acts.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+                    list.remove_all();
+                    if acts.is_empty() {
+                        list.append(&adw::ActionRow::builder().title(t("No comments yet.")).css_classes(["dim-label"]).build());
+                    }
+                    let mine = acts.iter().find(|a| a.kind == "like" && a.asset_id.is_none() && a.user.id == me).map(|a| a.id.clone());
+                    like.set_icon_name(if mine.is_some() { "emblem-favorite-symbolic" } else { "heart-outline-symbolic" });
+                    if mine.is_some() { like.add_css_class("error") } else { like.remove_css_class("error") }
+                    like.set_sensitive(true);
+                    my_like.replace(mine);
+                    for a in acts {
+                        let liked = a.kind == "like";
+                        let text = if !liked { a.comment.clone().unwrap_or_default() } else if a.asset_id.is_none() { t("Liked the album").into() } else { t("Liked a photo").into() };
+                        let r = adw::ActionRow::builder().title(glib::markup_escape_text(&text)).title_lines(0).subtitle(glib::markup_escape_text(&format!("{}  ·  {}", a.user.name, day(Some(&a.created_at))))).build();
+                        r.add_prefix(&adw::Avatar::new(32, Some(&a.user.name), true));
+                        if a.user.id == me {
+                            // Your own: hold it to delete it (or the bin, which says so).
+                            let ask = {
+                                let (win, client, load, id) = (win.clone(), client.clone(), load.clone(), a.id.clone());
+                                Rc::new(move || {
+                                    let (w, c, load, id) = (win.clone(), client.clone(), load.clone(), id.clone());
+                                    sheet::confirm(&win, t("Delete this?"), if liked { t("Your like will be removed.") } else { t("Your comment will be removed.") }, t("Delete"), true, move || {
+                                        let (c, id, load) = (c.clone(), id.clone(), load.clone());
+                                        run(&w, async move { c.delete_activity(&id).await }, move |_| {
+                                            if let Some(f) = load.upgrade().and_then(|l| l.borrow().clone()) {
+                                                f();
+                                            }
+                                        });
+                                    });
+                                })
+                            };
+                            let press = gtk::GestureLongPress::new();
+                            {
+                                let ask = ask.clone();
+                                press.connect_pressed(move |_, _, _| ask());
+                            }
+                            r.add_controller(press);
+                            let bin = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(t("Delete")).css_classes(["flat", "circular"]).valign(gtk::Align::Center).build();
+                            bin.connect_clicked(move |_| ask());
+                            r.add_suffix(&bin);
+                        }
+                        list.append(&r);
+                    }
+                });
+            }
+        });
+        load.replace(Some(fill.clone()));
+        d.connect_closed({
+            let load = load.clone();
+            move |_| {
+                load.take();
+            }
+        });
+        fill();
+        {
+            let (this, fill) = (self.clone(), fill.clone());
+            like.connect_clicked(move |b| {
+                // Not twice while the first is under way.
+                b.set_sensitive(false);
+                let (c, id, was, b, fill, w) = (this.client.clone(), this.id.clone(), my_like.borrow().clone(), b.clone(), fill.clone(), this.win.clone());
+                rt::spawn_local(async move {
+                    let r = rt::run(async move {
+                        match was {
+                            Some(l) => c.delete_activity(&l).await,
+                            None => c.add_activity(&id, None, None).await.map(|_| ()),
+                        }
+                    })
+                    .await;
+                    b.set_sensitive(true);
+                    match r {
+                        Ok(()) => fill(),
+                        Err(e) => w.toast(&util::humanize(&e)),
+                    }
+                });
+            });
+        }
+        let say = {
+            let (this, entry) = (self.clone(), entry.clone());
+            Rc::new(move || {
+                let s = entry.text().trim().to_string();
+                if s.is_empty() || !entry.is_sensitive() {
+                    return;
+                }
+                entry.set_sensitive(false);
+                let (c, id, entry, fill, w) = (this.client.clone(), this.id.clone(), entry.clone(), fill.clone(), this.win.clone());
+                rt::spawn_local(async move {
+                    let r = rt::run(async move { c.add_activity(&id, None, Some(&s)).await }).await;
+                    entry.set_sensitive(true);
+                    match r {
+                        Ok(_) => {
+                            entry.set_text("");
+                            fill();
+                        }
+                        // What was written stays.
+                        Err(e) => w.toast(&util::humanize(&e)),
+                    }
+                });
+            })
+        };
+        {
+            let say = say.clone();
+            entry.connect_activate(move |_| say());
+        }
+        send.connect_clicked(move |_| say());
+        d.present(Some(self.win.widget()));
+    }
+}
+
+/// Every photo of `q`.
+async fn all_in(client: &Client, q: &TimelineQuery) -> anyhow::Result<Vec<Asset>> {
+    let mut v = vec![];
+    for b in client.buckets(q).await? {
+        v.extend(client.bucket(q, &b.time_bucket).await?);
+    }
+    Ok(v)
+}
+
+/// Pick photos from the library to add.
+fn pick_photos(p: &Rc<Page>) {
+    let win = &p.win;
+    let name = p.album.borrow().album_name.clone();
+    let add_to = f("Add to {a0}", &[("a0", &name)]);
+    let header = util::back_bar();
+    let title = adw::WindowTitle::new(&add_to, "");
+    header.set_title_widget(Some(&title));
+    let g = Rc::new(grid::Grid::new(win, p.client.clone(), grid::Source::Timeline(TimelineQuery { visibility: Some("timeline".into()), with_stacked: Some(true), ..Default::default() })));
+    g.start_picking();
+    let add = gtk::Button::builder().css_classes(["pill", "suggested-action"]).halign(gtk::Align::Center).valign(gtk::Align::End).margin_bottom(16).visible(false).build();
+    g.float(&add);
+    {
+        let add = add.clone();
+        g.on_selection(move |n| {
+            title.set_title(&if n > 0 { f("{a0} selected", &[("a0", &n)]) } else { add_to.clone() });
+            add.set_visible(n > 0);
+            add.set_label(&f("Add {a0}", &[("a0", &items(n))]));
+        });
+    }
+    let page = util::toolbar_page(t("Add photos"), &header, &g.widget);
+    let p = p.clone();
+    add.connect_clicked(move |_| {
+        let chosen = g.selection.borrow().clone();
+        if chosen.is_empty() {
+            return;
+        }
+        actions::add_to_album(&p.win, &p.client, p.id.clone(), name.clone(), chosen);
+        p.win.nav().pop();
     });
+    win.push(&page);
 }
 
 /// Downloads every photo in the album for viewing without a connection.
 fn keep_offline(win: &Window, client: Client, album: String, name: String) {
-    win.toast(&crate::i18n::f("Saving {name} on this phone…", &[("name", &name as &dyn std::fmt::Display)]));
+    win.toast(&f("Saving {a0} for offline viewing", &[("a0", &name)]));
     let w = win.clone();
     run(win, async move {
         let q = TimelineQuery { album_id: Some(album.clone()), ..Default::default() };
-        let mut ids = vec![];
-        for b in client.buckets(&q).await? {
-            for a in client.bucket(&q, &b.time_bucket).await? {
-                ids.push(a.id);
-            }
-        }
+        let all = all_in(&client, &q).await?;
         let dir = crate::data::offline::album_dir(&album);
         tokio::fs::create_dir_all(&dir).await?;
         let mut files = vec![];
-        for id in ids {
+        for a in all {
+            let id = a.id;
             let d = client.asset(&id).await?;
-            let path = dir.join(format!("{id}-{}", d.original_file_name));
+            let path = dir.join(crate::data::files::safe_name(&format!("{id}-{}", d.original_file_name), &id));
             if tokio::fs::metadata(&path).await.is_err() {
                 client.download(&format!("/assets/{id}/original"), &path).await?;
             }
@@ -337,5 +591,18 @@ fn keep_offline(win: &Window, client: Client, album: String, name: String) {
         let n = files.len();
         crate::data::offline::save(&crate::data::offline::OfflineAlbum { id: album, name, files })?;
         Ok(n)
-    }, move |n| w.toast(&crate::i18n::f("{n} photos and videos are now available offline", &[("n", &n as &dyn std::fmt::Display)])));
+    }, move |n| w.toast(&f("{n} photos and videos are now available offline", &[("n", &n)])));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_of_an_album() {
+        assert_eq!(range("1 Mar 2024", "9 Mar 2024"), "1 Mar 2024 – 9 Mar 2024");
+        assert_eq!(range("1 Mar 2024", "1 Mar 2024"), "1 Mar 2024");
+        assert_eq!(range("", ""), "");
+        assert_eq!(range("1 Mar 2024", ""), "1 Mar 2024");
+    }
 }

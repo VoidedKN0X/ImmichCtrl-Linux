@@ -14,6 +14,8 @@ macro_rules! hook {
     }};
 }
 
+#[cfg(all(feature = "testhooks", target_arch = "aarch64"))]
+mod crash;
 #[allow(dead_code)] // the Immich API client: the whole surface, not only what the screens use yet
 mod plain;
 mod api;
@@ -101,6 +103,8 @@ fn main() -> gtk::glib::ExitCode {
         // Quiet by default: warnings and errors only (RUST_LOG=immichctrl=debug for more).
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .init();
+    #[cfg(all(feature = "testhooks", target_arch = "aarch64"))]
+    crash::install();
     let _ = rt::rt();
     data::guard::harden_process();
     // The app's own folders are for this user only (0700): what is in them can't be read by other
@@ -177,7 +181,7 @@ fn main() -> gtk::glib::ExitCode {
                     api::models::Asset { id: format!("local:{}", p.display()), is_image: !["mp4", "mov", "webm", "mkv"].contains(&ext.as_str()), local: Some(p.display().to_string()), ..Default::default() }
                 }).collect();
                 match w.client() {
-                    Some(c) => ui::viewer::open(&w, c, assets, 0, false),
+                    Some(c) => ui::viewer::open(&w, c, assets, 0, ui::actions::Place::Photos),
                     None => w.toast(crate::i18n::t("Sign in to upload to Immich")),
                 }
             }

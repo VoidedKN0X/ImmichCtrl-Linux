@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Sheets and questions (ActionItem, SheetTitle, ConfirmDialog and TextInputDialog in Ui.kt).
+
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::glib;
+
+use crate::i18n::t;
+use crate::rt;
+use crate::ui::{util, window::Window};
+
+/// One thing to do in a sheet.
+pub struct Item {
+    icon: &'static str,
+    label: String,
+    danger: bool,
+    run: Rc<dyn Fn()>,
+}
+
+pub fn item(icon: &'static str, label: &str, run: impl Fn() + 'static) -> Item {
+    Item { icon, label: label.to_string(), danger: false, run: Rc::new(run) }
+}
+
+pub fn danger(icon: &'static str, label: &str, run: impl Fn() + 'static) -> Item {
+    Item { icon, label: label.to_string(), danger: true, run: Rc::new(run) }
+}
+
+/// A dialog (a sheet from the bottom on a phone) with a title; as high as what is in it when `height` is 0.
+pub fn open(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i32) -> adw::Dialog {
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&adw::HeaderBar::new());
+    tv.set_content(Some(child));
+    let d = adw::Dialog::builder().title(title).child(&tv).build();
+    if height > 0 {
+        d.set_content_height(height);
+    } else {
+        d.set_follows_content_size(true);
+        // libadwaita 1.10 keeps the height a sheet opened with, also when its list is filled later:
+        // another width makes it measure again (found by MailCtrl's measurements).
+        if let Some(s) = child.upcast_ref::<gtk::Widget>().downcast_ref::<gtk::ScrolledWindow>() {
+            d.set_content_width(480);
+            let (weak, seen) = (d.downgrade(), std::cell::Cell::new(0.0));
+            s.vadjustment().connect_changed(move |a| {
+                if a.upper() > a.page_size() && a.upper() > seen.get() {
+                    seen.set(a.upper());
+                    let weak = weak.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(d) = weak.upgrade() {
+                            d.set_content_width(if d.content_width() == 480 { 481 } else { 480 });
+                        }
+                    });
+                }
+            });
+        }
+    }
+    // The sheet itself has the focus, not its first text field: that would bring up the keyboard over it.
+    tv.set_focusable(true);
+    d.set_focus(Some(&tv));
+    d.present(Some(win.widget()));
+    d
+}
+
+/// A list that takes its own height, and scrolls when that is more than the screen has.
+pub fn scrolling(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder().child(child).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(620).build()
+}
+
+pub fn list() -> gtk::ListBox {
+    gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).valign(gtk::Align::Start).margin_start(12).margin_end(12).margin_bottom(16).build()
+}
+
+/// A row of a sheet: icon and text; `f` runs on a tap (and closes nothing).
+pub fn row(icon: &str, label: &str) -> adw::ActionRow {
+    let r = adw::ActionRow::builder().title(glib::markup_escape_text(label)).activatable(true).build();
+    r.add_prefix(&util::row_tile(icon));
+    r
+}
+
+/// A sheet of things to do. A tap closes it, then does it.
+pub fn actions(win: &Window, title: &str, items: Vec<Item>) -> adw::Dialog {
+    let lb = list();
+    let d = open(win, title, &scrolling(&lb), 0);
+    for i in items {
+        let r = row(i.icon, &i.label);
+        if i.danger {
+            r.add_css_class("danger");
+        }
+        let d = d.downgrade();
+        r.connect_activated(move |_| {
+            if let Some(d) = d.upgrade() {
+                d.close();
+            }
+            (i.run)();
+        });
+        lb.append(&r);
+    }
+    d
+}
+
+/// Asks before something happens. `danger`: the button is red.
+pub fn confirm(win: &Window, title: &str, body: &str, ok: &str, danger: bool, then: impl Fn() + 'static) {
+    let d = adw::AlertDialog::new(Some(title), Some(body));
+    d.add_responses(&[("cancel", t("Cancel")), ("ok", ok)]);
+    d.set_response_appearance("ok", if danger { adw::ResponseAppearance::Destructive } else { adw::ResponseAppearance::Suggested });
+    d.set_default_response(Some("cancel"));
+    d.connect_response(None, move |_, r| {
+        if r == "ok" {
+            then();
+        }
+    });
+    d.present(Some(win.widget()));
+}
+
+/// Asks for a text, with what there is now filled in. `empty`: nothing is an answer too.
+pub fn ask_text(win: &Window, title: &str, hint: &str, now: &str, ok: &str, empty: bool, then: impl Fn(String) + 'static) {
+    // A hint too long for the field goes over it.
+    let long = hint.chars().count() > 26;
+    let entry = gtk::Entry::builder().placeholder_text(if long { "" } else { hint }).text(now).activates_default(true).build();
+    entry.update_property(&[gtk::accessible::Property::Label(hint)]);
+    let d = adw::AlertDialog::new(Some(title), long.then_some(hint));
+    d.set_extra_child(Some(&entry));
+    d.set_focus(Some(&entry));
+    d.add_responses(&[("cancel", t("Cancel")), ("ok", ok)]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("ok"));
+    if !empty {
+        d.set_response_enabled("ok", !now.trim().is_empty());
+        let weak = d.downgrade();
+        entry.connect_changed(move |e| {
+            if let Some(d) = weak.upgrade() {
+                d.set_response_enabled("ok", !e.text().trim().is_empty());
+            }
+        });
+    }
+    d.connect_response(None, move |_, r| {
+        let text = entry.text().trim().to_string();
+        if r == "ok" && (empty || !text.is_empty()) {
+            then(text);
+        }
+    });
+    d.present(Some(win.widget()));
+}
+
+/// Does `fut` in the background, then `ok` with its result; a failure is said in a message.
+pub fn run<T: Send + 'static>(win: &Window, fut: impl Future<Output = anyhow::Result<T>> + Send + 'static, ok: impl FnOnce(T) + 'static) {
+    let win = win.clone();
+    rt::spawn_local(async move {
+        match rt::run(fut).await {
+            Ok(v) => ok(v),
+            Err(e) => win.toast(&util::humanize(&e)),
+        }
+    });
+}
+
+/// The same, with a message when it worked.
+pub fn task(win: &Window, done: String, fut: impl Future<Output = anyhow::Result<()>> + Send + 'static, then: impl FnOnce() + 'static) {
+    let w = win.clone();
+    run(win, fut, move |_| {
+        w.toast(&done);
+        then();
+    });
+}

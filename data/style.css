@@ -42,7 +42,7 @@ progressbar > trough > progress { background: var(--accent-bg-color); }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 /* No blur (Reduce transparency, cairo, slow frames): the solid bar tone (blurbar.rs). */
-.ctrl-tabbar.solid { background: var(--ctrl-highest); }
+.ctrl-tabbar.solid, .select-bar.solid { background: var(--ctrl-highest); }
 /* What a floating bar blurs gets the page colour, as Haze's backgroundColor does (blurbar.rs). */
 .ctrl-blur-source { background-color: var(--window-bg-color); }
 .ctrl-tab { min-width: 48px; min-height: 48px; padding: 0; margin: 6px 0; border-radius: 999px; background: transparent; color: var(--ctrl-muted); box-shadow: none; transition: background 200ms, color 200ms; }
@@ -91,7 +91,33 @@ headerbar.ctrl-backbar .square-button image { -gtk-icon-size: 20px; }
 .asset-cell.selected picture { opacity: 0.6; }
 .cell-badge { margin: 4px; padding: 1px 6px; border-radius: 999px; font-size: 0.75em; font-weight: 700; color: white; background: alpha(black, 0.55); }
 .cell-heart { margin: 4px; color: white; -gtk-icon-size: 14px; }
-.cell-check { margin: 4px; color: var(--accent-fg-color); background: var(--accent-bg-color); border-radius: 999px; padding: 2px; }
+/* The mark while photos are selected: a ring on every photo, filled on the selected ones. */
+.cell-check { margin: 5px; min-width: 16px; min-height: 16px; -gtk-icon-size: 12px; padding: 2px; border-radius: 999px; color: transparent; background: alpha(black, 0.25); border: 1.5px solid white; }
+.asset-cell.selected .cell-check, .cell-check.on { color: var(--accent-fg-color); background: var(--accent-bg-color); border-color: var(--accent-bg-color); }
+/* The bar with the actions on a selection (28 corners, over the photos). */
+.select-bar { margin: 0 12px 12px 12px; padding: 6px 8px; border-radius: 28px; background: var(--ctrl-bar); border: 1px solid var(--ctrl-bar-edge); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+.select-bar button { min-width: 40px; min-height: 40px; padding: 0; }
+.select-bar label { margin-left: 4px; }
+/* Pull to refresh. */
+.pull-pill { min-width: 44px; min-height: 44px; border-radius: 999px; background: var(--ctrl-highest); color: var(--window-fg-color); border: 1px solid var(--ctrl-border); }
+.free-card { padding: 20px; }
+/* Sheets: something that can't be taken back is red. */
+row.danger .title, row.danger image { color: var(--error-color); }
+.chip { padding: 6px 14px; min-height: 24px; font-weight: 500; }
+.chip:checked { background: var(--accent-bg-color); color: var(--accent-fg-color); }
+button.bare { padding: 0; min-height: 0; background: none; }
+/* A photo's details. */
+.star { color: var(--accent-color); min-width: 40px; min-height: 40px; padding: 0; -gtk-icon-size: 22px; }
+.note-field { border-radius: 16px; background: var(--ctrl-raised); }
+/* The viewer: whose photo it is, and the photos of a stack. */
+.viewer-badge { margin-top: 10px; padding: 4px 12px; border-radius: 999px; color: white; background: rgba(38, 36, 44, 0.85); }
+.strip-thumb { padding: 0; border-radius: 10px; border: 2px solid transparent; min-width: 0; min-height: 0; }
+.strip-thumb.shown { border-color: var(--accent-bg-color); }
+/* Duplicates: the copies that stay have an edge. */
+.dup-pick { padding: 0; border-radius: 16px; border: 3px solid transparent; }
+.dup-pick.kept { border-color: var(--accent-bg-color); }
+.dup-mark { margin: 6px; padding: 4px; border-radius: 999px; background: var(--error-bg-color); color: var(--error-fg-color); -gtk-icon-size: 16px; }
+.dup-pick.kept .dup-mark { background: var(--accent-bg-color); color: var(--accent-fg-color); }
 .grid-header { font-weight: 700; padding: 14px 12px 6px 12px; }
 /* MemoryCard: 22 corners. */
 .memory-card { border-radius: 22px; background: var(--ctrl-raised); }
@@ -134,3 +160,6 @@ preferencespage > scrolledwindow > viewport > clamp > box { margin-left: 20px; m
 .browse-row { padding: 14px 4px; font-size: 12pt; font-weight: 400; }
 /* Messages above the floating tab bar. */
 toastoverlay.above-bar > toast { margin-bottom: 76px; }
+
+/* The two buttons under a group of duplicates: beside the count on a phone. */
+button.dup-act { padding-left: 16px; padding-right: 16px; }
