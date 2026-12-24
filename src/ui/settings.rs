@@ -92,10 +92,20 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     }
                 });
             } else {
-                crate::data::lock::clear_pin();
-                let mut p = prefs::load();
-                p.app_lock = false;
-                prefs::save(&p);
+                // (Off the main thread: it waits for the keyring.)
+                let (w, r) = (w.clone(), r.clone());
+                r.set_sensitive(false);
+                crate::rt::spawn_local(async move {
+                    if gtk::gio::spawn_blocking(crate::data::lock::clear_pin).await.unwrap_or(false) {
+                        let mut p = prefs::load();
+                        p.app_lock = false;
+                        prefs::save(&p);
+                    } else {
+                        w.toast(crate::i18n::t("This phone's keyring didn't answer, so the lock is still on. Try again."));
+                        r.set_active(true);
+                    }
+                    r.set_sensitive(true);
+                });
             }
         });
     }

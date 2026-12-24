@@ -334,7 +334,7 @@ fn stars(win: &Window, client: &Client, col: &gtk::Box, id: &str, now: u32) {
     col.append(&line);
 }
 
-/// A small map of where it was taken ("Map in photo details").
+/// A small map of where it was taken ("Map in photo details"); a picture, not to be moved (as on Android).
 #[cfg(feature = "maps")]
 fn mini_map(lat: f64, lon: f64) -> Option<gtk::Widget> {
     use shumate::prelude::*;
@@ -344,7 +344,7 @@ fn mini_map(lat: f64, lon: f64) -> Option<gtk::Widget> {
     let server = crate::hook!("IMMICHCTRL_TEST_TILES").unwrap_or_else(|_| "https://tile.openstreetmap.org".into());
     let url = format!("{server}/{{z}}/{{x}}/{{y}}.png#{}", crate::data::kept::MAP_TILES);
     let source = shumate::RasterRenderer::new_full_from_url("immichctrl-osm", "OpenStreetMap Mapnik", "© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright", 0, 19, 256, shumate::MapProjection::Mercator, &url);
-    let map = shumate::SimpleMap::builder().height_request(160).show_zoom_buttons(false).margin_start(16).margin_end(16).overflow(gtk::Overflow::Hidden).css_classes(["card"]).build();
+    let map = shumate::SimpleMap::builder().height_request(160).show_zoom_buttons(false).can_target(false).can_focus(false).margin_start(16).margin_end(16).overflow(gtk::Overflow::Hidden).css_classes(["card"]).build();
     map.set_map_source(Some(&source));
     if let Some(vp) = map.viewport() {
         vp.set_zoom_level(13.0);

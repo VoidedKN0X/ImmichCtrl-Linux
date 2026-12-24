@@ -184,8 +184,12 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                         w.toast(&crate::i18n::f("Your app PIN is shorter than {a0} digits. Choose a new one.", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)]));
                         choose_pin(&w2, |_| {});
                     }
-                    lock::PinResult::Wrong | lock::PinResult::LockedOut => {
-                        if r == lock::PinResult::Wrong && lock::lockout_remaining() <= 0 {
+                    _ => {
+                        if r == lock::PinResult::NoKeyring {
+                            w.toast(crate::i18n::t("This phone's keyring didn't answer, so the PIN couldn't be checked. Try again."));
+                        } else if r == lock::PinResult::KeyGone {
+                            w.toast(crate::i18n::t("What this phone kept to check your PIN with is gone, so no PIN can be checked. Your PIN isn't wrong. \"Forgot PIN?\" starts over."));
+                        } else if r == lock::PinResult::Wrong && lock::lockout_remaining() <= 0 {
                             w.toast(crate::i18n::t("Wrong PIN"));
                         }
                         sw();

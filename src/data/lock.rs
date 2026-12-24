@@ -13,7 +13,6 @@
 //! - That a lock is set is also kept in the keyring, so editing the settings file doesn't turn it off.
 
 use std::cell::Cell;
-use std::collections::HashMap;
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -30,9 +29,9 @@ thread_local! {
     static UNLOCKED: Cell<bool> = const { Cell::new(false) };
 }
 
-fn attrs() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", crate::app_id()), ("kind", "app-lock")])
-}
+/// The keyring items: the PIN's check value, and the locked folder's PIN.
+const PIN: &str = "app-lock";
+const FOLDER: &str = "locked-folder-pin";
 
 /// The check value of releases up to 1.0.7: SHA-256 of salt and PIN, repeated.
 fn old_hash(salt: &[u8], pin: &str) -> String {
@@ -157,15 +156,11 @@ pub fn reconcile() -> bool {
 }
 
 fn store(pin: &str) -> bool {
-    let Some(pepper) = guard::pepper(crate::app_id(), true) else { return false };
+    let Ok(Some(pepper)) = guard::pepper(crate::app_id(), true) else { return false };
     let mut salt = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt);
     let value = format!("v2:{}:{}", hex::encode(salt), hash(&salt, pin, &pepper));
-    block(async {
-        let Some(kr) = crate::keyring_open().await else { return false };
-        kr.unlock().await.ok();
-        kr.create_item(crate::i18n::t("ImmichCtrl app PIN"), &attrs(), value.into_bytes(), true).await.is_ok()
-    })
+    block(guard::keyring(crate::app_id(), PIN, guard::Secret::Put { label: crate::i18n::t("ImmichCtrl app PIN").into(), value: value.into_bytes() })).is_ok()
 }
 
 /// Sets (or changes) the PIN. Slow on purpose; call it off the main thread.
@@ -186,6 +181,10 @@ pub enum PinResult {
     OkShort,
     Wrong,
     LockedOut,
+    /// The keyring didn't answer, so the PIN couldn't be checked. Not counted.
+    NoKeyring,
+    /// What the PIN is checked with is gone from the keyring. The PIN isn't wrong; not counted.
+    KeyGone,
 }
 
 /// Checks `pin` (slow on purpose; call it off the main thread). Every try is counted before it's
@@ -194,15 +193,14 @@ pub fn check_pin(pin: &str) -> PinResult {
     if lockout_remaining() > 0 {
         return PinResult::LockedOut;
     }
-    let stored = block(async {
-        let kr = crate::keyring_open().await?;
-        kr.unlock().await.ok();
-        let items = kr.search_items(&attrs()).await.ok()?;
-        let s = items.first()?.secret().await.ok()?;
-        String::from_utf8(s.to_vec()).ok()
-    });
     // No answer from the keyring isn't a wrong PIN: the try doesn't count.
-    let Some(stored) = stored else { return PinResult::Wrong };
+    // (Said soon: other questions of the start may be waiting for it too.)
+    let ask = async { tokio::time::timeout(std::time::Duration::from_secs(6), guard::keyring(crate::app_id(), PIN, guard::Secret::Get)).await.unwrap_or(Err(())) };
+    let stored = match block(ask) {
+        Ok(Some(v)) => String::from_utf8(v).unwrap_or_default(),
+        Ok(None) => return PinResult::KeyGone,
+        Err(()) => return PinResult::NoKeyring,
+    };
     let mut s = load_state();
     s.failed += 1;
     let fails = s.failed;
@@ -210,13 +208,13 @@ pub fn check_pin(pin: &str) -> PinResult {
     let parts: Vec<&str> = stored.split(':').collect();
     let (right, old) = match parts.as_slice() {
         ["v2", salt, h] => match (hex::decode(salt), guard::pepper(crate::app_id(), false)) {
-            (Ok(salt), Some(pepper)) => (hash(&salt, pin, &pepper) == *h, false),
+            (Ok(salt), Ok(Some(pepper))) => (hash(&salt, pin, &pepper) == *h, false),
             // Without the pepper the PIN can't be checked: not a counted try.
-            _ => {
+            (_, r) => {
                 let mut s = load_state();
                 s.failed = s.failed.saturating_sub(1);
                 save_state(&s);
-                return PinResult::Wrong;
+                return if r.is_err() { PinResult::NoKeyring } else { PinResult::KeyGone };
             }
         },
         [salt, h] => (hex::decode(salt).is_ok_and(|salt| old_hash(&salt, pin) == *h), true),
@@ -247,51 +245,32 @@ pub fn check_pin(pin: &str) -> PinResult {
     if pin.len() < MIN_PIN { PinResult::OkShort } else { PinResult::Ok }
 }
 
-fn folder_attrs() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", crate::app_id()), ("kind", "locked-folder-pin")])
-}
-
 /// The locked folder's PIN, remembered for fingerprint unlock (only after it worked once).
 pub fn remember_folder_pin(pin: &str) {
-    let pin = pin.to_string();
-    block(async move {
-        if let Some(kr) = crate::keyring_open().await {
-            kr.unlock().await.ok();
-            let _ = kr.create_item("ImmichCtrl locked folder", &folder_attrs(), pin.into_bytes(), true).await;
-        }
-    });
+    let _ = block(guard::keyring(crate::app_id(), FOLDER, guard::Secret::Put { label: "ImmichCtrl locked folder".into(), value: pin.as_bytes().to_vec() }));
 }
 
 /// The PIN isn't there any more on the server: what was remembered of it goes.
 pub fn forget_folder_pin() {
-    block(async {
-        let Some(kr) = crate::keyring_open().await else { return };
-        for i in kr.search_items(&folder_attrs()).await.into_iter().flatten() {
-            let _ = i.delete().await;
-        }
-    });
+    let _ = block(guard::keyring(crate::app_id(), FOLDER, guard::Secret::Delete));
 }
 
+/// None: none was remembered, or the keyring didn't answer (then it is typed).
 pub fn folder_pin() -> Option<String> {
-    block(async {
-        let kr = crate::keyring_open().await?;
-        kr.unlock().await.ok();
-        let s = kr.search_items(&folder_attrs()).await.ok()?.first()?.secret().await.ok()?;
-        String::from_utf8(s.to_vec()).ok()
-    })
+    String::from_utf8(block(guard::keyring(crate::app_id(), FOLDER, guard::Secret::Get)).ok()??).ok()
 }
 
 /// Turns the lock off: the check value, the pepper, the wrong-try count and the keyring's note of
-/// the lock all go.
-pub fn clear_pin() {
-    block(async {
-        if let Some(kr) = crate::keyring_open().await {
-            let _ = kr.delete(&attrs()).await;
-        }
-    });
-    guard::mark_clear(crate::app_id());
+/// the lock all go. False: the keyring didn't answer, and the lock is still on.
+pub fn clear_pin() -> bool {
+    // The note first: alone it would bring the lock back, with no PIN that opens it.
+    if !guard::mark_clear(crate::app_id()) {
+        return false;
+    }
+    let _ = block(guard::keyring(crate::app_id(), PIN, guard::Secret::Delete));
     guard::pepper_clear(crate::app_id());
     let _ = std::fs::remove_file(state_path());
+    true
 }
 
 /// The phone locked its screen or went to sleep: the lock screen is due again.

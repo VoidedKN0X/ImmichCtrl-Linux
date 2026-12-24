@@ -252,7 +252,9 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     crate::backup::account_gone(&a.mark());
                     match rt::run(account::load()).await {
                         Ok(Some(next)) => w.signed_in(next),
-                        _ => w.signed_out(),
+                        Ok(None) => w.signed_out(),
+                        // Whether there is another account isn't known.
+                        Err(_) => w.start(),
                     }
                 });
             });

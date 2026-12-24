@@ -24,6 +24,9 @@ struct Inner {
     pub oauth: RefCell<Option<(Client, String, String, crate::api::Connection)>>,
 }
 
+/// "Try again", or ImmichCtrl came back in front, while the keyring doesn't answer.
+static AGAIN: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 thread_local! {
     static CURRENT: RefCell<Option<Window>> = const { RefCell::new(None) };
 }
@@ -96,11 +99,14 @@ impl Window {
             if !w.is_active() {
                 crate::data::lock::left_app();
             } else if crate::data::lock::needs_unlock() {
+                AGAIN.notify_waiters();
                 if let Some(me) = Window::current() {
                     if me.0.nav.visible_page().and_then(|p| p.tag()).as_deref() != Some("lock") {
                         crate::ui::lock::lock_screen(&me, || {});
                     }
                 }
+            } else {
+                AGAIN.notify_waiters();
             }
         });
         let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None) }));
@@ -167,16 +173,55 @@ impl Window {
         self.only("ImmichCtrl", &util::loading_page(crate::i18n::t("Opening ImmichCtrl…")));
         let this = self.clone();
         rt::spawn_local(async move {
-            match rt::run(account::start()).await {
+            // Without an answer from the keyring nobody is signed out: said after two seconds, never the
+            // sign-in page. Asked again after 5 seconds, then ever less often, up to once a minute.
+            let waiting = Rc::new(std::cell::Cell::new(true));
+            let (w, on) = (this.clone(), waiting.clone());
+            gtk::glib::timeout_add_seconds_local_once(2, move || {
+                if on.get() && w.0.nav.visible_page().and_then(|p| p.tag()).as_deref() == Some("lock") {
+                    w.toast(crate::i18n::t("This phone's keyring isn't answering, and it keeps your sign-in. ImmichCtrl goes on by itself when it answers."));
+                } else if on.get() {
+                    w.wait_for_keyring();
+                }
+            });
+            let mut pause = 5;
+            let found = loop {
+                match rt::run(account::start()).await {
+                    // Used without an account: nothing to wait for.
+                    Err(e) if !e.is::<account::Unreadable>() && !crate::data::prefs::load().phone_only => {
+                        rt::run(async move { tokio::time::timeout(std::time::Duration::from_secs(pause), AGAIN.notified()).await.ok() }).await;
+                        pause = (pause * 2).min(60);
+                    }
+                    r => break r,
+                }
+            };
+            waiting.set(false);
+            match found {
                 Ok(Some(a)) => this.signed_in(a),
-                Ok(None) if crate::data::prefs::load().phone_only => crate::ui::local::phone_home(&this),
+                _ if crate::data::prefs::load().phone_only => crate::ui::local::phone_home(&this),
                 Ok(None) => this.show_sign_in(),
                 Err(e) => {
-                    this.toast(&util::humanize(&e));
                     this.show_sign_in();
+                    this.toast(&util::humanize(&e));
                 }
             }
         });
+    }
+
+    /// The keyring doesn't answer, so whether you're signed in isn't known.
+    fn wait_for_keyring(&self) {
+        let p = adw::StatusPage::builder()
+            .icon_name("system-lock-screen-symbolic")
+            .title(crate::i18n::t("Your sign-in can't be read now"))
+            .description(crate::i18n::t("This phone's keyring isn't answering, and it keeps your sign-in. You're not signed out: ImmichCtrl goes on by itself when the keyring answers."))
+            .build();
+        let b = gtk::Button::builder().label(crate::i18n::t("Try again")).halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
+        b.connect_clicked(|_| {
+            crate::data::guard::ask_again();
+            AGAIN.notify_waiters();
+        });
+        p.set_child(Some(&b));
+        self.only("ImmichCtrl", &p);
     }
 
     pub fn show_sign_in(&self) {

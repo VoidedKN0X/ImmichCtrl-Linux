@@ -57,25 +57,28 @@ fn block<T: Send + 'static>(fut: impl std::future::Future<Output = T> + Send + '
 
 /// The data key: 32 random bytes, created once, kept in the keyring.
 fn data_key() -> Option<[u8; 32]> {
-    use std::collections::HashMap;
     let _one_at_a_time = GETTING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = *KEY.lock().unwrap_or_else(|e| e.into_inner()) {
         return Some(k);
     }
-    let label = crate::i18n::t("ImmichCtrl offline albums");
+    let label = crate::i18n::t("ImmichCtrl offline albums").to_string();
     let k = block(async move {
-        let kr = crate::keyring_open().await?;
-        kr.unlock().await.ok();
-        let attrs = HashMap::from([("application", crate::app_id()), ("kind", "data-key")]);
-        if let Some(item) = kr.search_items(&attrs).await.ok()?.first() {
-            let s = item.secret().await.ok()?;
-            return s.as_ref().try_into().ok();
+        use crate::data::guard::{keyring, Secret};
+        let id = crate::app_id();
+        // (No answer is never "there is none": a new key in its place would shut every album.)
+        if let Some(k) = keyring(id, "data-key", Secret::Get).await? {
+            return <[u8; 32]>::try_from(k).map_err(|_| ());
         }
         let mut k = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut k);
-        kr.create_item(label, &attrs, k.to_vec(), true).await.ok()?;
-        Some(k)
-    })?;
+        keyring(id, "data-key", Secret::PutNew { label, value: k.to_vec() }).await?;
+        // Only one that reads back is used.
+        match keyring(id, "data-key", Secret::Get).await? {
+            Some(b) if b == k => Ok(k),
+            _ => Err(()),
+        }
+    })
+    .ok()?;
     *KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some(k);
     Some(k)
 }
@@ -107,7 +110,8 @@ fn open(bytes: &[u8]) -> Option<Vec<u8>> {
 
 pub fn save(owner: &str, album: &OfflineAlbum) -> std::io::Result<()> {
     let json = serde_json::to_vec(album).unwrap_or_default();
-    let sealed = seal(&json).unwrap_or(json);
+    // (Without the key it isn't written: never a plain list in the place of a sealed one.)
+    let Some(sealed) = seal(&json) else { return Err(std::io::Error::other(crate::api::Said::t("This phone's keyring isn't answering, so this can't be saved now. Try again in a moment."))) };
     if kept::write(&kept::data(owner), &format!("offline/{}/album.json", folder(&album.id)), &sealed) {
         Ok(())
     } else {
@@ -125,6 +129,12 @@ fn read(dir: &std::path::Path) -> Option<OfflineAlbum> {
 /// Every offline album of this account (a sealed list that can't be opened is left alone and not listed).
 pub fn list(owner: &str) -> Vec<OfflineAlbum> {
     std::fs::read_dir(root(owner)).into_iter().flatten().flatten().filter_map(|e| read(&e.path())).collect()
+}
+
+/// There are albums here that can't be listed while the keyring keeps their key to itself.
+pub fn shut(owner: &str) -> bool {
+    let sealed = |d: PathBuf| std::fs::read(d.join("album.json")).is_ok_and(|b| b.starts_with(MARKER));
+    std::fs::read_dir(root(owner)).into_iter().flatten().flatten().any(|e| sealed(e.path())) && data_key().is_none()
 }
 
 /// Removes these photos' files from every offline album (they went into the locked folder).

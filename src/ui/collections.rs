@@ -1280,6 +1280,9 @@ pub fn offline(win: &Window, client: Client) {
     let (page, _) = list_page(win, crate::i18n::t("Available offline"));
     let group = adw::PreferencesGroup::builder().description(crate::i18n::t("Albums kept on this phone, viewable without a connection. Keep an album offline from its menu.")).build();
     page.add(&group);
+    if crate::data::offline::shut(&client.owner) {
+        win.toast(crate::i18n::t("This phone's keyring isn't answering, so these albums can't be opened now. They're still there. Try again in a moment."));
+    }
     for album in crate::data::offline::list(&client.owner) {
         let row = adw::ActionRow::builder().title(glib::markup_escape_text(&album.name)).subtitle(crate::i18n::f("{a0} items", &[("a0", &album.files.len() as &dyn std::fmt::Display)])).activatable(true).build();
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Remove from this phone")).css_classes(["flat"]).build();

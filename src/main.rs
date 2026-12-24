@@ -87,17 +87,6 @@ pub fn set_resident(on: bool) {
     drop(old);
 }
 
-/// How long a keyring (Secret Service) call may take before giving up, instead of hanging the
-/// window when the keyring is locked and its prompt never shows.
-pub const KEYRING_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// The keyring, opened and unlocked, or None after [KEYRING_WAIT].
-pub async fn keyring_open() -> Option<oo7::Keyring> {
-    let kr = tokio::time::timeout(KEYRING_WAIT, oo7::Keyring::new()).await.ok()?.ok()?;
-    let _ = tokio::time::timeout(KEYRING_WAIT, kr.unlock()).await;
-    Some(kr)
-}
-
 fn main() -> gtk::glib::ExitCode {
     tracing_subscriber::fmt()
         // Quiet by default: warnings and errors only (RUST_LOG=immichctrl=debug for more).

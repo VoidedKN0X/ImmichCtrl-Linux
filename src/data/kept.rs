@@ -107,6 +107,11 @@ pub fn forget(owner: &str) -> bool {
     for t in tiles.filter(|t| t.file_name().to_string_lossy().contains(MAP_TILES)) {
         gone(&t.path());
     }
+    // libshumate's own list of tiles goes too, unless there are tiles of other apps in it.
+    let maps = gtk::glib::user_cache_dir().join("shumate");
+    if std::fs::read_dir(&maps).is_ok_and(|mut d| !d.any(|e| e.is_ok_and(|e| e.path().is_dir()))) {
+        gone(&maps);
+    }
     forget_in(&cache_root(), &data_root(), owner)
 }
 

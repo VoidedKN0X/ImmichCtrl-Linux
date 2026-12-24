@@ -2,12 +2,15 @@
 //! The signed-in account, kept in the keyring (Secret Service), the Linux counterpart
 //! of the Android app's Keystore-encrypted login.
 
-use std::collections::HashMap;
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::api::{AuthType, Client};
+use crate::data::guard::Secret;
+
+/// The keyring items: every account, and the single one of the first versions.
+const LIST: &str = "accounts";
+const ONE: &str = "account";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Account {
@@ -52,41 +55,44 @@ impl Account {
     }
 }
 
-fn attributes() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", crate::app_id()), ("kind", "accounts")])
+/// The stored list was read, and isn't one: nobody in it can be signed in again, except by signing in.
+#[derive(Debug)]
+pub struct Unreadable;
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(crate::i18n::t("The saved sign-in can't be read any more. Sign in again."))
+    }
+}
+impl std::error::Error for Unreadable {}
+
+#[cfg(not(test))]
+async fn keyring(kind: &str, what: Secret) -> Result<Option<Vec<u8>>, ()> {
+    crate::data::guard::keyring(crate::app_id(), kind, what).await
 }
 
-fn legacy_attributes() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", crate::app_id()), ("kind", "account")])
-}
-
-async fn keyring() -> Result<oo7::Keyring> {
-    crate::keyring_open().await.ok_or_else(|| crate::api::Said::t("The keyring isn't available, so your sign-in can't be saved").into())
+/// One request to the keyring. No answer is an error, never "there is none".
+async fn ask(kind: &str, what: Secret) -> Result<Option<Vec<u8>>> {
+    keyring(kind, what).await.map_err(|_| crate::api::Said::t("This phone's keyring isn't answering, and it keeps your sign-in. Try again in a moment.").into())
 }
 
 /// Every signed-in account (several servers and accounts, as on Android).
 pub async fn all() -> Result<Vec<Account>> {
-    let kr = keyring().await?;
-    kr.unlock().await.ok();
-    if let Some(item) = kr.search_items(&attributes()).await?.first() {
+    if let Some(b) = ask(LIST, Secret::Get).await? {
         // (Unreadable isn't "nobody": what is kept of the accounts would be thrown away.)
-        return Ok(serde_json::from_slice(&item.secret().await?)?);
+        return serde_json::from_slice(&b).map_err(|_| Unreadable.into());
     }
     // The single account of earlier versions.
-    if let Some(item) = kr.search_items(&legacy_attributes()).await?.first() {
-        if let Ok(a) = serde_json::from_slice::<Account>(&item.secret().await?) {
-            let list = vec![a];
-            store(&kr, &list).await?;
-            let _ = kr.delete(&legacy_attributes()).await;
-            return Ok(list);
-        }
+    if let Some(a) = ask(ONE, Secret::Get).await?.and_then(|b| serde_json::from_slice::<Account>(&b).ok()) {
+        let list = vec![a];
+        store(&list).await?;
+        let _ = ask(ONE, Secret::Delete).await;
+        return Ok(list);
     }
     Ok(vec![])
 }
 
-async fn store(kr: &oo7::Keyring, list: &[Account]) -> Result<()> {
-    kr.create_item(crate::i18n::t("ImmichCtrl accounts"), &attributes(), serde_json::to_vec(list)?, true).await?;
-    Ok(())
+async fn store(list: &[Account]) -> Result<()> {
+    ask(LIST, Secret::Put { label: crate::i18n::t("ImmichCtrl accounts").into(), value: serde_json::to_vec(list)? }).await.map(|_| ())
 }
 
 fn active_path() -> std::path::PathBuf {
@@ -131,12 +137,13 @@ pub fn set_active(a: &Account) {
 
 /// Adds or updates an account and makes it the active one.
 pub async fn save(a: &Account) -> Result<()> {
-    let kr = keyring().await?;
-    kr.unlock().await.ok();
-    let mut list = all().await?;
+    let mut list = match all().await {
+        Err(e) if e.is::<Unreadable>() => vec![],
+        r => r?,
+    };
     list.retain(|x| x.key() != a.key());
     list.insert(0, a.clone());
-    store(&kr, &list).await?;
+    store(&list).await?;
     set_active(a);
     Ok(())
 }
@@ -170,17 +177,70 @@ pub async fn sign_out(a: &Account) -> Result<()> {
 
 /// Removes one account (sign out); the others stay.
 pub async fn remove(a: &Account) -> Result<()> {
-    let kr = keyring().await?;
-    kr.unlock().await.ok();
     let mut list = all().await?;
     list.retain(|x| x.key() != a.key());
     if list.is_empty() {
-        kr.delete(&attributes()).await?;
+        ask(LIST, Secret::Delete).await?;
         // (It holds the server and the user.)
         let _ = std::fs::remove_file(active_path());
     } else {
-        store(&kr, &list).await?;
+        store(&list).await?;
         set_active(&list[0]);
     }
     Ok(())
+}
+
+#[cfg(test)]
+use tests::keyring;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// The keyring of the tests: Err while silent.
+    static RING: std::sync::Mutex<(BTreeMap<String, Vec<u8>>, bool)> = std::sync::Mutex::new((BTreeMap::new(), false));
+    pub async fn keyring(kind: &str, what: Secret) -> Result<Option<Vec<u8>>, ()> {
+        let mut r = RING.lock().unwrap();
+        if r.1 {
+            return Err(());
+        }
+        match what {
+            Secret::Get => return Ok(r.0.get(kind).cloned()),
+            Secret::Put { value, .. } => drop(r.0.insert(kind.into(), value)),
+            Secret::PutNew { value, .. } => drop(r.0.entry(kind.into()).or_insert(value)),
+            Secret::Delete => drop(r.0.remove(kind)),
+        }
+        Ok(None)
+    }
+    fn who(n: &str) -> Account {
+        Account { server: format!("https://{n}.example.org/api"), auth: AuthType::ApiKey, secret: "k".into(), user_id: n.into(), name: n.into(), email: String::new(), connection: Default::default(), local_server: None, use_local: false }
+    }
+
+    #[tokio::test]
+    async fn a_silent_keyring_is_not_signed_out() {
+        let names = || async { all().await.map(|l| l.into_iter().map(|a| a.name).collect::<Vec<_>>()) };
+        // The single account of the first versions moves into the list.
+        RING.lock().unwrap().0.insert(ONE.into(), serde_json::to_vec(&who("alice")).unwrap());
+        assert_eq!(names().await.unwrap(), ["alice"]);
+        save(&who("bob")).await.unwrap();
+        assert_eq!(load().await.unwrap().unwrap().name, "bob");
+        let before = RING.lock().unwrap().0.clone();
+        let dir = crate::data::kept::data(&who("alice").mark());
+        std::fs::create_dir_all(dir.join("offline")).unwrap();
+        RING.lock().unwrap().1 = true;
+        // No answer: an error everywhere, and nothing is written, taken out or thrown away.
+        assert!(start().await.is_err() && all().await.is_err() && save(&who("carol")).await.is_err() && sign_out(&who("alice")).await.is_err());
+        RING.lock().unwrap().1 = false;
+        assert!(RING.lock().unwrap().0 == before && dir.exists());
+        assert_eq!(names().await.unwrap(), ["bob", "alice"]);
+        // Something that isn't a list: said, nothing thrown away, and signing in again works.
+        RING.lock().unwrap().0.insert(LIST.into(), b"rubbish".to_vec());
+        assert!(start().await.is_err_and(|e| e.is::<Unreadable>()) && dir.exists());
+        save(&who("alice")).await.unwrap();
+        assert_eq!(names().await.unwrap(), ["alice"]);
+        remove(&who("alice")).await.unwrap();
+        assert!(load().await.unwrap().is_none() && !RING.lock().unwrap().0.contains_key(LIST) && !active_path().exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
