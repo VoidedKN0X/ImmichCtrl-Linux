@@ -86,6 +86,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.17" date="2026-12-24">
+      <description>
+        <p>Signing out now really removes everything of that account from the phone (month lists, thumbnails, previews, offline albums), and every account keeps its own things apart, also what older versions left behind. When the phone keyring does not answer, ImmichCtrl says so and goes on by itself, instead of calling your PIN wrong or showing the sign-in page. The wait after wrong PINs counts down correctly after a restart. The small map in a photo's details has its own switch in Settings.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.17</url>
+    </release>
     <release version="1.0.16" date="2026-12-24">
       <description>
         <p>Much more of what the Android app can do. Select photos to share, save, tag, stack, archive (and take back) or put them in the locked folder; edit description and stars; resolve duplicates; leave albums, change roles and the cover; add or stop partners; free up space for photos your server really has; and pull down to refresh.</p>
