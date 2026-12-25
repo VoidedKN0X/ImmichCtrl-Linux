@@ -49,6 +49,7 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
             } else {
                 if r == "ok" {
                     w2.toast(crate::i18n::t("The PINs didn't match. Start again."));
+                    crate::haptic::haptic(crate::app_id(), crate::haptic::FIRM);
                 }
                 done(false);
             }
@@ -262,6 +263,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                         choose_pin(&w2, |_| {});
                     }
                     _ => {
+                        crate::haptic::haptic(crate::app_id(), crate::haptic::FIRM);
                         if r == lock::PinResult::NoKeyring {
                             say(crate::i18n::t("This phone's keyring didn't answer, so the PIN couldn't be checked. Try again."));
                         } else if r == lock::PinResult::KeyGone {

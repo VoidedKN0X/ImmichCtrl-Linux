@@ -201,6 +201,7 @@ mod tests {
 
     #[tokio::test]
     async fn old_albums_find_their_account() {
+        let _turn = kept::TURN.lock().await;
         // (Next to where they go: they are moved, not copied.)
         let d = old_root().with_file_name(format!("offline-test-{}", std::process::id()));
         for a in ["mine", "theirs", "unknown"] {

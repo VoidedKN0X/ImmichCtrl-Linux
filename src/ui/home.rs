@@ -30,7 +30,7 @@ fn tab_bar(stack: &adw::ViewStack, tabs: &[(&'static str, &'static str, &'static
         let (st, n) = (stack.clone(), *name);
         b.connect_clicked(move |_| {
             if st.visible_child_name().as_deref() != Some(n) {
-                util::haptic("button-pressed");
+                util::haptic(crate::haptic::TOUCH);
             } else if let Some(page) = st.visible_child() {
                 // The tab you are on: back to the top of its list.
                 to_top(&page);

@@ -96,8 +96,9 @@ impl Record for State {
 /// lock.json (lockstate.rs).
 static FILE: LazyLock<LockFile<State>> = LazyLock::new(|| {
     let config = gtk::glib::user_config_dir().join("immichctrl");
-    // Every version made one of these as soon as somebody used it.
-    let used = config.join("settings.json").symlink_metadata().is_ok() || config.join("active-account").exists() || gtk::glib::user_data_dir().join("immichctrl/accounts").exists();
+    // Data from before: anything else in the app's own folders.
+    let others = |d: std::fs::ReadDir| d.flatten().any(|e| !e.file_name().to_string_lossy().starts_with("lock.json"));
+    let used = [&config, &gtk::glib::user_data_dir().join("immichctrl")].iter().any(|d| std::fs::read_dir(d).is_ok_and(others));
     LockFile::new(config.join("lock.json"), Some(crate::data::prefs::old_lock), used, elapsed, boot_id)
 });
 /// The right PIN opened, but that couldn't be saved.

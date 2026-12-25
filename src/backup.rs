@@ -594,7 +594,7 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
         .text("fileModifiedAt", when)
         .text("isFavorite", "false")
         .part("assetData", part);
-    let resp = client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form).send().await?;
+    let resp = Client::change(client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form)).await?;
     if !resp.status().is_success() {
         let status = resp.status();
         return Err(crate::api::ApiError { status, message: status.canonical_reason().unwrap_or("error").into() }.into());

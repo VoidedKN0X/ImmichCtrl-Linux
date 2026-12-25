@@ -422,7 +422,7 @@ impl Client {
     pub async fn set_profile_image(&self, bytes: Vec<u8>, name: &str) -> Result<()> {
         let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());
         let form = reqwest::multipart::Form::new().part("file", part);
-        let resp = self.request(Method::POST, "/users/profile-image").multipart(form).send().await?;
+        let resp = Self::change(self.request(Method::POST, "/users/profile-image").multipart(form)).await?;
         Self::check(resp).await?;
         Ok(())
     }

@@ -20,6 +20,7 @@ mod crash;
 mod plain;
 mod api;
 mod backup;
+mod haptic;
 mod i18n;
 mod intact;
 mod data;

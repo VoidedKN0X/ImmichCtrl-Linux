@@ -99,27 +99,9 @@ pub fn toolbar_page(title: &str, header: &adw::HeaderBar, child: &impl IsA<gtk::
     adw::NavigationPage::builder().title(title).child(&tv).build()
 }
 
-thread_local! {
-    static FEEDBACK: std::cell::RefCell<Option<gtk::gio::DBusProxy>> = const { std::cell::RefCell::new(None) };
-}
-
 /// A light haptic tick through feedbackd (the system switches' and tab bar's tick on Android).
 pub fn haptic(event: &'static str) {
-    let send = move |p: &gtk::gio::DBusProxy| {
-        let hints = glib::VariantDict::new(None).end();
-        p.call("TriggerFeedback", Some(&(crate::app_id(), event, hints, -1i32).to_variant()), gtk::gio::DBusCallFlags::NONE, 1000, gtk::gio::Cancellable::NONE, |_| {});
-    };
-    match FEEDBACK.with(|f| f.borrow().clone()) {
-        Some(p) => send(&p),
-        None => {
-            gtk::gio::DBusProxy::for_bus(gtk::gio::BusType::Session, gtk::gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES | gtk::gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS, None, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback", gtk::gio::Cancellable::NONE, move |r| {
-                if let Ok(p) = r {
-                    send(&p);
-                    FEEDBACK.with(|f| f.replace(Some(p)));
-                }
-            });
-        }
-    }
+    crate::haptic::haptic(crate::app_id(), event);
 }
 
 unsafe extern "C" fn switch_tick(_hint: *mut glib::gobject_ffi::GSignalInvocationHint, n: u32, params: *const glib::gobject_ffi::GValue, _data: glib::ffi::gpointer) -> glib::ffi::gboolean {
@@ -128,7 +110,7 @@ unsafe extern "C" fn switch_tick(_hint: *mut glib::gobject_ffi::GSignalInvocatio
     if let (Some(Ok(sw)), Some(Ok(on))) = (vals.first().map(|v| v.get::<gtk::Switch>()), vals.get(1).map(|v| v.get::<bool>())) {
         // Only what the user flips: a switch on screen (not rows being built).
         if sw.is_mapped() {
-            haptic(if on { "button-pressed" } else { "button-released" });
+            haptic(if on { crate::haptic::ON } else { crate::haptic::OFF });
         }
     }
     glib::ffi::GTRUE

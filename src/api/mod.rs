@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Immich REST API, as the Android app uses it (data/api/ImmichClient.kt, Endpoints.kt).
 
+pub mod sent_on;
 pub mod calls;
 #[cfg(test)]
 pub mod fake;
@@ -31,7 +32,8 @@ pub struct Connection {
 }
 
 impl Connection {
-    fn http(&self) -> Result<reqwest::Client> {
+    /// The client for what is read, or the one for changes ([sent_on]).
+    fn http(&self, changes: bool) -> Result<reqwest::Client> {
         let mut headers = reqwest::header::HeaderMap::new();
         for (k, v) in &self.headers {
             if k.trim().is_empty() {
@@ -45,12 +47,18 @@ impl Connection {
         let mut b = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .default_headers(headers)
-            .redirect(reqwest::redirect::Policy::custom(|a| {
+            .redirect(reqwest::redirect::Policy::custom(move |a| {
                 // A redirect is only followed on the same server (scheme, host and port): an answer that
                 // points elsewhere never takes the sign-in along (keys sent as headers are not removed by
                 // the HTTP library the way a password is).
                 let same = a.previous().last().is_some_and(|p| p.origin() == a.url().origin());
-                if same && a.previous().len() <= 5 { a.follow() } else { a.stop() }
+                if !same || a.previous().len() > 5 {
+                    return a.stop();
+                }
+                match sent_on::refuse(&a).filter(|_| changes) {
+                    Some(e) => a.error(e),
+                    None => a.follow(),
+                }
             }))
             .connect_timeout(std::time::Duration::from_secs(15));
         if let Some(pem) = &self.client_cert_pem {
@@ -82,6 +90,7 @@ pub struct Client {
     pub base: String,
     auth: Option<(AuthType, String)>,
     http: reqwest::Client,
+    changes: reqwest::Client,
     /// Whose sign-in this is (kept::mark): what is kept on the phone goes into that account's folder.
     /// Empty before signing in; nothing is kept then.
     pub owner: std::sync::Arc<str>,
@@ -125,11 +134,11 @@ impl Client {
     }
 
     pub fn with_connection(base: &str, auth: Option<(AuthType, String)>, conn: &Connection) -> Result<Self> {
-        Ok(Self { base: base.trim_end_matches('/').to_string(), auth, http: conn.http()?, owner: "".into() })
+        Ok(Self { base: base.trim_end_matches('/').to_string(), auth, http: conn.http(false)?, changes: conn.http(true)?, owner: "".into() })
     }
 
     pub fn with_auth(&self, auth: (AuthType, String)) -> Self {
-        Self { base: self.base.clone(), auth: Some(auth), http: self.http.clone(), owner: self.owner.clone() }
+        Self { base: self.base.clone(), auth: Some(auth), http: self.http.clone(), changes: self.changes.clone(), owner: self.owner.clone() }
     }
 
     /// Signed in with an API key instead of a password.
@@ -142,7 +151,8 @@ impl Client {
     }
 
     pub fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
-        let mut r = self.http.request(method, self.url(path));
+        let http = if method == Method::GET { &self.http } else { &self.changes };
+        let mut r = http.request(method, self.url(path));
         if let Some((kind, secret)) = &self.auth {
             r = match kind {
                 AuthType::ApiKey => r.header("x-api-key", secret),
@@ -150,6 +160,14 @@ impl Client {
             };
         }
         r
+    }
+
+    /// Sends a change. One that would have gone on as a GET says so.
+    pub async fn change(r: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        r.send().await.map_err(|e| match sent_on::message(&e) {
+            Some(said) => Said(said).into(),
+            None => e.into(),
+        })
     }
 
     async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
@@ -175,7 +193,7 @@ impl Client {
     }
 
     pub async fn send<T: DeserializeOwned>(&self, method: Method, path: &str, body: &Value) -> Result<T> {
-        let resp = self.request(method, path).json(body).timeout(ANSWER).send().await.with_context(|| format!("{path}"))?;
+        let resp = Self::change(self.request(method, path).json(body).timeout(ANSWER)).await.with_context(|| format!("{path}"))?;
         Ok(Self::check(resp).await?.json().await?)
     }
 
@@ -184,7 +202,7 @@ impl Client {
         if let Some(b) = body {
             r = r.json(b);
         }
-        Self::check(r.send().await.with_context(|| path.to_string())?).await?;
+        Self::check(Self::change(r).await.with_context(|| path.to_string())?).await?;
         Ok(())
     }
 
@@ -252,7 +270,7 @@ pub async fn discover(input: &str, conn: &Connection) -> Result<String> {
 }
 
 async fn discover_at(s: &str, conn: &Connection) -> Result<String> {
-    let http = conn.http()?;
+    let http = conn.http(false)?;
     let origin = s.trim_end_matches("/api").to_string();
     // .well-known/immich may point at the API somewhere else.
     if let Ok(r) = http.get(format!("{origin}/.well-known/immich")).send().await {
@@ -330,5 +348,43 @@ mod transfer_tests {
         let f = serve(|_, p, _| Answer::Json(if p.ends_with("/duplicates/resolve") { 404 } else { 500 }, "{}".into()));
         assert!(f.client.resolve_duplicates(&[("d".into(), vec!["k".into()], vec!["b".into()])]).await.is_err());
         assert_eq!(f.asked.lock().unwrap().len(), 2, "nothing more after the refusal");
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+
+    async fn send(base: &str, m: Method) -> std::result::Result<(), String> {
+        Client::new(base, None).unwrap().send_unit(m, "/old", None).await.map_err(|e| format!("{e:#}"))
+    }
+
+    #[tokio::test]
+    async fn a_change_that_would_go_on_as_a_get_isnt_done() {
+        use reqwest::Method;
+        for status in [301, 302, 303] {
+            for m in [Method::DELETE, Method::POST, Method::PUT, Method::PATCH] {
+                let (base, seen) = sent_on::server(status, "/new", "{}");
+                let e = send(&base, m.clone()).await.unwrap_err();
+                assert!(e.contains("(127.0.0.1), so it wasn't carried out"), "{status} {m}: {e}");
+                // Sent once, and nothing went on.
+                let seen = seen.lock().unwrap();
+                assert!(seen.len() == 1 && seen[0].ends_with("/old"), "{seen:?}");
+            }
+        }
+        // With 307 and 308 the change itself goes on, and what is only read may always go on.
+        for (status, m) in [(307, Method::DELETE), (308, Method::POST), (302, Method::GET)] {
+            let (base, seen) = sent_on::server(status, "/new", "{}");
+            send(&base, m.clone()).await.unwrap();
+            let seen = seen.lock().unwrap();
+            assert!(seen.len() == 2 && seen[1] == format!("{m} /new"), "{seen:?}");
+        }
+        // To another server never, whatever the status.
+        for status in [301, 302, 303, 307, 308] {
+            let (other, there) = sent_on::server(200, "", "{}");
+            let (base, seen) = sent_on::server(status, &format!("{other}/new"), "{}");
+            assert!(send(&base, Method::POST).await.is_err());
+            assert!(seen.lock().unwrap().len() == 1 && there.lock().unwrap().is_empty());
+        }
     }
 }

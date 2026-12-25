@@ -1012,6 +1012,7 @@ impl Inner {
             let press = gtk::GestureLongPress::new();
             let (this, asset, overlay2) = (self.clone(), asset.clone(), overlay.clone());
             press.connect_pressed(move |g, _, _| {
+                crate::haptic::haptic(crate::app_id(), crate::haptic::FIRM);
                 // The finger going up is part of this, not a tap that takes it off again.
                 g.set_state(gtk::EventSequenceState::Claimed);
                 if !this.selecting.replace(true) {

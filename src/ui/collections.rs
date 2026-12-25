@@ -186,6 +186,7 @@ pub fn people(win: &Window, client: Client) {
                     let press = gtk::GestureLongPress::new();
                     let toggle = toggle.clone();
                     press.connect_pressed(move |g, _, _| {
+                        crate::haptic::haptic(crate::app_id(), crate::haptic::FIRM);
                         g.set_state(gtk::EventSequenceState::Claimed);
                         toggle();
                     });

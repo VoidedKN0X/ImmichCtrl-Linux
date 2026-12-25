@@ -109,6 +109,14 @@ pub fn finish() {
     }
 }
 
+/// The settings stay until the lock is gone, so before that: can they go at all? False: they couldn't.
+fn can_go(file: &Path) -> bool {
+    match std::fs::read(file) {
+        Ok(b) => crate::intact::write(file, &b).is_ok(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Deletes what is in [dir] except [keep]. True when nothing else is left.
 fn empty(dir: &Path, keep: &[&str]) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else { return !dir.exists() };
@@ -152,6 +160,7 @@ fn erase() -> bool {
     // Passwords are in the keyring itself, so the lock stays when it doesn't answer.
     let mut ok = crate::rt::rt().block_on(forget_items());
     ok &= empty(&gtk::glib::user_config_dir().join("immichctrl"), &["settings.json", "lock.json", "lock.json.copy", "lock.json.tries", "lock.json.writer"]);
+    ok &= can_go(&gtk::glib::user_config_dir().join("immichctrl").join("settings.json"));
     ok &= empty(&gtk::glib::user_data_dir().join("immichctrl"), &["lock.json", MARKER]);
     ok &= empty(&gtk::glib::user_cache_dir().join("immichctrl"), &[]);
     ok

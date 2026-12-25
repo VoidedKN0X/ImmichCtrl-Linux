@@ -71,7 +71,7 @@ pub fn confetti(win: &Window, text: &str) {
     layer.add_overlay(&bubble);
     let over = win.overlay().clone();
     over.add_overlay(&layer);
-    crate::ui::util::haptic("button-pressed");
+    crate::ui::util::haptic(crate::haptic::FIRM);
     glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
         let t = (glib::monotonic_time() - start) as f64 / 1e6;
         if t > 2.8 {
