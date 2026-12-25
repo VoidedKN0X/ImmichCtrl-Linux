@@ -1,6 +1,6 @@
 [package]
 name = "immichctrl"
-version = "1.0.20"
+version = "1.0.21"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "ImmichCtrl for Linux phones: your Immich photo library and backup (GTK4/libadwaita)"
