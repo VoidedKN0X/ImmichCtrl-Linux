@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.19 (2026-12-25)
+
+If the server answers a change or an upload by sending the app to another page, it no longer counts as done: you get a message that says so. The phone gives a short vibration on tabs, on a wrong PIN and when you hold a photo, as in the Android app.
+
 ## v1.0.18 (2026-12-25)
 
 The app lock now covers the whole window, also open menus and dialogs. A video used to keep playing (picture and sound) behind the lock and behind another app: it now pauses and goes on when you're back; nothing of it was saved or shown to anyone. A settings, lock or backup file that is there but damaged is no longer taken for empty: ImmichCtrl keeps the damaged file, tells you once, and the app lock stays on with your own PIN. With a damaged backup list, "Free up space" doesn't remove anything until you tap "Check everything again" in Backup. Turning the lock off now needs an answer from the phone's keyring; without one the lock stays on and ImmichCtrl says why. "Change app PIN" only shows while the lock is on. Long menu entries no longer run out of the screen.
