@@ -14,6 +14,9 @@ use std::sync::RwLock;
 static GATE: RwLock<()> = RwLock::new(());
 /// Bytes of pictures written since the cache was last measured (it is with the first one after a start).
 static WRITTEN: AtomicU64 = AtomicU64::new(STEP);
+/// Tests that use the accounts' folders take turns: a sweep takes those of the others.
+#[cfg(test)]
+pub static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const STEP: u64 = 32 << 20;
 
 /// What earlier versions kept in the cache, of all accounts together.
@@ -82,6 +85,13 @@ pub fn write(root: &Path, name: &str, bytes: &[u8]) -> bool {
         let _ = std::fs::remove_file(&tmp);
     }
     done
+}
+
+/// [write] for what can't be fetched again: on the disk before it counts, private, and never over a file
+/// that couldn't be read (intact.rs).
+pub fn write_checked(root: &Path, name: &str, bytes: &[u8]) -> bool {
+    let _in = GATE.read().unwrap_or_else(|e| e.into_inner());
+    root.is_dir() && crate::intact::write(&root.join(name), bytes).is_ok()
 }
 
 /// Makes `root/name` for files that come in one by one, if the account is still there.

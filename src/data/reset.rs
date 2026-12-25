@@ -97,8 +97,9 @@ pub fn finish() {
         FAILED.store(true, Ordering::SeqCst);
         return;
     }
-    // (The settings say whether there is a lock, so they go with it.)
     let _ = std::fs::remove_file(gtk::glib::user_config_dir().join("immichctrl").join("settings.json"));
+    lock::forget();
+    crate::intact::forget(&gtk::glib::user_config_dir().join("immichctrl"));
     test_kill("unlocked");
     let _ = std::fs::remove_file(&marker);
     sync_dir(&dir());
@@ -150,7 +151,7 @@ fn erase() -> bool {
     crate::data::openwith::apply(false);
     // Passwords are in the keyring itself, so the lock stays when it doesn't answer.
     let mut ok = crate::rt::rt().block_on(forget_items());
-    ok &= empty(&gtk::glib::user_config_dir().join("immichctrl"), &["settings.json"]);
+    ok &= empty(&gtk::glib::user_config_dir().join("immichctrl"), &["settings.json", "lock.json", "lock.json.copy", "lock.json.tries", "lock.json.writer"]);
     ok &= empty(&gtk::glib::user_data_dir().join("immichctrl"), &["lock.json", MARKER]);
     ok &= empty(&gtk::glib::user_cache_dir().join("immichctrl"), &[]);
     ok

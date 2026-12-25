@@ -11,6 +11,15 @@ use crate::data::guard::Secret;
 /// The keyring items: every account, and the single one of the first versions.
 const LIST: &str = "accounts";
 const ONE: &str = "account";
+/// A list that couldn't be read (completely), kept as it was. While it is there, nothing on the phone is
+/// thrown away as "of somebody who isn't signed in".
+const ASIDE: &str = "accounts-unreadable";
+/// Something of the saved sign-ins couldn't be read: the window says so.
+static NOTICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn take_notice() -> bool {
+    NOTICE.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Account {
@@ -79,16 +88,36 @@ async fn ask(kind: &str, what: Secret) -> Result<Option<Vec<u8>>> {
 pub async fn all() -> Result<Vec<Account>> {
     if let Some(b) = ask(LIST, Secret::Get).await? {
         // (Unreadable isn't "nobody": what is kept of the accounts would be thrown away.)
-        return serde_json::from_slice(&b).map_err(|_| Unreadable.into());
+        if let Ok(list) = serde_json::from_slice(&b) {
+            return Ok(list);
+        }
+        // One account that can't be read costs only itself.
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&b).unwrap_or_default();
+        let list: Vec<Account> = rows.into_iter().filter_map(|r| serde_json::from_value(r).ok()).collect();
+        if list.is_empty() {
+            return Err(Unreadable.into());
+        }
+        set_aside(b).await?;
+        store(&list).await?;
+        return Ok(list);
     }
     // The single account of earlier versions.
-    if let Some(a) = ask(ONE, Secret::Get).await?.and_then(|b| serde_json::from_slice::<Account>(&b).ok()) {
-        let list = vec![a];
+    if let Some(b) = ask(ONE, Secret::Get).await? {
+        let list = vec![serde_json::from_slice::<Account>(&b).map_err(|_| Unreadable)?];
         store(&list).await?;
         let _ = ask(ONE, Secret::Delete).await;
         return Ok(list);
     }
     Ok(vec![])
+}
+
+/// Keeps what couldn't be read (the first one, when it happens again) before anything replaces it.
+async fn set_aside(content: Vec<u8>) -> Result<()> {
+    if ask(ASIDE, Secret::Get).await?.is_none() {
+        ask(ASIDE, Secret::Put { label: "ImmichCtrl accounts (unreadable)".into(), value: content }).await?;
+    }
+    NOTICE.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
 }
 
 async fn store(list: &[Account]) -> Result<()> {
@@ -110,8 +139,10 @@ pub async fn load() -> Result<Option<Account>> {
 /// what earlier versions kept without saying whose it was finds its account.
 pub async fn start() -> Result<Option<Account>> {
     let list = all().await?;
-    let owners: Vec<String> = list.iter().map(Account::mark).collect();
-    tokio::task::spawn_blocking(move || crate::data::kept::sweep(&owners)).await?;
+    if ask(ASIDE, Secret::Get).await?.is_none() {
+        let owners: Vec<String> = list.iter().map(Account::mark).collect();
+        tokio::task::spawn_blocking(move || crate::data::kept::sweep(&owners)).await?;
+    }
     tokio::spawn(adopt_offline(list));
     load().await
 }
@@ -128,22 +159,28 @@ async fn adopt_offline(list: Vec<Account>) {
 }
 
 pub fn set_active(a: &Account) {
-    let p = active_path();
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(p, a.key());
+    let _ = crate::intact::write(&active_path(), a.key().as_bytes());
 }
 
 /// Adds or updates an account and makes it the active one.
 pub async fn save(a: &Account) -> Result<()> {
     let mut list = match all().await {
-        Err(e) if e.is::<Unreadable>() => vec![],
+        Err(e) if e.is::<Unreadable>() => {
+            for kind in [LIST, ONE] {
+                if let Some(b) = ask(kind, Secret::Get).await? {
+                    set_aside(b).await?;
+                    break;
+                }
+            }
+            vec![]
+        }
         r => r?,
     };
     list.retain(|x| x.key() != a.key());
     list.insert(0, a.clone());
     store(&list).await?;
+    // (Of the first versions: in the list now, or kept aside.)
+    let _ = ask(ONE, Secret::Delete).await;
     set_active(a);
     Ok(())
 }
@@ -181,6 +218,7 @@ pub async fn remove(a: &Account) -> Result<()> {
     list.retain(|x| x.key() != a.key());
     if list.is_empty() {
         ask(LIST, Secret::Delete).await?;
+        ask(ASIDE, Secret::Delete).await?;
         // (It holds the server and the user.)
         let _ = std::fs::remove_file(active_path());
     } else {
@@ -219,6 +257,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_silent_keyring_is_not_signed_out() {
+        let _turn = crate::data::kept::TURN.lock().await;
         let names = || async { all().await.map(|l| l.into_iter().map(|a| a.name).collect::<Vec<_>>()) };
         // The single account of the first versions moves into the list.
         RING.lock().unwrap().0.insert(ONE.into(), serde_json::to_vec(&who("alice")).unwrap());
@@ -239,8 +278,28 @@ mod tests {
         assert!(start().await.is_err_and(|e| e.is::<Unreadable>()) && dir.exists());
         save(&who("alice")).await.unwrap();
         assert_eq!(names().await.unwrap(), ["alice"]);
+        // What it was is kept, and while it is, nobody's data goes.
+        assert!(take_notice() && !take_notice() && RING.lock().unwrap().0[ASIDE] == b"rubbish");
+        let other = crate::data::kept::data(&who("dave").mark());
+        std::fs::create_dir_all(&other).unwrap();
+        start().await.unwrap();
+        assert!(other.exists());
+        // One bad account costs only itself.
+        let mut two = serde_json::to_value([who("alice"), who("bob")]).unwrap();
+        two[1]["auth"] = 7.into();
+        RING.lock().unwrap().0.insert(LIST.into(), serde_json::to_vec(&two).unwrap());
+        assert_eq!(names().await.unwrap(), ["alice"]);
+        assert!(take_notice());
+        // The single one of the first versions, unreadable: not "nobody".
+        let list = RING.lock().unwrap().0.remove(LIST).unwrap();
+        RING.lock().unwrap().0.insert(ONE.into(), b"rubbish".to_vec());
+        assert!(start().await.is_err_and(|e| e.is::<Unreadable>()) && other.exists());
+        RING.lock().unwrap().0.remove(ONE);
+        RING.lock().unwrap().0.insert(LIST.into(), list);
         remove(&who("alice")).await.unwrap();
-        assert!(load().await.unwrap().is_none() && !RING.lock().unwrap().0.contains_key(LIST) && !active_path().exists());
+        assert!(load().await.unwrap().is_none() && !RING.lock().unwrap().0.contains_key(LIST) && !RING.lock().unwrap().0.contains_key(ASIDE) && !active_path().exists());
+        start().await.unwrap();
+        assert!(!other.exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

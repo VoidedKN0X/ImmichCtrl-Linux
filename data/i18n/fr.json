@@ -926,5 +926,16 @@
 "{uploaded} photos and videos backed up to Immich": "{uploaded} photos et vidéos sauvegardées sur Immich",
 "· Flipped": "· Retourné",
 "· Mirrored ": "· En miroir ",
-"＋ New album": "＋ Nouvel album"
+"＋ New album": "＋ Nouvel album",
+"The list of what this phone backed up couldn't be read completely, so nothing is removed from this phone. Tap \"Check everything again\" in Backup first.": "La liste de ce que ce téléphone a sauvegardé n'a pas pu être lue entièrement, donc rien n'est supprimé de ce téléphone. Touchez d'abord « Tout revérifier » dans Sauvegarde.",
+"Saved sign-ins: an account may be missing. Sign in to it again.": "Connexions enregistrées : un compte peut manquer. Reconnectez-vous à celui-ci.",
+"The list of what this phone backed up: photos that are missing in it are compared with the server again, not uploaded twice. \"Free up space\" waits until you tap \"Check everything again\" in Backup.": "La liste de ce que ce téléphone a sauvegardé : les photos qui y manquent sont de nouveau comparées avec le serveur, pas envoyées deux fois. « Libérer de l'espace » attend que vous touchiez « Tout revérifier » dans Sauvegarde.",
+"Settings: some are back to what they were at the start. Check them, also whether backup is on.": "Réglages : certains sont revenus à leur valeur de départ. Vérifiez-les, et aussi que la sauvegarde est activée.",
+"Something saved couldn't be read": "Quelque chose d'enregistré n'a pas pu être lu",
+"What couldn't be read was not deleted.": "Ce qui n'a pas pu être lu n'a pas été supprimé.",
+"OK": "OK",
+"Waiting for the keyring": "En attente du trousseau",
+"It isn't clear whether the app lock is on, because its file couldn't be read. This phone's keyring knows, and ImmichCtrl goes on by itself as soon as it answers.": "Impossible de savoir si le verrouillage de l'appli est activé, car son fichier n'a pas pu être lu. Le trousseau de ce téléphone le sait, et ImmichCtrl continue tout seul dès qu'il répond.",
+"Unlocked, but this couldn't be saved. Is this phone's storage full?": "Déverrouillé, mais cela n'a pas pu être enregistré. Le stockage de ce téléphone est-il plein ?",
+"App lock: what it saved was damaged, so the lock is off now. Set a PIN again.": "Verrouillage de l'appli : ses données étaient abîmées, le verrouillage est donc désactivé. Choisissez de nouveau un code PIN."
 }

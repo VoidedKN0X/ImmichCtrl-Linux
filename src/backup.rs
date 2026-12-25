@@ -45,19 +45,32 @@ struct Db {
 const DB: &str = "backup.json";
 
 fn load_db(owner: &str) -> Db {
-    std::fs::read(kept::data(owner).join(DB)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let path = kept::data(owner).join(DB);
+    let (mut db, state) = crate::intact::load_checked::<Db>(&path);
+    // Rows are missing: the server is asked about the others too before they count for a backup.
+    db.unsure |= state.suspect();
+    db
+}
+
+/// Why "Free up space" waits then.
+pub const LIST_LOST: &str = "The list of what this phone backed up couldn't be read completely, so nothing is removed from this phone. Tap \"Check everything again\" in Backup first.";
+
+/// Whether everything that was noted as backed up is known. False after the list couldn't be read: then
+/// nothing is offered to be removed from the phone, until "Check everything again".
+pub fn list_complete(owner: &str) -> bool {
+    // (Read first: that is what finds the damage.)
+    load_db(owner);
+    crate::intact::complete(&kept::data(owner).join(DB))
 }
 
 /// One change at a time, on what is on disk now: a backup run, an upload you picked and a photo saved
 /// to the phone can all note something at once. Written whole or not at all.
-fn change_db(owner: &str, f: impl FnOnce(&mut Db)) {
+fn change_db(owner: &str, f: impl FnOnce(&mut Db)) -> bool {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut db = load_db(owner);
     f(&mut db);
-    if let Ok(j) = serde_json::to_vec(&db) {
-        kept::write(&kept::data(owner), DB, &j);
-    }
+    serde_json::to_vec(&db).is_ok_and(|j| kept::write_checked(&kept::data(owner), DB, &j))
 }
 
 /// The list of earlier versions, which didn't say whose it was, goes to the account in use. Its server is
@@ -66,10 +79,13 @@ pub fn adopt_old(owner: &str) {
     let old = glib::user_data_dir().join("immichctrl").join(DB);
     let Ok(b) = std::fs::read(&old) else { return };
     if !kept::data(owner).join(DB).exists() {
-        let mut db: Db = serde_json::from_slice(&b).unwrap_or_default();
+        let (mut db, state) = crate::intact::parse::<Db>(&old, &b);
+        if state == crate::intact::State::Untouchable {
+            return;
+        }
         db.unsure = true;
         let Ok(j) = serde_json::to_vec(&db) else { return };
-        if !kept::write(&kept::data(owner), DB, &j) {
+        if !kept::write_checked(&kept::data(owner), DB, &j) {
             return;
         }
     }
@@ -426,7 +442,10 @@ pub async fn reorganise(client: &Client) -> Result<()> {
 /// "Check everything again": forgets what was backed up from this phone. The next backup compares every
 /// photo with the server by its content, so nothing is uploaded twice.
 pub fn forget_all(owner: &str) {
-    change_db(owner, |db| *db = Db::default());
+    if change_db(owner, |db| *db = Db::default()) {
+        // (The next backup compares every photo, so what couldn't be read isn't missed any more.)
+        crate::intact::forget(&kept::data(owner));
+    }
 }
 
 /// What "Free up space" leaves on the phone.
@@ -463,6 +482,10 @@ fn folder_of(p: &Path) -> String {
 /// What could go from this phone with these choices: backed up from here, unchanged since, and on the
 /// server outside its trash (asked now). [remove_copies] reads and asks again when it really happens.
 pub async fn plan_free_up(client: &Client, opt: FreeUp, now: i64, progress: impl Fn(usize, usize)) -> Result<Plan> {
+    let owner = client.owner.clone();
+    if !tokio::task::spawn_blocking(move || list_complete(&owner)).await? {
+        return Err(crate::api::Said::t(LIST_LOST).into());
+    }
     fill_ids(client).await?;
     let db = read_db(client).await?;
     plan_from(client, &db, opt, now, progress).await
@@ -815,6 +838,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_old_list_is_checked_with_the_account_it_goes_to() {
+        let _turn = crate::data::kept::TURN.lock().await;
         use crate::api::fake::{serve, Answer};
         let owner = kept::mark("backup-test");
         kept::open(&owner);
@@ -840,6 +864,42 @@ mod tests {
         kept::forget(&owner);
         note(&owner, Path::new("/p/late.jpg"), 1, 1, "s3", "x");
         assert!(backed_up_paths(&owner).is_empty() && !kept::data(&owner).exists());
+    }
+
+    #[tokio::test]
+    async fn a_damaged_list_frees_nothing_and_is_asked_about_again() {
+        let _turn = crate::data::kept::TURN.lock().await;
+        use crate::api::fake::{serve, Answer};
+        let owner = kept::mark("damaged-test");
+        kept::open(&owner);
+        let file = kept::data(&owner).join(DB);
+        let mut c = serve(|_, _, _| Answer::Json(200, r#"{"results":[]}"#.into())).client;
+        c.owner = owner.as_str().into();
+        let row = r#""/p/a.jpg":{"size":1,"mtime":1,"checksum":"s1","id":"i1"}"#;
+        // Cut off, empty, not JSON, one bad row.
+        for (text, rows) in [(format!("{{\"files\":{{{row},\"/p/b"), 0), (String::new(), 0), ("\0\0".into(), 0), (format!("{{\"files\":{{{row},\"/p/b.jpg\":{{\"size\":\"x\"}}}}}}"), 1)] {
+            std::fs::write(&file, &text).unwrap();
+            let db = load_db(&owner);
+            assert!(db.unsure && db.files.len() == rows && !list_complete(&owner), "{text}");
+            assert!(crate::intact::take_notice(&kept::data(&owner)));
+            // Nothing is offered, before and after a new row was noted.
+            let e = plan_free_up(&c, FreeUp::default(), 1 << 40, |_, _| {}).await.unwrap_err();
+            assert_eq!(e.to_string(), crate::i18n::t(LIST_LOST));
+            note(&owner, Path::new("/p/new.jpg"), 1, 1, "s9", "i9");
+            assert!(load_db(&owner).unsure && load_db(&owner).files.len() == rows + 1);
+            assert!(plan_free_up(&c, FreeUp::default(), 1 << 40, |_, _| {}).await.is_err());
+            // "Check everything again": from then on the list is whole.
+            forget_all(&owner);
+            assert!(list_complete(&owner) && !load_db(&owner).unsure);
+            assert!(plan_free_up(&c, FreeUp::default(), 1 << 40, |_, _| {}).await.unwrap().files.is_empty());
+        }
+        // One that can't be opened is left as it is.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(!list_complete(&owner));
+        note(&owner, Path::new("/p/new.jpg"), 1, 1, "s9", "i9");
+        assert!(file.is_dir());
+        kept::forget(&owner);
     }
 
     #[test]

@@ -102,20 +102,17 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         .title(crate::i18n::t("Privacy and security"))
         .description(crate::i18n::t("ImmichCtrl has no analytics or tracking. It only talks to your own Immich server (and its map tiles when maps are on)."))
         .build();
-    let lock_row = adw::SwitchRow::builder().title(crate::i18n::t("App lock")).subtitle(crate::i18n::t("Ask for an app PIN (and optionally your fingerprint) when opening ImmichCtrl")).active(prefs::load().app_lock).build();
+    let lock_row = adw::SwitchRow::builder().title(crate::i18n::t("App lock")).subtitle(crate::i18n::t("Ask for an app PIN (and optionally your fingerprint) when opening ImmichCtrl")).active(crate::data::lock::enabled()).build();
     {
         let w = win.clone();
         lock_row.connect_active_notify(move |r| {
             let on = r.is_active();
-            if on == prefs::load().app_lock {
+            if on == crate::data::lock::enabled() {
                 return;
             }
             if on {
                 let r2 = r.clone();
                 lock::choose_pin(&w, move |ok| {
-                    let mut p = prefs::load();
-                    p.app_lock = ok;
-                    prefs::save(&p);
                     if !ok {
                         r2.set_active(false);
                     } else {
@@ -127,11 +124,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 let (w, r) = (w.clone(), r.clone());
                 r.set_sensitive(false);
                 crate::rt::spawn_local(async move {
-                    if gtk::gio::spawn_blocking(crate::data::lock::clear_pin).await.unwrap_or(false) {
-                        let mut p = prefs::load();
-                        p.app_lock = false;
-                        prefs::save(&p);
-                    } else {
+                    if !gtk::gio::spawn_blocking(crate::data::lock::clear_pin).await.unwrap_or(false) {
                         w.toast(crate::i18n::t("This phone's keyring didn't answer, so the lock is still on. Try again."));
                         r.set_active(true);
                     }
@@ -146,6 +139,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let w = win.clone();
         change.connect_activated(move |_| lock::choose_pin(&w, |_| {}));
     }
+    lock_row.bind_property("active", &change, "visible").sync_create().build();
     g.add(&change);
     switch(&g, crate::i18n::t("Unlock with fingerprint"), crate::i18n::t("Through the phone's fingerprint reader (fprintd). The PIN still works."), |p| p.app_lock_fingerprint, |p, v| p.app_lock_fingerprint = v);
     combo(&g, crate::i18n::t("Lock again"), &[("0", crate::i18n::t("As soon as you leave the app")), ("60", crate::i18n::t("After 1 minute away")), ("300", crate::i18n::t("After 5 minutes away")), ("900", crate::i18n::t("After 15 minutes away")), ("3600", crate::i18n::t("After 1 hour away")), ("4294967295", crate::i18n::t("Only when the app restarts"))], |p| p.app_lock_timeout.to_string(), |p, v| p.app_lock_timeout = v.parse().unwrap_or(0));

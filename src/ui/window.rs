@@ -234,6 +234,7 @@ impl Window {
 
     pub fn show_sign_in(&self) {
         self.0.nav.replace(&[signin::page(self)]);
+        self.tell_unreadable(None);
         // Test instances only (IMMICHCTRL_TEST=1): IMMICHCTRL_TEST_LOGIN="server|email|password"
         // signs in without typing.
         if crate::test_mode() {
@@ -261,6 +262,34 @@ impl Window {
         crate::backup::start(self);
         crate::ui::admin::start_alerts(self);
         self.lock_if_needed();
+        self.tell_unreadable(self.client().map(|c| c.owner).as_deref());
+    }
+
+    /// Says once what of the app's own files couldn't be read. (Behind the lock it waits like any dialog.)
+    fn tell_unreadable(&self, owner: Option<&str>) {
+        let mut what = vec![];
+        if crate::data::account::take_notice() {
+            what.push(crate::i18n::t("Saved sign-ins: an account may be missing. Sign in to it again."));
+        }
+        if owner.is_some_and(|o| {
+            crate::backup::list_complete(o);
+            crate::intact::take_notice(&crate::data::kept::data(o))
+        }) {
+            what.push(crate::i18n::t("The list of what this phone backed up: photos that are missing in it are compared with the server again, not uploaded twice. \"Free up space\" waits until you tap \"Check everything again\" in Backup."));
+        }
+        let config = gtk::glib::user_config_dir().join("immichctrl");
+        let noted = crate::intact::take_notice(&config);
+        if noted && crate::data::lock::lost() {
+            what.push(crate::i18n::t("App lock: what it saved was damaged, so the lock is off now. Set a PIN again."));
+        }
+        if noted && !crate::intact::complete(&config.join("settings.json")) {
+            what.push(crate::i18n::t("Settings: some are back to what they were at the start. Check them, also whether backup is on."));
+        }
+        if !what.is_empty() {
+            let d = adw::AlertDialog::new(Some(crate::i18n::t("Something saved couldn't be read")), Some(&format!("{}\n\n{}", what.join("\n\n"), crate::i18n::t("What couldn't be read was not deleted."))));
+            d.add_response("ok", crate::i18n::t("OK"));
+            d.present(Some(&self.0.win));
+        }
     }
 
     /// Shows the lock screen when it is due and not there yet.
@@ -268,6 +297,14 @@ impl Window {
         if crate::data::lock::needs_unlock() && !crate::ui::cover::shown(&self.0.win) {
             crate::ui::lock::lock_screen(self, || {});
         }
+    }
+
+    /// The keyring was asked about the lock.
+    pub fn lock_answered(&self) {
+        crate::ui::lock::answered(self);
+        self.lock_if_needed();
+        // (The lock's file may have turned out to be damaged only now.)
+        self.tell_unreadable(self.client().map(|c| c.owner).as_deref());
     }
 
     pub fn signed_out(&self) {

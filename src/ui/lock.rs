@@ -108,8 +108,65 @@ fn forgot_pin(win: &Window) {
     });
 }
 
+/// Whether there is a lock couldn't be read: nothing of the app shows until the keyring has said it.
+fn waiting(win: &Window) {
+    let page = adw::StatusPage::builder()
+        .icon_name("system-lock-screen-symbolic")
+        .title(crate::i18n::t("Waiting for the keyring"))
+        .description(crate::i18n::t("It isn't clear whether the app lock is on, because its file couldn't be read. This phone's keyring knows, and ImmichCtrl goes on by itself as soon as it answers."))
+        .build();
+    let b = gtk::Button::builder().label(crate::i18n::t("Try again")).halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
+    page.set_child(Some(&b));
+    let nr = LAST.with(|l| l.replace(l.get() + 1)) + 1;
+    WAITING.with(|x| x.set(nr));
+    let w = win.clone();
+    b.connect_clicked(move |b| {
+        b.set_sensitive(false);
+        let (w, b) = (w.clone(), b.clone());
+        rt::spawn_local(async move {
+            crate::data::guard::ask_again();
+            ask_keyring(&w, nr).await;
+            b.set_sensitive(true);
+        });
+    });
+    crate::ui::cover::show(win.widget(), &page);
+    let w = win.clone();
+    rt::spawn_local(async move {
+        let mut pause = 3;
+        while WAITING.with(|x| x.get()) == nr {
+            gtk::glib::timeout_future_seconds(pause).await;
+            pause = (pause * 2).min(60);
+            ask_keyring(&w, nr).await;
+        }
+    });
+}
+
+/// Asks the keyring about the lock, while page [nr] still waits.
+async fn ask_keyring(win: &Window, nr: u32) {
+    if WAITING.with(|x| x.get()) == nr {
+        let _ = gtk::gio::spawn_blocking(lock::reconcile).await;
+        win.lock_answered();
+    }
+}
+
+thread_local! {
+    /// The page that waits for the keyring shows; the number tells one from the next.
+    static WAITING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static LAST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The page of [waiting] goes when the keyring has answered: to the PIN, or to the app.
+pub fn answered(win: &Window) {
+    if !lock::asking() && WAITING.with(|x| x.replace(0)) != 0 {
+        crate::ui::cover::hide(win.widget());
+    }
+}
+
 /// The lock screen over the whole window, until the PIN or a fingerprint unlocks it.
 pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
+    if lock::asking() {
+        return waiting(win);
+    }
     let entry = pin_entry();
     let status = adw::StatusPage::builder().icon_name("system-lock-screen-symbolic").title(crate::i18n::t("ImmichCtrl is locked")).description(crate::i18n::t("Enter your app PIN")).build();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -133,6 +190,9 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
         move || {
             lock::unlocked();
             crate::ui::cover::hide(w.widget());
+            if lock::take_unsaved() {
+                w.toast(crate::i18n::t("Unlocked, but this couldn't be saved. Is this phone's storage full?"));
+            }
             then();
         }
     };

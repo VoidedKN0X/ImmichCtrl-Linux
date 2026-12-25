@@ -5,6 +5,8 @@ pub mod files;
 pub mod guard;
 pub mod kept;
 pub mod lock;
+pub mod lockstate;
+pub(crate) use crate::intact;
 pub mod offline;
 pub mod prefs;
 pub mod reset;

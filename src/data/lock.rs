@@ -10,15 +10,20 @@
 //! - Wrong PINs: after 5 tries a 30 second wait, doubling up to 15 minutes. The count and the wait
 //!   are kept in a file and in the keyring (guard.rs), measured with the boot clock, so restarting
 //!   the app, changing the clock or deleting the file doesn't skip them.
-//! - That a lock is set is also kept in the keyring, so editing the settings file doesn't turn it off.
+//! - That a lock is set is also kept in the keyring, so editing the files doesn't turn it off, and a damaged
+//!   or missing one never does (lockstate.rs, intact.rs).
 
 use std::cell::Cell;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
 use crate::data::guard;
+use crate::data::intact::Start;
+use crate::data::lockstate::{Counter, LockFile, Record};
 
 pub const MIN_PIN: usize = 6;
 const ROUNDS: u32 = 600_000;
@@ -61,22 +66,70 @@ fn block<T>(f: impl std::future::Future<Output = T>) -> T {
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct State {
+    /// The switch. (Versions up to 1.0.17 had it in the settings: none here.)
+    app_lock: Option<bool>,
     failed: u32,
     lockout_remaining: i64,
     lockout_base: i64,
     lockout_boot: String,
 }
 
-fn state_path() -> std::path::PathBuf {
-    gtk::glib::user_config_dir().join("immichctrl").join("lock.json")
+impl Record for State {
+    fn on(&self) -> Option<bool> {
+        self.app_lock
+    }
+    fn turn_on(&mut self) {
+        self.app_lock = Some(true);
+    }
+    fn off() -> Self {
+        State { app_lock: Some(false), ..Default::default() }
+    }
+    fn counter(&self) -> Counter {
+        Counter { failed: self.failed, wait: self.lockout_remaining, base: self.lockout_base, boot: self.lockout_boot.clone() }
+    }
+    fn set_counter(&mut self, c: Counter) {
+        (self.failed, self.lockout_remaining, self.lockout_base, self.lockout_boot) = (c.failed, c.wait, c.base, c.boot);
+    }
+    fn pin_used(&mut self, _: i64, _: String) {}
 }
 
-fn load_state() -> State {
-    std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// lock.json (lockstate.rs).
+static FILE: LazyLock<LockFile<State>> = LazyLock::new(|| {
+    let config = gtk::glib::user_config_dir().join("immichctrl");
+    // Every version made one of these as soon as somebody used it.
+    let used = config.join("settings.json").symlink_metadata().is_ok() || config.join("active-account").exists() || gtk::glib::user_data_dir().join("immichctrl/accounts").exists();
+    LockFile::new(config.join("lock.json"), Some(crate::data::prefs::old_lock), used, elapsed, boot_id)
+});
+/// The right PIN opened, but that couldn't be saved.
+static UNSAVED: AtomicBool = AtomicBool::new(false);
+
+/// First of all, before anything is written.
+pub fn begin() {
+    LazyLock::force(&FILE);
 }
 
-fn save_state(s: &State) {
-    let _ = guard::write_private(&state_path(), &serde_json::to_vec(s).unwrap_or_default());
+/// The lock is on, or it isn't known yet ([asking]).
+pub fn enabled() -> bool {
+    FILE.status() != Start::Open
+}
+
+/// Whether there is a lock can't be read, and the keyring hasn't answered yet.
+pub fn asking() -> bool {
+    FILE.status() == Start::AskKeyring
+}
+
+pub fn take_unsaved() -> bool {
+    UNSAVED.swap(false, SeqCst)
+}
+
+/// The lock is off because its file was damaged and the keyring knew of no lock.
+pub fn lost() -> bool {
+    FILE.lost() && !enabled()
+}
+
+/// "Forgot PIN?", when everything else is gone.
+pub fn forget() -> bool {
+    FILE.forget()
 }
 
 /// Milliseconds since boot, counting suspend.
@@ -92,66 +145,29 @@ fn boot_id() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
-fn save_mark(s: &State) {
-    guard::mark_save(crate::app_id(), &guard::Mark { on: true, failed: s.failed, wait_ms: s.lockout_remaining.max(0) });
+fn save_mark() {
+    guard::mark_save(crate::app_id(), &FILE.mark());
 }
 
 /// Milliseconds of wrong-PIN wait left (0 when none).
 pub fn lockout_remaining() -> i64 {
-    let mut s = load_state();
-    if s.lockout_remaining <= 0 {
-        return 0;
-    }
-    let now = elapsed();
-    let rebooted = s.lockout_boot != boot_id() || now < s.lockout_base;
-    let left = if rebooted { s.lockout_remaining } else { (s.lockout_remaining - (now - s.lockout_base)).max(0) };
-    if left <= 0 {
-        s.lockout_remaining = 0;
-        s.lockout_base = 0;
-        s.lockout_boot.clear();
-    } else {
-        s.lockout_remaining = left;
-        s.lockout_base = now;
-        s.lockout_boot = boot_id();
-    }
-    save_state(&s);
-    left
+    FILE.wait_left()
 }
 
-/// Call once at start (on a thread: it asks the keyring): a lock the keyring knows of is on even when the
-/// settings file says otherwise (or is gone), and the larger wrong-PIN count and wait win. A lock
-/// set by an older release is written to the keyring here.
-pub fn reconcile() -> bool {
-    let mut restored = false;
-    guard::make_private(&state_path());
-    let mut p = crate::data::prefs::load();
-    let mut s = load_state();
-    match guard::mark_load(crate::app_id()) {
-        Ok(Some(m)) if m.on => {
-            if !p.app_lock {
-                restored = true;
-                p.app_lock = true;
-                crate::data::prefs::save(&p);
-            }
-            let mut changed = false;
-            if m.failed > s.failed {
-                s.failed = m.failed;
-                changed = true;
-            }
-            if m.wait_ms > s.lockout_remaining.max(0) {
-                s.lockout_remaining = m.wait_ms;
-                s.lockout_base = elapsed();
-                s.lockout_boot = boot_id();
-                changed = true;
-            }
-            if changed {
-                save_state(&s);
-            }
+/// Call at start and for "Try again" (on a thread: it asks the keyring): a lock the keyring knows of is on
+/// even when the files say otherwise (or can't be read), and the larger wrong-PIN count and wait win.
+/// Afterwards what shows is looked at again.
+pub fn reconcile() {
+    if let Ok(mark) = guard::mark_load(crate::app_id()) {
+        // (Asked only when it matters: a lock from before there was a mark.)
+        let kept = mark.is_none() && asking() && !matches!(block(guard::keyring(crate::app_id(), PIN, guard::Secret::Get)), Ok(None));
+        FILE.settle(mark.as_ref(), kept);
+        if mark.is_none() && enabled() {
+            save_mark();
         }
-        Ok(_) if p.app_lock => save_mark(&s),
-        _ => {}
     }
-    restored
+    FILE.take_over();
+    crate::data::prefs::repair();
 }
 
 fn store(pin: &str) -> bool {
@@ -167,10 +183,13 @@ pub fn set_pin(pin: &str) -> bool {
     if pin.len() < MIN_PIN || !pin.chars().all(|c| c.is_ascii_digit()) || !store(pin) {
         return false;
     }
-    let s = State::default();
-    save_state(&s);
-    save_mark(&s);
-    true
+    // (The new PIN is in the keyring already: when the lock was on, it holds, saved here or not.)
+    let on = FILE.by_pin(|_| {}) || enabled();
+    if on {
+        save_mark();
+        crate::data::prefs::save(&crate::data::prefs::load());
+    }
+    on
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -200,19 +219,14 @@ pub fn check_pin(pin: &str) -> PinResult {
         Ok(None) => return PinResult::KeyGone,
         Err(()) => return PinResult::NoKeyring,
     };
-    let mut s = load_state();
-    s.failed += 1;
-    let fails = s.failed;
-    save_state(&s);
+    let (fails, counted) = FILE.count();
     let parts: Vec<&str> = stored.split(':').collect();
     let (right, old) = match parts.as_slice() {
         ["v2", salt, h] => match (hex::decode(salt), guard::pepper(crate::app_id(), false)) {
             (Ok(salt), Ok(Some(pepper))) => (hash(&salt, pin, &pepper) == *h, false),
             // Without the pepper the PIN can't be checked: not a counted try.
             (_, r) => {
-                let mut s = load_state();
-                s.failed = s.failed.saturating_sub(1);
-                save_state(&s);
+                FILE.uncount(counted);
                 return if r.is_err() { PinResult::NoKeyring } else { PinResult::KeyGone };
             }
         },
@@ -220,26 +234,21 @@ pub fn check_pin(pin: &str) -> PinResult {
         _ => (false, false),
     };
     if !right {
-        if fails >= MAX_TRIES {
-            // 30 s, doubling for every further batch of wrong PINs, capped at 15 minutes.
-            let shift = ((fails - MAX_TRIES) / MAX_TRIES).min(5);
-            let mut s = load_state();
-            s.lockout_remaining = (30_000i64 << shift).min(900_000);
-            s.lockout_base = elapsed();
-            s.lockout_boot = boot_id();
-            save_state(&s);
-        }
-        save_mark(&load_state());
+        // 30 s after five, doubling for every further batch of wrong PINs, capped at 15 minutes.
+        let wait = if fails >= MAX_TRIES { (30_000i64 << ((fails - MAX_TRIES) / MAX_TRIES).min(5)).min(900_000) } else { 0 };
+        FILE.wrong(wait, counted);
+        save_mark();
         return PinResult::Wrong;
     }
-    let s = State::default();
-    save_state(&s);
+    if !FILE.by_pin(|_| {}) {
+        UNSAVED.store(true, SeqCst);
+    }
     // A check value from an older release is replaced by the stronger one (the old one stays
     // and keeps working when that can't be written now).
     if old && pin.len() >= MIN_PIN {
         let _ = store(pin);
     }
-    save_mark(&s);
+    save_mark();
     super::reset::cancel();
     if pin.len() < MIN_PIN { PinResult::OkShort } else { PinResult::Ok }
 }
@@ -266,9 +275,13 @@ pub fn clear_pin() -> bool {
     if !guard::mark_clear(crate::app_id()) {
         return false;
     }
+    if !FILE.turn_off() {
+        save_mark();
+        return false;
+    }
     let _ = block(guard::keyring(crate::app_id(), PIN, guard::Secret::Delete));
     guard::pepper_clear(crate::app_id());
-    let _ = std::fs::remove_file(state_path());
+    crate::data::prefs::save(&crate::data::prefs::load());
     true
 }
 
@@ -279,10 +292,10 @@ pub fn lock_now() {
 
 /// Whether the lock screen should show now (on start, or after the "lock again" time away).
 pub fn needs_unlock() -> bool {
-    let p = crate::data::prefs::load();
-    if !p.app_lock {
+    if !enabled() {
         return false;
     }
+    let p = crate::data::prefs::load();
     if !UNLOCKED.with(|u| u.get()) {
         return true;
     }

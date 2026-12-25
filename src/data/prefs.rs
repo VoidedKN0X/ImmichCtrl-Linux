@@ -48,7 +48,9 @@ pub struct Prefs {
     pub read_only: bool,
     /// Use without a server: the photos on this phone only.
     pub phone_only: bool,
-    pub app_lock: bool,
+    /// Whether the lock is on is in lock.json since 1.0.18 (lockstate.rs). Written here as well, for an older
+    /// version that may be installed again. None: these settings don't say.
+    pub app_lock: Option<bool>,
     /// Lock again after this many seconds away (0 = straight away).
     pub app_lock_timeout: u32,
     pub app_lock_fingerprint: bool,
@@ -120,7 +122,7 @@ impl Default for Prefs {
             slide_loop: true,
             read_only: false,
             phone_only: false,
-            app_lock: false,
+            app_lock: None,
             app_lock_timeout: 0,
             app_lock_fingerprint: false,
             locked_folder_fingerprint: false,
@@ -150,16 +152,36 @@ fn path() -> PathBuf {
 }
 
 pub fn load() -> Prefs {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    crate::intact::load(&path())
+}
+
+/// The app lock's switch as an older version left it here.
+pub fn old_lock() -> (bool, crate::intact::State) {
+    let (p, state) = crate::intact::load_checked::<Prefs>(&path());
+    match p.app_lock {
+        Some(on) => (on, state),
+        None if state == crate::intact::State::Good => (false, crate::intact::State::Missing),
+        None => (false, state),
+    }
+}
+
+/// Settings that could only partly be read are written again (the file as it was is kept, intact.rs).
+pub fn repair() {
+    if old_lock().1 == crate::intact::State::Damaged {
+        save(&load());
+    }
 }
 
 pub fn save(p: &Prefs) {
-    let path = path();
-    if let Some(d) = path.parent() {
-        let _ = std::fs::create_dir_all(d);
+    // While it isn't known whether the lock is on, the switch can't be written either.
+    if crate::data::lock::asking() {
+        return;
     }
+    let p = &Prefs { app_lock: Some(crate::data::lock::enabled()), ..p.clone() };
     if let Ok(j) = serde_json::to_vec_pretty(p) {
-        let _ = std::fs::write(path, j);
+        if let Err(e) = crate::intact::write(&path(), &j) {
+            tracing::warn!("the settings weren't saved: {e}");
+        }
     }
     set_autostart(p.background && p.backup_enabled);
 }

@@ -318,5 +318,17 @@
 "The photos couldn't be loaded": "De foto's konden niet geladen worden",
 "Touch the fingerprint sensor, or enter your PIN": "Raak de vingerafdruksensor aan of voer je pincode in",
 "Fingerprint not recognised. Try again, or enter your PIN.": "Vingerafdruk niet herkend. Probeer het opnieuw of voer je pincode in.",
-"Touch the fingerprint sensor to open the locked folder": "Raak de vingerafdruksensor aan om de vergrendelde map te openen"
+"Touch the fingerprint sensor to open the locked folder": "Raak de vingerafdruksensor aan om de vergrendelde map te openen",
+"The list of what this phone backed up couldn't be read completely, so nothing is removed from this phone. Tap \"Check everything again\" in Backup first.": "De lijst van wat deze telefoon heeft geback-upt kon niet helemaal gelezen worden, dus er wordt niets van deze telefoon verwijderd. Tik eerst op \"Alles opnieuw controleren\" bij Back-up.",
+"Saved sign-ins: an account may be missing. Sign in to it again.": "Opgeslagen aanmeldingen: er kan een account ontbreken. Meld je daar opnieuw bij aan.",
+"The list of what this phone backed up: photos that are missing in it are compared with the server again, not uploaded twice. \"Free up space\" waits until you tap \"Check everything again\" in Backup.": "De lijst van wat deze telefoon heeft geback-upt: foto's die erin ontbreken worden opnieuw met de server vergeleken, niet dubbel geüpload. \"Ruimte vrijmaken\" wacht tot je bij Back-up op \"Alles opnieuw controleren\" tikt.",
+"Settings: some are back to what they were at the start. Check them, also whether backup is on.": "Instellingen: sommige staan weer zoals in het begin. Kijk ze na, ook of de back-up aanstaat.",
+"Something saved couldn't be read": "Iets dat was opgeslagen kon niet gelezen worden",
+"What couldn't be read was not deleted.": "Wat niet gelezen kon worden, is niet verwijderd.",
+"OK": "OK",
+"Waiting for the keyring": "Wachten op de sleutelbos",
+"It isn't clear whether the app lock is on, because its file couldn't be read. This phone's keyring knows, and ImmichCtrl goes on by itself as soon as it answers.": "Het is niet duidelijk of de app-vergrendeling aanstaat, omdat het bestand ervan niet gelezen kon worden. De sleutelbos van deze telefoon weet het, en ImmichCtrl gaat vanzelf verder zodra die antwoordt.",
+"Unlocked, but this couldn't be saved. Is this phone's storage full?": "Ontgrendeld, maar dit kon niet worden opgeslagen. Is de opslag van deze telefoon vol?",
+"Try again": "Opnieuw proberen",
+"App lock: what it saved was damaged, so the lock is off now. Set a PIN again.": "App-vergrendeling: wat ervan was opgeslagen, was beschadigd, dus de vergrendeling staat nu uit. Stel opnieuw een pincode in."
 }

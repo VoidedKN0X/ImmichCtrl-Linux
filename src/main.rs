@@ -21,6 +21,7 @@ mod plain;
 mod api;
 mod backup;
 mod i18n;
+mod intact;
 mod data;
 #[allow(dead_code)] // shared with the other Ctrl apps
 mod rt;
@@ -104,19 +105,19 @@ fn main() -> gtk::glib::ExitCode {
             let _ = data::guard::private_dir(&dir);
         }
     }
+    // Whether this is the first start, before anything is written.
+    data::lock::begin();
     // "Forgot PIN?" that was cut off is finished before anything shows.
     data::reset::finish();
     // The app lock's state in the keyring and in the app's files are brought in line, off the start
     // path (it asks the keyring). A lock that was taken off by deleting a file comes back on.
     std::thread::spawn(|| {
-        if data::lock::reconcile() {
-            gtk::glib::MainContext::default().invoke(|| {
-                data::lock::lock_now();
-                if let Some(w) = ui::window::Window::current() {
-                    w.lock_if_needed();
-                }
-            });
-        }
+        data::lock::reconcile();
+        gtk::glib::MainContext::default().invoke(|| {
+            if let Some(w) = ui::window::Window::current() {
+                w.lock_answered();
+            }
+        });
     });
     gio::resources_register_include!("immichctrl.gresource").expect("bundled resources");
     let app = adw::Application::builder()
@@ -126,7 +127,7 @@ fn main() -> gtk::glib::ExitCode {
     app.connect_startup(|app| {
         // The phone locks its screen or goes to sleep: ImmichCtrl locks with it.
         data::guard::on_screen_lock(|| {
-            if data::prefs::load().app_lock {
+            if data::lock::enabled() {
                 data::lock::lock_now();
                 if let Some(w) = ui::window::Window::current() {
                     w.lock_if_needed();

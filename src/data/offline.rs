@@ -112,7 +112,7 @@ pub fn save(owner: &str, album: &OfflineAlbum) -> std::io::Result<()> {
     let json = serde_json::to_vec(album).unwrap_or_default();
     // (Without the key it isn't written: never a plain list in the place of a sealed one.)
     let Some(sealed) = seal(&json) else { return Err(std::io::Error::other(crate::api::Said::t("This phone's keyring isn't answering, so this can't be saved now. Try again in a moment."))) };
-    if kept::write(&kept::data(owner), &format!("offline/{}/album.json", folder(&album.id)), &sealed) {
+    if kept::write_checked(&kept::data(owner), &format!("offline/{}/album.json", folder(&album.id)), &sealed) {
         Ok(())
     } else {
         Err(std::io::ErrorKind::NotFound.into())
