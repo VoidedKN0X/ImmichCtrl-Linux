@@ -194,6 +194,7 @@ fn fill(win: &Window, client: &Client, col: &gtk::Box, d: &adw::Dialog, x: Asset
             let w = win.clone();
             r.connect_activated(move |_| {
                 let w2 = w.clone();
+                crate::data::away::expect_return();
                 gtk::UriLauncher::new(&format!("geo:{lat},{lon}?q={lat},{lon}")).launch(Some(w.widget()), gtk::gio::Cancellable::NONE, move |r| {
                     if r.is_err() {
                         w2.toast(t("No maps app on this phone can open it"));

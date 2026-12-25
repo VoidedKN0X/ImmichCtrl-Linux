@@ -273,7 +273,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             let (w, s) = (win.clone(), stack.clone());
             steps.push((p, Rc::new(move || {
                 s.set_visible_child_name("photos");
-                if w.nav().visible_page().and_then(|p| p.tag()).as_deref() == Some("lock") {
+                if crate::ui::cover::shown(w.widget()) {
                     return;
                 }
                 let c = w.client();

@@ -49,6 +49,8 @@ pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
 /// A small decoded copy of a local photo (videos show their icon).
 fn load_local(pic: &gtk::Picture, path: PathBuf) {
     if is_video(&path) {
+        // (Whole and in the middle, not filling the cell like a photo.)
+        pic.set_content_fit(gtk::ContentFit::ScaleDown);
         pic.set_paintable(Some(&gtk::IconTheme::for_display(&gdk::Display::default().unwrap()).lookup_icon("video-x-generic-symbolic", &[], 64, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())));
         return;
     }
@@ -83,6 +85,7 @@ fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
             let w: gtk::Widget = if is_video(f) {
                 let v = gtk::Video::for_file(Some(&gio::File::for_path(f)));
                 v.set_autoplay(true);
+                crate::ui::quiet::video(&v);
                 v.upcast()
             } else {
                 gtk::Picture::builder().file(&gio::File::for_path(f)).content_fit(gtk::ContentFit::Contain).build().upcast()

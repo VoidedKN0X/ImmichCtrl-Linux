@@ -981,7 +981,7 @@ impl Inner {
         }
         if !asset.is_image {
             let d = asset.duration.as_deref().map(util::short_duration).unwrap_or_default();
-            overlay.add_overlay(&gtk::Label::builder().label(format!("▶ {d}")).halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-badge"]).build());
+            overlay.add_overlay(&gtk::Label::builder().label(format!("▶ {d}").trim_end()).halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["cell-badge"]).build());
         }
         if asset.is_favorite {
             overlay.add_overlay(&gtk::Image::builder().icon_name("emblem-favorite-symbolic").halign(gtk::Align::Start).valign(gtk::Align::End).css_classes(["cell-heart"]).build());
@@ -1049,6 +1049,8 @@ type Done = Box<dyn FnOnce(Option<anyhow::Error>)>;
 pub fn load_local_thumb(pic: &gtk::Picture, path: String, is_image: bool) {
     if !is_image {
         if let Some(d) = gdk::Display::default() {
+            // (Whole and in the middle, not filling the cell like a photo.)
+            pic.set_content_fit(gtk::ContentFit::ScaleDown);
             pic.set_paintable(Some(&gtk::IconTheme::for_display(&d).lookup_icon("video-x-generic-symbolic", &[], 64, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())));
         }
         return;

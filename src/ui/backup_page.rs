@@ -183,6 +183,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let (win, folders) = (win.clone(), folders.clone());
         add.connect_clicked(move |_| {
             let folders = folders.clone();
+            crate::data::away::expect_return();
             gtk::FileDialog::builder().title(crate::i18n::t("Folder to back up")).build().select_folder(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
                 if let Ok(f) = r {
                     if let Some(path) = f.path() {

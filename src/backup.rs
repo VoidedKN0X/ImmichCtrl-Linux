@@ -1064,6 +1064,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    /// It answers "created", but holds only half of the photo: what it has is asked by content, so the phone's
+    /// copy stays. The same photo kept whole may go.
+    #[tokio::test]
+    async fn half_an_upload_that_was_called_a_success_keeps_the_photo() {
+        for (kept, goes) in [("half of ", 0), ("half of a photo", 1)] {
+            let d = dir("up3");
+            let p = d.join("a.jpg");
+            std::fs::write(&p, "half of a photo").unwrap();
+            let has: String = sha1::Sha1::digest(kept.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            let f = serve(move |_, path, body| {
+                let a = if !path.contains("bulk-upload-check") {
+                    r#"{"id":"x","status":"created"}"#
+                } else if body.contains(&has) {
+                    r#"{"results":[{"id":"0","action":"reject","reason":"duplicate","assetId":"x","isTrashed":false}]}"#
+                } else {
+                    r#"{"results":[{"id":"0","action":"accept"}]}"#
+                };
+                Answer::Json(200, a.into())
+            });
+            assert!(send_file(&f.client, &p).await.unwrap().0.safe);
+            let bin: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>> = Default::default();
+            let b = bin.clone();
+            let r = remove_with(&f.client, vec![p.clone()], std::sync::Arc::new(move |p: &Path| { b.lock().unwrap().push(p.to_path_buf()); Ok(()) })).await;
+            assert_eq!((r.files.len(), r.kept, bin.lock().unwrap().len()), (goes, 1 - goes, goes), "{kept}");
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     #[tokio::test]
     async fn an_upload_without_a_clear_answer_is_not_backed_up() {
         for answer in ["{}", "<html></html>", r#"{"status":"created"}"#] {

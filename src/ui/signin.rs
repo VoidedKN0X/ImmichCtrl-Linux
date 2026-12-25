@@ -62,6 +62,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let (win, cert_pem, row2) = (win.clone(), cert_pem.clone(), cert_row.clone());
         cert_row.connect_activated(move |_| {
             let (win2, cert_pem, cert_row) = (win.clone(), cert_pem.clone(), row2.clone());
+            crate::data::away::expect_return();
             gtk::FileDialog::builder().title(crate::i18n::t("Client certificate (.p12, .pfx or .pem)")).build().open(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
                 let Ok(file) = r else { return };
                 let Some(path) = file.path() else { return };
@@ -276,6 +277,7 @@ fn start_oauth(win: &Window, client: Client, conn: api::Connection) {
             Ok(a) => {
                 win.set_oauth(Some((client, state, verifier, conn)));
                 win.toast(crate::i18n::t("Finish signing in in the browser. You'll come back here automatically."));
+                crate::data::away::expect_return();
                 gtk::UriLauncher::new(&a.url).launch(Some(win.widget()), gtk::gio::Cancellable::NONE, |_| {});
             }
             Err(e) => win.toast(&util::humanize(&e)),

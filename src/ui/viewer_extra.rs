@@ -98,6 +98,10 @@ pub fn slideshow(win: &Window, client: Client, mut assets: Vec<Asset>, start: us
         if !alive.get() {
             return glib::ControlFlow::Break;
         }
+        // Behind the lock or another app (or closed to the background) it waits.
+        if !stack.is_mapped() || stack.root().and_downcast::<gtk::Window>().is_some_and(|w| w.is_suspended()) {
+            return glib::ControlFlow::Continue;
+        }
         let mut i = index.get() + 1;
         if i >= assets.len() {
             if !p.slide_loop {

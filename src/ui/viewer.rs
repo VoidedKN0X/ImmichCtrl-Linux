@@ -577,6 +577,7 @@ impl State {
         if let Some(path) = &a.local {
             let v = gtk::Video::for_file(Some(&gio::File::for_path(path)));
             v.set_autoplay(crate::data::prefs::load().auto_play_videos);
+            crate::ui::quiet::video(&v);
             return v.upcast();
         }
         let stack = gtk::Stack::new();
@@ -622,6 +623,7 @@ impl State {
                     let p = crate::data::prefs::load();
                     video.set_autoplay(p.auto_play_videos);
                     video.set_loop(p.loop_videos);
+                    crate::ui::quiet::video(&video);
                     stack2.add_named(&video, Some("video"));
                     stack2.set_visible_child_name("video");
                 }

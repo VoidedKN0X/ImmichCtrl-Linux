@@ -241,6 +241,7 @@ impl Page {
         if let Ok(v) = crate::hook!("IMMICHCTRL_TEST_FILES") {
             return chosen(v.split(':').map(Into::into).collect());
         }
+        crate::data::away::expect_return();
         gtk::FileDialog::builder().title(t("Upload from this phone")).filters(&filters).build().open_multiple(Some(self.win.widget()), gio::Cancellable::NONE, move |r| {
             let Ok(list) = r else { return };
             chosen((0..list.n_items()).filter_map(|i| list.item(i).and_downcast::<gio::File>()?.path()).collect());

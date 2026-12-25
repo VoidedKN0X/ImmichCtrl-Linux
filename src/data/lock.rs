@@ -25,7 +25,6 @@ const ROUNDS: u32 = 600_000;
 const MAX_TRIES: u32 = 5;
 
 thread_local! {
-    static LEFT_AT: Cell<Option<i64>> = const { Cell::new(None) };
     static UNLOCKED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -287,20 +286,15 @@ pub fn needs_unlock() -> bool {
     if !UNLOCKED.with(|u| u.get()) {
         return true;
     }
-    match LEFT_AT.with(|l| l.get()) {
-        Some(t) if p.app_lock_timeout != u32::MAX => gtk::glib::monotonic_time() / 1_000_000 - t >= p.app_lock_timeout as i64,
-        _ => false,
-    }
+    super::away::must_lock((p.app_lock_timeout != u32::MAX).then_some(p.app_lock_timeout as i64 * 1000))
 }
 
 pub fn unlocked() {
     UNLOCKED.with(|u| u.set(true));
-    LEFT_AT.with(|l| l.set(None));
+    super::away::here();
 }
 
-pub fn left_app() {
-    LEFT_AT.with(|l| l.set(Some(gtk::glib::monotonic_time() / 1_000_000)));
-}
+pub use super::away::left as left_app;
 
 /// Fingerprint check through fprintd (net.reactivated.Fprint), when the phone has it.
 pub async fn verify_fingerprint() -> bool {

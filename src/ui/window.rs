@@ -57,8 +57,8 @@ impl Window {
             .default_height(800)
             .width_request(360)
             .height_request(294)
-            .content(&over)
             .build();
+        crate::ui::cover::install(&win, &over);
         // No text field takes the focus by itself (that pops up the phone's keyboard when a page
         // or tab opens): only after you touch the window or use its keys.
         {
@@ -99,14 +99,17 @@ impl Window {
             if !w.is_active() {
                 crate::data::lock::left_app();
             } else if crate::data::lock::needs_unlock() {
+                // Due until the PIN is given, also when the time away is no longer counted (away.rs).
+                crate::data::lock::lock_now();
                 AGAIN.notify_waiters();
                 if let Some(me) = Window::current() {
-                    if me.0.nav.visible_page().and_then(|p| p.tag()).as_deref() != Some("lock") {
-                        crate::ui::lock::lock_screen(&me, || {});
-                    }
+                    me.lock_if_needed();
                 }
             } else {
                 AGAIN.notify_waiters();
+            }
+            if w.is_active() {
+                crate::data::away::here();
             }
         });
         let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None) }));
@@ -121,6 +124,11 @@ impl Window {
         &self.0.app
     }
     pub fn present(&self) {
+        // Locked before it's on the screen again, not once it is.
+        if crate::data::lock::needs_unlock() {
+            crate::data::lock::lock_now();
+            self.lock_if_needed();
+        }
         self.0.win.present();
     }
     pub fn widget(&self) -> &adw::ApplicationWindow {
@@ -178,8 +186,8 @@ impl Window {
             let waiting = Rc::new(std::cell::Cell::new(true));
             let (w, on) = (this.clone(), waiting.clone());
             gtk::glib::timeout_add_seconds_local_once(2, move || {
-                if on.get() && w.0.nav.visible_page().and_then(|p| p.tag()).as_deref() == Some("lock") {
-                    w.toast(crate::i18n::t("This phone's keyring isn't answering, and it keeps your sign-in. ImmichCtrl goes on by itself when it answers."));
+                if on.get() && crate::ui::cover::shown(&w.0.win) {
+                    crate::ui::lock::say(crate::i18n::t("This phone's keyring isn't answering, and it keeps your sign-in. ImmichCtrl goes on by itself when it answers."));
                 } else if on.get() {
                     w.wait_for_keyring();
                 }
@@ -252,14 +260,12 @@ impl Window {
         self.0.nav.replace(&[home::page(self)]);
         crate::backup::start(self);
         crate::ui::admin::start_alerts(self);
-        if crate::data::lock::needs_unlock() {
-            crate::ui::lock::lock_screen(self, || {});
-        }
+        self.lock_if_needed();
     }
 
     /// Shows the lock screen when it is due and not there yet.
     pub fn lock_if_needed(&self) {
-        if crate::data::lock::needs_unlock() && self.0.nav.visible_page().and_then(|p| p.tag()).as_deref() != Some("lock") {
+        if crate::data::lock::needs_unlock() && !crate::ui::cover::shown(&self.0.win) {
             crate::ui::lock::lock_screen(self, || {});
         }
     }

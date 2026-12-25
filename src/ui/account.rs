@@ -474,6 +474,7 @@ fn shareable(p: &prefs::Prefs) -> serde_json::Value {
 
 pub fn export_settings(win: &Window) {
     let w = win.clone();
+    crate::data::away::expect_return();
     gtk::FileDialog::builder().title(crate::i18n::t("Save settings")).initial_name("immichctrl-settings.json").build().save(Some(win.widget()), gio::Cancellable::NONE, move |r| {
         if let Ok(f) = r {
             if let Some(path) = f.path() {
@@ -489,6 +490,7 @@ pub fn export_settings(win: &Window) {
 
 pub fn import_settings(win: &Window) {
     let w = win.clone();
+    crate::data::away::expect_return();
     gtk::FileDialog::builder().title(crate::i18n::t("Restore settings")).build().open(Some(win.widget()), gio::Cancellable::NONE, move |r| {
         let Ok(f) = r else { return };
         let Some(path) = f.path() else { return };

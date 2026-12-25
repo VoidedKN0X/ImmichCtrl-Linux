@@ -710,7 +710,10 @@ pub fn shared_links(win: &Window, client: Client) {
                         }
                         {
                             let (w, url) = (w.clone(), url.clone());
-                            v.push(item("web-browser-symbolic", t("Open link"), move || gtk::UriLauncher::new(&url).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {})));
+                            v.push(item("web-browser-symbolic", t("Open link"), move || {
+                                crate::data::away::expect_return();
+                                gtk::UriLauncher::new(&url).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {})
+                            }));
                         }
                         {
                             let (w, c, l, again) = (w.clone(), c.clone(), l.clone(), again.clone());

@@ -42,7 +42,10 @@ impl AvatarTile {
 
 fn link(uri: &'static str, win: &Window) -> impl Fn() + 'static {
     let w = win.clone();
-    move || gtk::UriLauncher::new(uri).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {})
+    move || {
+        crate::data::away::expect_return();
+        gtk::UriLauncher::new(uri).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {})
+    }
 }
 
 pub fn page(win: &Window) -> adw::NavigationPage {
@@ -190,7 +193,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
     {
         let (w, url) = (win.clone(), base.clone());
-        nav_row(&server, crate::i18n::t("Open in browser"), "", "web-browser-symbolic", move || gtk::UriLauncher::new(&url).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {}));
+        nav_row(&server, crate::i18n::t("Open in browser"), "", "web-browser-symbolic", move || {
+            crate::data::away::expect_return();
+            gtk::UriLauncher::new(&url).launch(Some(w.widget()), gio::Cancellable::NONE, |_| {})
+        });
     }
     let admin_row = {
         let (w, c) = (win.clone(), client.clone());
@@ -333,6 +339,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let (w, c, av) = (win.clone(), client.clone(), av.clone());
         pic.connect_activate(move |_, _| {
             let (w2, c, av) = (w.clone(), c.clone(), av.clone());
+            crate::data::away::expect_return();
             gtk::FileDialog::builder().title(crate::i18n::t("Choose a new picture")).build().open(Some(w.widget()), gio::Cancellable::NONE, move |r| {
                 let Ok(f) = r else { return };
                 let Some(path) = f.path() else { return };

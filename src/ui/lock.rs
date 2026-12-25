@@ -8,7 +8,7 @@ use crate::rt;
 use crate::ui::window::Window;
 
 fn pin_entry() -> gtk::Entry {
-    gtk::Entry::builder().visibility(false).input_purpose(gtk::InputPurpose::Pin).xalign(0.5).max_length(12).width_chars(10).halign(gtk::Align::Center).css_classes(["title-2"]).build()
+    gtk::Entry::builder().visibility(false).input_purpose(gtk::InputPurpose::Pin).xalign(0.5).max_length(12).width_chars(10).activates_default(true).halign(gtk::Align::Center).css_classes(["title-2"]).build()
 }
 
 /// Choose a new app PIN (asked twice). `done(true)` when set.
@@ -16,6 +16,7 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
     let entry = pin_entry();
     let d = adw::AlertDialog::new(Some(crate::i18n::t("Choose an app PIN")), Some(&crate::i18n::f("At least {a0} digits, separate from your phone's PIN", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)])));
     d.set_extra_child(Some(&entry));
+    d.set_focus(Some(&entry));
     d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Next"))]);
     d.set_default_response(Some("ok"));
     let w = win.clone();
@@ -32,6 +33,7 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
         let again = pin_entry();
         let d2 = adw::AlertDialog::new(Some(crate::i18n::t("Enter it again")), None);
         d2.set_extra_child(Some(&again));
+        d2.set_focus(Some(&again));
         d2.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Set PIN"))]);
         d2.set_default_response(Some("ok"));
         let (w2, done) = (w.clone(), done.clone());
@@ -68,29 +70,39 @@ fn ask(win: &Window, title: &str, body: &str, yes: &str, then: impl Fn() + 'stat
             then();
         }
     });
-    d.present(Some(win.widget()));
+    crate::ui::cover::own(|| d.present(Some(win.widget())));
+}
+
+thread_local! {
+    static HINT: gtk::glib::WeakRef<gtk::Label> = gtk::glib::WeakRef::new();
+}
+
+/// A message on the lock screen: the app's own messages are hidden under it.
+pub fn say(text: &str) {
+    if let Some(l) = HINT.with(|h| h.upgrade()) {
+        l.set_label(text);
+        l.set_visible(true);
+    }
 }
 
 /// "Forgot PIN?": asked twice, then the phone's own password (its polkit prompt), and everything goes.
 fn forgot_pin(win: &Window) {
     let w = win.clone();
     ask(win, crate::i18n::t("Forgot your PIN?"), crate::i18n::t("The PIN can't be recovered. The app lock can only go together with everything it protects. On this phone, ImmichCtrl erases:\n\n• every account on this phone\n• its offline albums and cached photos\n• the backup history\n• ImmichCtrl's other settings\n\nYour photos on the Immich server and on this phone stay. ImmichCtrl signs out on the server too when it can be reached; otherwise this phone stays in Immich's list of authorized devices until you remove it there. ImmichCtrl then starts again, as if it was just installed. You'll confirm with your phone's password first."), crate::i18n::t("Continue"), move || {
-        let w2 = w.clone();
         ask(&w, crate::i18n::t("Erase it for good?"), crate::i18n::t("This can't be undone. ImmichCtrl starts again, as if it was just installed."), crate::i18n::t("Erase everything"), move || {
-            let w3 = w2.clone();
             rt::spawn_local(async move {
                 if !crate::data::guard::phone_password().await {
-                    w3.toast(crate::i18n::t("Couldn't show the screen lock prompt"));
+                    say(crate::i18n::t("Couldn't show the screen lock prompt"));
                     return;
                 }
                 if crate::data::reset::note() {
                     // (A server that doesn't answer takes a few seconds.)
-                    w3.toast(crate::i18n::t("Erasing…"));
+                    say(crate::i18n::t("Erasing…"));
                     rt::run(crate::data::account::sign_out_everywhere()).await;
                 }
                 // Everything is deleted at the next start, which is now.
                 crate::data::reset::start();
-                w3.toast(crate::i18n::t("Something went wrong"));
+                say(crate::i18n::t("Something went wrong"));
             });
         });
     });
@@ -112,14 +124,15 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     let hint = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).max_width_chars(30).visible(false).build();
     col.append(&hint);
     status.set_child(Some(&col));
-    let page = adw::NavigationPage::builder().title(crate::i18n::t("Locked")).tag("lock").child(&status).can_pop(false).build();
-    win.nav().push(&page);
+    HINT.with(|h| h.set(Some(&hint)));
+    let page = status.clone();
+    crate::ui::cover::show(win.widget(), &status);
     let then = std::rc::Rc::new(then);
     let unlock = {
         let (w, then) = (win.clone(), then.clone());
         move || {
             lock::unlocked();
-            w.nav().pop();
+            crate::ui::cover::hide(w.widget());
             then();
         }
     };
@@ -190,11 +203,11 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                     }
                     _ => {
                         if r == lock::PinResult::NoKeyring {
-                            w.toast(crate::i18n::t("This phone's keyring didn't answer, so the PIN couldn't be checked. Try again."));
+                            say(crate::i18n::t("This phone's keyring didn't answer, so the PIN couldn't be checked. Try again."));
                         } else if r == lock::PinResult::KeyGone {
-                            w.toast(crate::i18n::t("What this phone kept to check your PIN with is gone, so no PIN can be checked. Your PIN isn't wrong. \"Forgot PIN?\" starts over."));
+                            say(crate::i18n::t("What this phone kept to check your PIN with is gone, so no PIN can be checked. Your PIN isn't wrong. \"Forgot PIN?\" starts over."));
                         } else if r == lock::PinResult::Wrong && lock::lockout_remaining() <= 0 {
-                            w.toast(crate::i18n::t("Wrong PIN"));
+                            say(crate::i18n::t("Wrong PIN"));
                         }
                         sw();
                         if e.is_sensitive() {
@@ -213,7 +226,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
         forgot.connect_clicked(move |_| forgot_pin(&w));
     }
     if crate::data::reset::failed() {
-        win.toast(crate::i18n::t("Couldn't delete everything, so the app lock stays on. Try again."));
+        say(crate::i18n::t("Couldn't delete everything, so the app lock stays on. Try again."));
     }
     let pin_field = entry.clone();
     finger.connect_clicked(move |b| {
