@@ -70,9 +70,19 @@ impl Record for Keyed {
     fn pin_used(&mut self, _: i64, _: String) {}
 }
 
+/// The build machine runs the tests as root, whom a folder without write permission doesn't stop: this test's
+/// thread (only that one) opens files as somebody else. Without root nothing changes.
+fn not_as_root() {
+    unsafe extern "C" {
+        fn setfsuid(uid: u32) -> i32;
+    }
+    unsafe { setfsuid(65534) };
+}
+
 struct Dir(PathBuf);
 impl Dir {
     fn new() -> Dir {
+        not_as_root();
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let d = std::env::temp_dir().join(format!("ctrl-lockstate-{}-{}", std::process::id(), N.fetch_add(1, SeqCst)));
         let _ = std::fs::remove_dir_all(&d);

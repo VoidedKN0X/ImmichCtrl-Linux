@@ -38,9 +38,19 @@ struct Strict {
     rows: HashMap<u32, Account>,
 }
 
+/// The build machine runs the tests as root, whom a folder without write permission doesn't stop: this test's
+/// thread (only that one) opens files as somebody else. Without root nothing changes.
+fn not_as_root() {
+    unsafe extern "C" {
+        fn setfsuid(uid: u32) -> i32;
+    }
+    unsafe { setfsuid(65534) };
+}
+
 struct Dir(PathBuf);
 impl Dir {
     fn new() -> Dir {
+        not_as_root();
         static N: AtomicU32 = AtomicU32::new(0);
         let d = std::env::temp_dir().join(format!("intact-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&d).unwrap();
