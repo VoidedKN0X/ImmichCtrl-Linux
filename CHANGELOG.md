@@ -4,6 +4,10 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.20 (2026-12-25)
+
+The Backup page now says when photos or videos couldn't be backed up. Until now a backup whose uploads failed ended with "Last checked at" and a full bar, as if all was well. Now it says how many couldn't be uploaded and why, also after closing ImmichCtrl, until they are on the server. A folder that can't be opened is named too. Tried on a phone against a stand-in server: uploads the server sends on to another address, no server, a folder without access, and then a good backup. Pictures the server hadn't taken weren't offered under "Free up space". Going by the code and its tests only: a full server, a file the server doesn't take or has in its trash, a backup that was cut off, and videos that wait for Wi-Fi. Not tried: deleting a photo while the server is away. On a server with Immich 4, some changes, such as favourites, don't work yet; 1.0.21 will bring that.
+
 ## v1.0.19 (2026-12-25)
 
 If the server answers a change or an upload by sending the app to another page, it no longer counts as done: you get a message that says so. The phone gives a short vibration on tabs, on a wrong PIN and when you hold a photo, as in the Android app.
