@@ -331,5 +331,11 @@
 "Unlocked, but this couldn't be saved. Is this phone's storage full?": "Entsperrt, aber das konnte nicht gespeichert werden. Ist der Speicher dieses Telefons voll?",
 "Try again": "Erneut versuchen",
 "App lock: what it saved was damaged, so the lock is off now. Set a PIN again.": "App-Sperre: Was sie gespeichert hatte, war beschädigt, deshalb ist die Sperre jetzt aus. Lege wieder eine PIN fest.",
-"The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "Der Server hat diese Änderung an eine andere Adresse ({host}) weitergeleitet, deshalb wurde sie nicht ausgeführt. Prüfe die Serveradresse in ImmichCtrl."
+"The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "Der Server hat diese Änderung an eine andere Adresse ({host}) weitergeleitet, deshalb wurde sie nicht ausgeführt. Prüfe die Serveradresse in ImmichCtrl.",
+"1 couldn't be uploaded": "1 konnte nicht hochgeladen werden",
+"{a0} couldn't be uploaded": "{a0} konnten nicht hochgeladen werden",
+"The last backup stopped before it was done.": "Die letzte Sicherung hörte auf, bevor sie fertig war.",
+"The server doesn't take this file.": "Der Server nimmt diese Datei nicht an.",
+"1 waits for Wi-Fi": "1 wartet auf WLAN",
+"{a0} wait for Wi-Fi": "{a0} warten auf WLAN"
 }

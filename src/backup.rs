@@ -129,7 +129,148 @@ pub struct Status {
     pub uploaded: usize,
     pub current: String,
     pub error: Option<String>,
+    /// Photos and videos that should be on the server but couldn't be backed up (they are part of `total`).
+    pub failed: usize,
+    /// Videos that only go on Wi-Fi, while there is none (part of `total` too).
+    pub for_wifi: usize,
+    /// A folder that couldn't be opened, and why.
+    pub folder: Option<String>,
+    /// What the backup waits for (Wi-Fi, charging); what went wrong before stays said beside it.
+    pub waiting: Option<String>,
     pub last_run: Option<String>,
+    /// Whose backup it is.
+    pub owner: String,
+}
+
+/// What came of the last check, kept in the account's folder: a photo that couldn't be backed up is said
+/// until it is, also after the app was closed.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Last {
+    /// When (Unix time).
+    at: i64,
+    total: usize,
+    /// The files that aren't on the server. While a backup runs: all it has to do, so one that was cut
+    /// off is known.
+    failed: std::collections::BTreeSet<String>,
+    /// The videos that wait for Wi-Fi.
+    for_wifi: std::collections::BTreeSet<String>,
+    /// A folder that couldn't be opened, and why.
+    folder: Option<String>,
+    /// Why the last one of the files isn't there, or what else went wrong.
+    why: Option<String>,
+    /// The problems the notification told already.
+    told: usize,
+}
+
+const LAST: &str = "backup-last.json";
+
+fn cut_off() -> Option<String> {
+    Some(crate::i18n::t("The last backup stopped before it was done.").into())
+}
+
+/// The notes that couldn't be written (a full phone): these count, not the older ones on the disk.
+static UNSAVED: std::sync::Mutex<std::collections::BTreeMap<String, Last>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn load_last(owner: &str) -> Last {
+    let dir = kept::data(owner);
+    {
+        let mut m = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+        if !dir.is_dir() {
+            m.remove(owner); // (signed out)
+        } else if let Some(l) = m.get(owner) {
+            return l.clone();
+        }
+    }
+    // (One that can't be read never says that all is well.)
+    let lost = || Last { why: cut_off(), ..Default::default() };
+    match std::fs::read(dir.join(LAST)) {
+        Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| lost()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Last::default(),
+        Err(_) => lost(),
+    }
+}
+
+fn save_last(owner: &str, l: &Last) {
+    let dir = kept::data(owner);
+    let ok = serde_json::to_vec(l).is_ok_and(|j| kept::write(&dir, LAST, &j));
+    let mut m = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    if ok || !dir.is_dir() {
+        m.remove(owner);
+    } else {
+        m.insert(owner.into(), l.clone());
+        // What the older one says isn't true any more, for the next start neither.
+        let _ = std::fs::remove_file(dir.join(LAST));
+    }
+}
+
+/// Not backed up since, and still on the phone.
+fn still_missing(f: &str, db: &Db) -> bool {
+    std::fs::metadata(f).map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |m| !db.files.get(f).is_some_and(|d| d.size == m.len() && d.mtime == mtime_secs(&m)))
+}
+
+/// "Last checked at" this: the time, with the day when it wasn't today.
+fn when(at: i64) -> Option<String> {
+    let (t, now) = (glib::DateTime::from_unix_local(at).ok()?, glib::DateTime::now_local().ok()?);
+    t.format(if t.ymd() == now.ymd() { "%H:%M" } else { "%x %H:%M" }).ok().map(|s| s.to_string())
+}
+
+/// What is known of `owner`'s last backup, from the disk (not on the main thread: the list can be long).
+fn known(owner: &str) -> Status {
+    let l = load_last(owner);
+    let had = l.failed.len();
+    let (mut failed, mut for_wifi) = (0, 0);
+    if had + l.for_wifi.len() > 0 {
+        let db = load_db(owner);
+        let count = |s: &std::collections::BTreeSet<String>| s.iter().filter(|f| still_missing(f, &db)).count();
+        (failed, for_wifi) = (count(&l.failed), count(&l.for_wifi));
+    }
+    Status { total: l.total, failed, for_wifi, folder: l.folder, error: l.why.filter(|_| had == 0 || failed > 0), last_run: (l.at > 0).then(|| when(l.at)).flatten(), owner: owner.into(), ..Default::default() }
+}
+
+impl Status {
+    /// The bar: full only when everything is backed up.
+    pub fn part(&self) -> f64 {
+        let of = |n: usize| if self.total == 0 { 0.0 } else { n as f64 / self.total as f64 };
+        if self.running {
+            of(self.done)
+        } else if self.failed + self.for_wifi > 0 {
+            of(self.total.saturating_sub(self.failed + self.for_wifi))
+        } else if self.error.is_none() && self.folder.is_none() && self.last_run.is_some() {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// What the Backup page says of a backup that isn't running.
+    pub fn text(&self) -> String {
+        let mut t = match &self.last_run {
+            Some(t) => crate::i18n::f("Last checked at {t}", &[("t", &t as &dyn std::fmt::Display)]),
+            None => crate::i18n::t("Idle").into(),
+        };
+        if self.uploaded > 0 {
+            t = crate::i18n::f("{t} · {a0} backed up", &[("t", &t as &dyn std::fmt::Display), ("a0", &self.uploaded as &dyn std::fmt::Display)]);
+        }
+        if self.failed > 0 {
+            t = format!("{t} · {}", couldnt(self.failed));
+        }
+        if self.for_wifi > 0 {
+            t = format!("{t} · {}", crate::i18n::plural("1 waits for Wi-Fi", "{a0} wait for Wi-Fi", self.for_wifi));
+        }
+        for e in self.folder.iter().chain(&self.error) {
+            t = crate::i18n::f("{t}\nProblem: {e}", &[("t", &t as &dyn std::fmt::Display), ("e", &e as &dyn std::fmt::Display)]);
+        }
+        if let Some(w) = &self.waiting {
+            t = format!("{t}\n{w}");
+        }
+        t
+    }
+}
+
+/// (Android's words, couldn_t_be_uploaded.)
+fn couldnt(n: usize) -> String {
+    crate::i18n::plural("1 couldn't be uploaded", "{a0} couldn't be uploaded", n)
 }
 
 thread_local! {
@@ -140,6 +281,21 @@ thread_local! {
 
 pub fn status() -> Status {
     STATUS.with(|s| s.borrow().clone())
+}
+
+/// For `owner`'s Backup page: a backup that runs, else what came of this account's last one.
+pub async fn status_of(owner: &str) -> Status {
+    let o = owner.to_string();
+    let mut s = rt::run(async move { tokio::task::spawn_blocking(move || known(&o)).await }).await.unwrap_or_default();
+    let now = status();
+    if now.running {
+        return now;
+    }
+    if now.owner == owner {
+        s.uploaded = now.uploaded;
+        s.waiting = now.waiting;
+    }
+    s
 }
 
 /// `f` runs on every status change for as long as `owner`'s screen is open (release::tie: the list
@@ -204,51 +360,59 @@ pub fn run_now(win: &Window) {
         return;
     }
     let p = prefs::load();
+    let Some(client) = win.client() else { return };
+    let owner = client.owner.to_string();
+    let wait = |why: &'static str| {
+        let owner = owner.clone();
+        rt::spawn_local(async move {
+            let s = status_of(&owner).await;
+            if !s.running {
+                publish(Status { waiting: Some(why.into()), ..s });
+            }
+        });
+    };
     if p.backup_wifi_only && !on_wifi() {
-        publish(Status { error: Some(crate::i18n::t("Waiting for Wi-Fi").into()), ..status() });
-        return;
+        return wait(crate::i18n::t("Waiting for Wi-Fi"));
     }
     if p.backup_charging_only && !charging() {
-        publish(Status { error: Some(crate::i18n::t("Waiting until the phone is charging").into()), ..status() });
-        return;
+        return wait(crate::i18n::t("Waiting until the phone is charging"));
     }
-    let Some(client) = win.client() else { return };
     let app = win.app().clone();
     let (tx, rx) = async_channel::unbounded::<Status>();
-    publish(Status { running: true, ..Default::default() });
-    rt::rt().spawn(async move {
-        let result = run(client, p, tx.clone()).await;
-        let mut last = Status::default();
-        last.last_run = glib::DateTime::now_local().ok().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string());
-        if let Err(e) = result {
-            last.error = Some(crate::ui::util::humanize(&e));
-        }
-        let _ = tx.send(last).await;
-    });
+    publish(Status { running: true, owner: owner.clone(), ..Default::default() });
+    let work = rt::rt().spawn(async move { run(client, p, tx).await });
     rt::spawn_local(async move {
-        let mut uploaded = 0;
         while let Ok(s) = rx.recv().await {
-            if s.running {
-                uploaded = s.uploaded;
-                publish(s);
-            } else {
-                let mut fin = s;
-                fin.uploaded = uploaded;
-                if uploaded > 0 {
-                    let n = gio::Notification::new(crate::i18n::t("Backup finished"));
-                    n.set_body(Some(&crate::i18n::f("{uploaded} photos and videos backed up to Immich", &[("uploaded", &uploaded as &dyn std::fmt::Display)])));
-                    n.set_icon(&gio::ThemedIcon::new("com.vknxworks.ImmichCtrl"));
-                    app.send_notification(Some("backup"), &n);
-                }
-                publish(fin);
-                break;
-            }
+            publish(s);
         }
+        // (Without an answer it broke off: what was noted at its start says so.)
+        let (uploaded, tell) = work.await.unwrap_or_default();
+        let o = owner.clone();
+        let fin = rt::run(async move { tokio::task::spawn_blocking(move || known(&o)).await }).await.unwrap_or_default();
+        let fin = Status { uploaded, owner, ..fin };
+        if uploaded > 0 || (tell && fin.failed > 0) {
+            let n = gio::Notification::new(crate::i18n::t("Backup finished"));
+            let text = if fin.failed == 0 {
+                crate::i18n::f("{uploaded} photos and videos backed up to Immich", &[("uploaded", &uploaded as &dyn std::fmt::Display)])
+            } else if uploaded == 0 {
+                couldnt(fin.failed)
+            } else {
+                format!("{}, {}", crate::i18n::f("{a0} backed up", &[("a0", &uploaded as &dyn std::fmt::Display)]), couldnt(fin.failed))
+            };
+            n.set_body(Some(&text));
+            n.set_icon(&gio::ThemedIcon::new("com.vknxworks.ImmichCtrl"));
+            app.send_notification(Some("backup"), &n);
+        }
+        publish(fin);
     });
 }
 
-fn scan(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+/// The photos and videos in `dir`. `shut`: the folders that couldn't be opened, and why.
+fn scan(dir: &Path, out: &mut Vec<PathBuf>, shut: &mut Vec<(PathBuf, std::io::Error)>) {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => return shut.push((dir.into(), e)),
+    };
     for e in rd.flatten() {
         let p = e.path();
         let name = e.file_name().to_string_lossy().to_string();
@@ -256,7 +420,7 @@ fn scan(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         if p.is_dir() {
-            scan(&p, out);
+            scan(&p, out, shut);
         } else if let Some(ext) = p.extension().map(|x| x.to_string_lossy().to_lowercase()) {
             if PHOTO_EXT.contains(&ext.as_str()) || VIDEO_EXT.contains(&ext.as_str()) {
                 out.push(p);
@@ -293,28 +457,80 @@ fn rfc3339(t: std::time::SystemTime) -> String {
     glib::DateTime::from_unix_utc(secs).ok().and_then(|d| d.format_iso8601().ok()).map(|s| s.to_string()).unwrap_or_default()
 }
 
-async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>) -> Result<()> {
-    let mut files = vec![];
-    for f in &p.backup_folders {
-        scan(Path::new(f), &mut files);
+/// One backup, and the note of what came of it, however it ends. Returns how many were uploaded, and
+/// whether there are problems the notification didn't tell yet.
+async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>) -> (usize, bool) {
+    let owner = client.owner.to_string();
+    let mut st = Status { running: true, owner: owner.clone(), ..Default::default() };
+    // (Until the files are looked through, what was missing is missing still.)
+    let Last { failed: mut left, mut for_wifi, told, .. } = load_last(&owner);
+    let ended = go(&client, &p, &tx, &mut st, &mut left, &mut for_wifi).await;
+    // (As on Android: a backup that found no server is tried again without a word outside the app.)
+    let tell = ended.is_ok() && !left.is_empty() && left.len() != told;
+    if let Err(e) = ended {
+        st.error = Some(crate::ui::util::humanize(&e));
     }
-    fill_ids(&client).await?;
-    let db = read_db(&client).await?;
+    let last = Last { at: glib::real_time() / 1_000_000, total: st.total.max(left.len()) + for_wifi.len(), for_wifi, folder: st.folder.clone(), why: st.error.clone(), told: if tell || left.is_empty() { left.len() } else { told }, failed: left };
+    let _ = tokio::task::spawn_blocking(move || save_last(&owner, &last)).await;
+    (st.uploaded, tell)
+}
+
+fn name_of(path: &str) -> String {
+    Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+fn said(path: &str, e: &anyhow::Error) -> String {
+    format!("{}: {}", name_of(path), crate::ui::util::humanize(e))
+}
+
+/// `left`: what should be on the server and isn't (yet); `for_wifi`: the videos that wait for it.
+async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status>, st: &mut Status, left: &mut std::collections::BTreeSet<String>, for_wifi: &mut std::collections::BTreeSet<String>) -> Result<()> {
+    let (mut files, mut shut) = (vec![], vec![]);
+    for f in &p.backup_folders {
+        scan(Path::new(f), &mut files, &mut shut);
+    }
+    // (A phone without a Videos folder has no videos: that is no problem.)
+    let usual = prefs::Prefs::default().backup_folders;
+    shut.retain(|(d, e)| e.kind() != std::io::ErrorKind::NotFound || d.is_symlink() || !usual.iter().any(|u| Path::new(u) == d));
+    st.folder = shut.last().map(|(d, e)| format!("{}: {}", d.display(), crate::plain::cause(&e.to_string())));
+    let filled = fill_ids(client).await;
+    let db = read_db(client).await?;
+    // From here on anew, except for what is in a folder that can't be looked into now.
+    for l in [&mut *left, &mut *for_wifi] {
+        l.retain(|f| shut.iter().any(|(d, _)| Path::new(f).starts_with(d)));
+    }
     // What's new or changed since the last run.
     let (wifi, since) = (on_wifi(), since_secs(&p.backup_since));
     let mut todo = vec![];
     for f in files {
-        let Ok(md) = std::fs::metadata(&f) else { continue };
-        let mtime = mtime_secs(&md);
         let key = f.display().to_string();
-        if !wanted(db.files.get(&key), md.len(), mtime, is_video(&f), &p, wifi, since) {
+        let md = match std::fs::metadata(&f) {
+            Ok(md) => md,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                st.error = Some(said(&key, &e.into()));
+                left.insert(key);
+                continue;
+            }
+        };
+        let mtime = mtime_secs(&md);
+        if !wanted(db.files.get(&key), md.len(), mtime, is_video(&f), p, wifi, since) {
+            if wanted(db.files.get(&key), md.len(), mtime, is_video(&f), p, true, since) {
+                for_wifi.insert(key);
+            }
             continue;
         }
+        left.insert(key);
         todo.push((f, md.len(), mtime, md.modified().unwrap_or(std::time::UNIX_EPOCH)));
     }
-    let total = todo.len();
-    let mut st = Status { running: true, total, ..Default::default() };
+    st.total = todo.len();
     let _ = tx.send(st.clone()).await;
+    filled?;
+    if !todo.is_empty() {
+        let (owner, told) = (client.owner.to_string(), load_last(&client.owner).told);
+        let start = Last { at: glib::real_time() / 1_000_000, total: todo.len() + for_wifi.len(), failed: left.clone(), for_wifi: for_wifi.clone(), folder: st.folder.clone(), why: cut_off(), told };
+        tokio::task::spawn_blocking(move || save_last(&owner, &start)).await?;
+    }
     let device_id = format!("immichctrl-linux-{}", glib::host_name());
     let mut synced: HashMap<PathBuf, Vec<String>> = HashMap::new();
     for chunk in todo.chunks(50) {
@@ -330,8 +546,7 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
                 }
                 Err(e) => {
                     st.done += 1;
-                    let name = item.0.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    st.error = Some(format!("{name}: {}", crate::ui::util::humanize(&e)));
+                    st.error = Some(said(&item.0.display().to_string(), &e));
                 }
             }
         }
@@ -356,7 +571,12 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
                 uploads.push((f.clone(), *size, *mtime, *modified, sum.clone()));
             } else {
                 if let Some(id) = safe.get(&key) {
+                    left.remove(&key);
                     noted.push((key, Done { size: *size, mtime: *mtime, checksum: sum.clone(), id: id.clone() }));
+                } else {
+                    // In the server's trash, or a kind of file it doesn't take.
+                    let r = check.results.iter().find(|r| r.id == key);
+                    st.error = Some(if r.is_some_and(|r| r.is_trashed) { in_trash(1) } else { format!("{}: {}", name_of(&key), crate::i18n::t("The server doesn't take this file.")) });
                 }
                 st.done += 1;
             }
@@ -380,6 +600,7 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
                     if let Some(folder) = f.parent() {
                         synced.entry(folder.to_path_buf()).or_default().push(s.id.clone());
                     }
+                    left.remove(&f.display().to_string());
                     noted.push((f.display().to_string(), Done { size, mtime, checksum: sum, id: s.id }));
                 }
                 Ok(_) => st.error = Some(in_trash(1)),
@@ -393,7 +614,7 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
     // Album sync: each phone folder becomes an Immich album of the same name.
     // A bonus: the photos themselves are already uploaded, so a failure here isn't one of the backup.
     if p.album_sync && !synced.is_empty() {
-        let _ = file_into_albums(&client, synced).await;
+        let _ = file_into_albums(client, synced).await;
     }
     Ok(())
 }
@@ -595,10 +816,8 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
         .text("isFavorite", "false")
         .part("assetData", part);
     let resp = Client::change(client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form)).await?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        return Err(crate::api::ApiError { status, message: status.canonical_reason().unwrap_or("error").into() }.into());
-    }
+    // (With the server's own words: a full quota, say.)
+    let resp = Client::check(resp).await?;
     // An answer that can't be read, or that names no photo, is not "backed up".
     let v: serde_json::Value = resp.json().await?;
     let id = v["id"].as_str().unwrap_or_default().to_string();
@@ -818,7 +1037,7 @@ pub fn backed_up_paths(owner: &str) -> std::collections::HashSet<String> {
 /// The photos and videos in `dir` and its subfolders.
 pub fn media_in(dir: &Path) -> Vec<PathBuf> {
     let mut v = vec![];
-    scan(dir, &mut v);
+    scan(dir, &mut v, &mut vec![]);
     v.sort();
     v.reverse();
     v
@@ -992,12 +1211,14 @@ mod tests {
             std::fs::write(d.join(f), b"x").unwrap();
         }
         let mut out = vec![];
-        scan(&d, &mut out);
+        scan(&d, &mut out, &mut vec![]);
         let mut names: Vec<String> = out.iter().map(|p| p.strip_prefix(&d).unwrap().display().to_string()).collect();
         names.sort();
         assert_eq!(names, ["Trip/c.png", "a.JPG", "b.heic", "clip.MP4"]);
         assert!(is_video(Path::new("x/clip.MP4")) && !is_video(Path::new("x/a.JPG")));
-        scan(&d.join("missing"), &mut out);
+        let mut shut = vec![];
+        scan(&d.join("missing"), &mut out, &mut shut);
+        assert_eq!(shut.len(), 1);
         assert_eq!(out.len(), 4);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1150,6 +1371,122 @@ mod tests {
             assert_eq!((r.files.len(), r.kept, bin.lock().unwrap().len()), (goes, 1 - goes, goes), "{kept}");
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    /// a.jpg goes through; the others end as their names say.
+    fn run_server(dir: &Path) -> crate::api::fake::Fake {
+        use crate::api::fake::{serve, Answer};
+        let dir = dir.display().to_string();
+        serve(move |_, path, body| match path {
+            _ if path.ends_with("/assets/bulk-upload-check") => {
+                let row = |n: &str| {
+                    let rest = match n {
+                        "bin" => r#""action":"reject","reason":"duplicate","assetId":"t1","isTrashed":true"#,
+                        "odd" => r#""action":"reject","reason":"unsupported-format""#,
+                        _ => r#""action":"accept""#,
+                    };
+                    format!("{{\"id\":\"{dir}/{n}.jpg\",{rest}}}")
+                };
+                Answer::Json(200, format!("{{\"results\":[{}]}}", ["a", "full", "bin", "odd"].iter().filter(|n| body.contains(&format!("/{n}.jpg"))).map(|n| row(n)).collect::<Vec<_>>().join(",")))
+            }
+            _ if body.contains("full.jpg") => Answer::Json(400, r#"{"message":"Quota has been exceeded!"}"#.into()),
+            _ => Answer::Json(201, r#"{"id":"n1","status":"created"}"#.into()),
+        })
+    }
+
+    async fn run_with(owner: &str, dir: &Path, names: &[&str], change: impl FnOnce(&mut Client, &mut prefs::Prefs)) -> ((usize, bool), Status) {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        for n in names {
+            std::fs::write(dir.join(format!("{n}.jpg")), n).unwrap();
+        }
+        let mut c = run_server(dir).client;
+        c.owner = owner.into();
+        let mut p = prefs::Prefs { backup_folders: vec![dir.display().to_string()], album_sync: false, backup_since: String::new(), ..Default::default() };
+        change(&mut c, &mut p);
+        let (tx, _rx) = async_channel::unbounded();
+        (run(c, p, tx).await, known(owner))
+    }
+
+    #[tokio::test]
+    async fn what_couldnt_be_backed_up_is_said_until_it_is() {
+        let _turn = crate::data::kept::TURN.lock().await;
+        let owner = kept::mark("run-test");
+        kept::forget(&owner);
+        kept::open(&owner);
+        let d = std::env::temp_dir().join(format!("immichctrl-run-{}", std::process::id()));
+        assert_eq!(known(&owner).text(), "Idle");
+        // Each way one photo can fail beside one that goes through: a full server, its trash, an odd file.
+        for (n, why) in [("full", "full.jpg: Quota has been exceeded!".to_string()), ("bin", in_trash(1)), ("odd", "odd.jpg: The server doesn't take this file.".to_string())] {
+            kept::forget(&owner);
+            kept::open(&owner);
+            let (r, st) = run_with(&owner, &d, &["a", n], |_, _| ()).await;
+            assert_eq!((r, st.failed, st.error.as_deref()), ((1, true), 1, Some(why.as_str())), "{n}");
+            assert!(st.text().contains(" · 1 couldn't be uploaded\nProblem: ") && st.part() < 1.0);
+            assert_eq!(load_db(&owner).files.len(), 1);
+            // The next check says it again on the page, but not in a notification.
+            let (r, st) = run_with(&owner, &d, &["a", n], |_, _| ()).await;
+            assert_eq!((r.1, st.failed), (false, 1), "{n}");
+            // Put on the server in another way since: said no more.
+            let f = d.join(format!("{n}.jpg"));
+            let md = std::fs::metadata(&f).unwrap();
+            note(&owner, &f, md.len(), mtime_secs(&md), "s", "i");
+            let st = known(&owner);
+            assert!(st.failed == 0 && st.error.is_none() && st.part() == 1.0);
+        }
+        // No server: nothing goes, all is counted, and no notification.
+        kept::forget(&owner);
+        kept::open(&owner);
+        let gone = |c: &mut Client, _: &mut prefs::Prefs| c.base = "http://127.0.0.1:9/api".into();
+        let (r, st) = run_with(&owner, &d, &["a", "b"], gone).await;
+        assert_eq!((r, st.failed, st.part()), ((0, false), 2, 0.0));
+        assert!(st.error.is_some() && st.text().contains("2 couldn't be uploaded"));
+        // A folder that was chosen and isn't there; a phone without a Videos folder is fine.
+        kept::forget(&owner);
+        kept::open(&owner);
+        let (r, st) = run_with(&owner, &d, &["a"], |_, p| p.backup_folders.push("/nowhere/card".into())).await;
+        assert!(r == (1, false) && st.failed == 0 && st.folder.as_deref().is_some_and(|e| e.starts_with("/nowhere/card: ")) && st.part() == 0.0);
+        // It is still said when the file that failed beside it got there another way.
+        let (_, st) = run_with(&owner, &d, &["a", "full"], |_, p| p.backup_folders.push("/nowhere/card".into())).await;
+        assert!(st.failed == 1 && st.error.is_some() && st.folder.is_some() && st.text().matches("Problem: ").count() == 2);
+        let f = d.join("full.jpg");
+        let md = std::fs::metadata(&f).unwrap();
+        note(&owner, &f, md.len(), mtime_secs(&md), "s", "i");
+        let st = known(&owner);
+        assert!(st.failed == 0 && st.error.is_none() && st.folder.is_some() && st.part() == 0.0);
+        // Videos that wait for Wi-Fi: said, apart from what failed. The note is what a run on mobile data leaves.
+        let clip = d.join("clip.mp4");
+        std::fs::write(&clip, "clip").unwrap();
+        save_last(&owner, &Last { at: 1, total: 2, for_wifi: [clip.display().to_string()].into(), ..Default::default() });
+        let st = known(&owner);
+        assert!(st.failed == 0 && st.for_wifi == 1 && st.part() == 0.5 && st.text().ends_with(" · 1 waits for Wi-Fi"), "{}", st.text());
+        // A note that can't be written (its place is taken) counts all the same, over the older good one.
+        kept::forget(&owner);
+        kept::open(&owner);
+        run_with(&owner, &d, &["a"], |_, _| ()).await;
+        assert_eq!(known(&owner).part(), 1.0);
+        let at = kept::data(&owner).join(LAST);
+        std::fs::remove_file(&at).unwrap();
+        std::fs::create_dir_all(at.join("x")).unwrap();
+        assert_eq!(known(&owner).error, cut_off());
+        let (_, st) = run_with(&owner, &d, &["a", "full"], |_, _| ()).await;
+        assert!(st.failed == 1 && st.part() < 1.0 && st.error.as_deref().is_some_and(|e| e.starts_with("full.jpg: ")));
+        std::fs::remove_dir_all(&at).unwrap();
+        run_with(&owner, &d, &["a"], |_, _| ()).await;
+        assert!(UNSAVED.lock().unwrap().get(&owner).is_none() && at.is_file());
+        // Cut off halfway: what it had to do counts, less what was noted.
+        std::fs::write(d.join("late.jpg"), "late").unwrap();
+        let all = ["a", "late"].iter().map(|n| d.join(format!("{n}.jpg")).display().to_string()).collect();
+        save_last(&owner, &Last { at: 1, total: 2, failed: all, why: cut_off(), ..Default::default() });
+        let st = known(&owner);
+        assert!(st.failed == 1 && st.error == cut_off() && st.part() == 0.5);
+        // A note that can't be read doesn't say that all is well.
+        std::fs::write(kept::data(&owner).join(LAST), "{\"at\":").unwrap();
+        assert_eq!(known(&owner).error, cut_off());
+        // Signed out: gone with the account.
+        kept::forget(&owner);
+        assert_eq!(known(&owner).text(), "Idle");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

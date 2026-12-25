@@ -170,7 +170,7 @@ impl Client {
         })
     }
 
-    async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
+    pub(crate) async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
         let status = resp.status();
         if status.is_success() {
             return Ok(resp);

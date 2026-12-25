@@ -331,5 +331,11 @@
 "Unlocked, but this couldn't be saved. Is this phone's storage full?": "Ontgrendeld, maar dit kon niet worden opgeslagen. Is de opslag van deze telefoon vol?",
 "Try again": "Opnieuw proberen",
 "App lock: what it saved was damaged, so the lock is off now. Set a PIN again.": "App-vergrendeling: wat ervan was opgeslagen, was beschadigd, dus de vergrendeling staat nu uit. Stel opnieuw een pincode in.",
-"The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "De server stuurde deze wijziging door naar een ander adres ({host}), dus ze is niet uitgevoerd. Controleer het serveradres in ImmichCtrl."
+"The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "De server stuurde deze wijziging door naar een ander adres ({host}), dus ze is niet uitgevoerd. Controleer het serveradres in ImmichCtrl.",
+"1 couldn't be uploaded": "1 kon niet worden geüpload",
+"{a0} couldn't be uploaded": "{a0} konden niet worden geüpload",
+"The last backup stopped before it was done.": "De laatste back-up stopte voor hij klaar was.",
+"The server doesn't take this file.": "De server neemt dit bestand niet aan.",
+"1 waits for Wi-Fi": "1 wacht op wifi",
+"{a0} wait for Wi-Fi": "{a0} wachten op wifi"
 }

@@ -331,5 +331,11 @@
 "Unlocked, but this couldn't be saved. Is this phone's storage full?": "Déverrouillé, mais cela n'a pas pu être enregistré. Le stockage de ce téléphone est-il plein ?",
 "Try again": "Réessayer",
 "App lock: what it saved was damaged, so the lock is off now. Set a PIN again.": "Verrouillage de l'appli : ses données étaient abîmées, le verrouillage est donc désactivé. Choisissez de nouveau un code PIN.",
-"The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "Le serveur a renvoyé cette modification vers une autre adresse ({host}), elle n'a donc pas été effectuée. Vérifiez l'adresse du serveur dans ImmichCtrl."
+"The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "Le serveur a renvoyé cette modification vers une autre adresse ({host}), elle n'a donc pas été effectuée. Vérifiez l'adresse du serveur dans ImmichCtrl.",
+"1 couldn't be uploaded": "Envoi impossible : 1",
+"{a0} couldn't be uploaded": "Envoi impossible : {a0}",
+"The last backup stopped before it was done.": "La dernière sauvegarde s'est arrêtée avant la fin.",
+"The server doesn't take this file.": "Le serveur n'accepte pas ce fichier.",
+"1 waits for Wi-Fi": "1 en attente du Wi-Fi",
+"{a0} wait for Wi-Fi": "{a0} en attente du Wi-Fi"
 }

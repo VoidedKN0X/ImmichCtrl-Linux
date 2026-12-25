@@ -13,7 +13,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let owner = win.client().map(|c| c.owner).unwrap_or_default();
 
     let status = adw::PreferencesGroup::builder().title(crate::i18n::t("Status")).build();
-    let state = adw::ActionRow::builder().title(crate::i18n::t("Backup")).subtitle(crate::i18n::t("Idle")).build();
+    let state = adw::ActionRow::builder().title(crate::i18n::t("Backup")).subtitle(" ").build();
     let bar = gtk::ProgressBar::builder().valign(gtk::Align::Center).width_request(80).build();
     state.add_suffix(&bar);
     status.add(&state);
@@ -24,23 +24,29 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let (state, bar) = (state.clone(), bar.clone());
         move |s: &backup::Status| {
             if s.running {
-                state.set_subtitle(&if s.total == 0 { crate::i18n::t("Looking for new photos…").to_string() } else { crate::i18n::f("{a0} of {a1} · {a2}", &[("a0", &s.done as &dyn std::fmt::Display), ("a1", &s.total as &dyn std::fmt::Display), ("a2", &s.current as &dyn std::fmt::Display)]) });
-                bar.set_fraction(if s.total == 0 { 0.0 } else { s.done as f64 / s.total as f64 });
+                state.set_subtitle(&gtk::glib::markup_escape_text(&if s.total == 0 { crate::i18n::t("Looking for new photos…").to_string() } else { crate::i18n::f("{a0} of {a1} · {a2}", &[("a0", &s.done as &dyn std::fmt::Display), ("a1", &s.total as &dyn std::fmt::Display), ("a2", &s.current as &dyn std::fmt::Display)]) }));
             } else {
-                let mut t = match &s.last_run { Some(t) => crate::i18n::f("Last checked at {t}", &[("t", &t as &dyn std::fmt::Display)]), None => crate::i18n::t("Idle").into() };
-                if s.uploaded > 0 {
-                    t = crate::i18n::f("{t} · {a0} backed up", &[("t", &t as &dyn std::fmt::Display), ("a0", &s.uploaded as &dyn std::fmt::Display)]);
-                }
-                if let Some(e) = &s.error {
-                    t = crate::i18n::f("{t}\nProblem: {e}", &[("t", &t as &dyn std::fmt::Display), ("e", &e as &dyn std::fmt::Display)]);
-                }
-                state.set_subtitle(&gtk::glib::markup_escape_text(&t));
-                bar.set_fraction(if s.error.is_none() && s.last_run.is_some() { 1.0 } else { 0.0 });
+                state.set_subtitle(&gtk::glib::markup_escape_text(&s.text()));
             }
+            bar.set_fraction(s.part());
+            // (What went wrong needs the width, and a bar that isn't full says less than it.)
+            bar.set_visible(s.running || s.part() == 1.0);
         }
     };
-    show(&backup::status());
-    backup::on_status(&state, show);
+    // What is known of the last one comes from the disk.
+    let read = {
+        let (show, owner) = (show.clone(), owner.clone());
+        move || {
+            let (show, owner) = (show.clone(), owner.clone());
+            crate::rt::spawn_local(async move { show(&backup::status_of(&owner).await) });
+        }
+    };
+    read();
+    {
+        let owner = owner.clone();
+        // (Another account's backup that ended says nothing about this one's.)
+        backup::on_status(&state, move |s| if s.running || s.owner == *owner { show(s) } else { read() });
+    }
     {
         let win = win.clone();
         now.connect_activated(move |_| backup::run_now(&win));
