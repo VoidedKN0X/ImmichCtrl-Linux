@@ -851,15 +851,11 @@ impl LinkOptions {
         (self.days > 0).then(|| glib::DateTime::now_utc().ok()?.add_days(self.days).ok()?.format_iso8601().ok().map(|s| s.to_string())).flatten()
     }
 
-    /// The fields for changing a link. The date is left out when it is kept; "never" is said as null, and
-    /// servers before Immich 3 need `changeExpiryTime` with it.
-    fn fields(&self, major: u32) -> serde_json::Value {
+    /// The fields for changing a link. The date is left out when it is kept; "never" is said as null.
+    fn fields(&self) -> serde_json::Value {
         let mut v = json!({"description": self.description, "password": self.password, "allowDownload": self.download, "allowUpload": self.upload, "showMetadata": self.metadata});
         if !self.keep_expiry {
             v["expiresAt"] = json!(self.expires_at());
-            if major < 3 {
-                v["changeExpiryTime"] = json!(true);
-            }
         }
         v
     }
@@ -930,7 +926,7 @@ pub fn edit_link(win: &Window, client: Client, l: &crate::api::models::SharedLin
     let (w, id, then) = (win.clone(), l.id.clone(), Rc::new(then));
     link_options(win, t("Link options"), now, l.album.is_some(), l.expires_at.as_deref(), t("Save"), move |o| {
         let (c, id, then) = (client.clone(), id.clone(), then.clone());
-        sheet::task(&w, t("Link updated").into(), async move { c.update_shared_link(&id, o.fields(crate::ui::actions::server().major)).await }, move || then());
+        sheet::task(&w, t("Link updated").into(), async move { c.update_shared_link(&id, o.fields()).await }, move || then());
     });
 }
 
@@ -1003,12 +999,11 @@ mod tests {
     #[test]
     fn a_link_keeps_its_date_unless_another_is_chosen() {
         let mut o = LinkOptions { description: "x".into(), days: 0, password: String::new(), download: true, upload: false, metadata: true, keep_expiry: true };
-        assert!(o.fields(3).get("expiresAt").is_none());
+        assert!(o.fields().get("expiresAt").is_none());
         o.keep_expiry = false;
-        let v = o.fields(2);
+        let v = o.fields();
         assert!(v["expiresAt"].is_null() && v.as_object().unwrap().contains_key("expiresAt"));
-        assert_eq!(v["changeExpiryTime"], json!(true));
         o.days = 7;
-        assert!(o.fields(3)["expiresAt"].is_string() && o.fields(3).get("changeExpiryTime").is_none());
+        assert!(o.fields()["expiresAt"].is_string());
     }
 }

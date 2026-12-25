@@ -77,9 +77,10 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
     // "On this day".
     let (win2, c2) = (win.clone(), client.clone());
     rt::spawn_local(async move {
-        let now = gtk::glib::DateTime::now_utc().ok().and_then(|d| d.format_iso8601().ok()).map(|s| s.to_string()).unwrap_or_default();
+        let now = crate::api::calls::now_iso();
+        let day = gtk::glib::DateTime::now_local().ok().and_then(|d| d.format("%Y-%m-%d").ok()).map(|s| s.to_string()).unwrap_or_default();
         let c = c2.clone();
-        let Ok(list) = rt::run(async move { c.memories(&now).await }).await else { return };
+        let Ok(list) = rt::run(async move { c.memories(&day, &now).await }).await else { return };
         for m in list.into_iter().filter(|m| !m.assets.is_empty()) {
             let years = m.data.get("year").and_then(|y| y.as_i64()).map(|y| {
                 let this_year = gtk::glib::DateTime::now_local().map(|d| d.year() as i64).unwrap_or(y);

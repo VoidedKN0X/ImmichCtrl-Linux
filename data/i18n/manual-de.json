@@ -233,7 +233,6 @@
 "They stay safe on your Immich server, and go to this phone's trash first.": "Sie bleiben sicher auf deinem Immich-Server und kommen zuerst in den Papierkorb dieses Telefons.",
 "This build has no map": "Diese Version hat keine Karte",
 "This photo isn't in a stack": "Dieses Foto ist in keinem Stapel",
-"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x and 3.x, so some things may not work.": "Auf diesem Server läuft Immich {a0}.{a1}.{a2}. ImmichCtrl ist für Immich 2.x und 3.x gemacht, daher funktioniert manches vielleicht nicht.",
 "This server runs {cur}": "Auf diesem Server läuft {cur}",
 "Through the phone's fingerprint reader (fprintd). The PIN still works.": "Über den Fingerabdruckleser des Telefons (fprintd). Die PIN funktioniert weiterhin.",
 "Thumbnails and previews kept on the phone": "Vorschaubilder, die auf dem Telefon gespeichert werden",
@@ -337,5 +336,8 @@
 "The last backup stopped before it was done.": "Die letzte Sicherung hörte auf, bevor sie fertig war.",
 "The server doesn't take this file.": "Der Server nimmt diese Datei nicht an.",
 "1 waits for Wi-Fi": "1 wartet auf WLAN",
-"{a0} wait for Wi-Fi": "{a0} warten auf WLAN"
+"{a0} wait for Wi-Fi": "{a0} warten auf WLAN",
+"Newer Immich version": "Neuere Immich-Version",
+"This server runs Immich {a0}.{a1}.{a2}, which is newer than ImmichCtrl has been tested with. Most things should keep working. If something doesn't, look for an app update.": "Dieser Server läuft mit Immich {a0}.{a1}.{a2}. Das ist neuer als die Versionen, mit denen ImmichCtrl getestet wurde. Das meiste sollte weiter funktionieren. Falls etwas nicht geht, suche nach einem App-Update.",
+"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Dieser Server läuft mit Immich {a0}.{a1}.{a2}. ImmichCtrl ist für Immich 2.x, 3.x und 4.x gebaut, daher funktioniert manches vielleicht nicht. Aktualisiere den Server, wenn möglich."
 }

@@ -762,7 +762,6 @@
 "This phone's keyring isn't answering, so these albums can't be opened now. They're still there. Try again in a moment.": "De sleutelbos van deze telefoon antwoordt niet, dus deze albums kunnen nu niet geopend worden. Ze zijn er nog. Probeer het zo meteen opnieuw.",
 "This phone's keyring isn't answering, so this can't be saved now. Try again in a moment.": "De sleutelbos van deze telefoon antwoordt niet, dus dit kan nu niet worden bewaard. Probeer het zo opnieuw.",
 "This photo isn't in a stack": "Deze foto zit niet in een stapel",
-"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x and 3.x, so some things may not work.": "Deze server draait Immich {a0}.{a1}.{a2}. ImmichCtrl is gemaakt voor Immich 2.x en 3.x, dus sommige dingen werken misschien niet.",
 "This server runs {cur}": "Deze server draait {cur}",
 "Through the phone's fingerprint reader (fprintd). The PIN still works.": "Via de vingerafdruklezer van de telefoon (fprintd). De pincode blijft werken.",
 "Thumbnails and previews kept on the phone": "Miniaturen en voorbeelden die op de telefoon bewaard worden",
@@ -944,5 +943,8 @@
 "The last backup stopped before it was done.": "De laatste back-up stopte voor hij klaar was.",
 "The server doesn't take this file.": "De server neemt dit bestand niet aan.",
 "1 waits for Wi-Fi": "1 wacht op wifi",
-"{a0} wait for Wi-Fi": "{a0} wachten op wifi"
+"{a0} wait for Wi-Fi": "{a0} wachten op wifi",
+"Newer Immich version": "Nieuwere versie van Immich",
+"This server runs Immich {a0}.{a1}.{a2}, which is newer than ImmichCtrl has been tested with. Most things should keep working. If something doesn't, look for an app update.": "Deze server draait Immich {a0}.{a1}.{a2}. Die is nieuwer dan de versies waarmee ImmichCtrl is getest. Het meeste zou moeten blijven werken. Werkt er iets niet, kijk dan of er een update van de app is.",
+"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Deze server draait Immich {a0}.{a1}.{a2}. ImmichCtrl is gemaakt voor Immich 2.x, 3.x en 4.x, dus sommige dingen werken misschien niet. Werk de server bij als dat kan."
 }

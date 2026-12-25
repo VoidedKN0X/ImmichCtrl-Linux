@@ -171,8 +171,9 @@ async fn adopt_in(old: &std::path::Path, clients: &[crate::api::Client], trash: 
                     whose = Some(c.owner.clone());
                     break;
                 }
-                // Immich says 400 for an album that isn't there or isn't yours.
-                Err(e) if e.downcast_ref::<crate::api::ApiError>().is_some_and(|e| matches!(e.status.as_u16(), 400 | 404)) => {}
+                // Immich says 400 for an album that isn't there or isn't yours. Anything else (a page of
+                // something in between, a server that doesn't know the call) says nothing about the album.
+                Err(e) if e.downcast_ref::<crate::api::ApiError>().is_some_and(|e| e.told && e.status.as_u16() == 400) => {}
                 _ => sure = false,
             }
         }
@@ -226,6 +227,11 @@ mod tests {
         adopt_in(&d, &[has("mine", &a), dead], &trash).await;
         assert!(root(&a).join("mine/p1-a.jpg").exists() && !d.join("mine").exists());
         assert!(d.join("theirs/p1-a.jpg").exists() && d.join("unknown/p1-a.jpg").exists() && trashed.lock().unwrap().is_empty());
+        // Refusals that aren't Immich's word about the album: they stay too.
+        for (code, body) in [(404, r#"{"message":"Cannot GET /api/albums/unknown"}"#), (404, "<html>"), (400, "<html>"), (403, "{}")] {
+            adopt_in(&d, &[serve(move |_, _, _| Answer::Json(code, body.into())).client], &trash).await;
+            assert!(d.join("unknown/p1-a.jpg").exists() && trashed.lock().unwrap().is_empty(), "{code} {body}");
+        }
         // Nobody signed in: not known either.
         adopt_in(&d, &[], &trash).await;
         assert!(d.join("unknown").exists());

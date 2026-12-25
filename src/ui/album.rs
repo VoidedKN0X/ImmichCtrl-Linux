@@ -297,9 +297,9 @@ impl Page {
                 let this = p.clone();
                 let name = p.album.borrow().album_name.clone();
                 sheet::confirm(&p.win, &f("Leave \"{a0}\"?", &[("a0", &name)]), t("You'll no longer see this album unless it's shared with you again."), t("Leave"), true, move || {
-                    let (c, id) = (this.client.clone(), this.id.clone());
+                    let (c, id, me) = (this.client.clone(), this.id.clone(), this.me());
                     let p = this.clone();
-                    sheet::task(&this.win, t("Left the album").into(), async move { c.remove_album_user(&id, "me").await }, move || p.gone());
+                    sheet::task(&this.win, t("Left the album").into(), async move { c.remove_album_user(&id, &me).await }, move || p.gone());
                 });
             })));
         }

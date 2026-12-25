@@ -7,25 +7,17 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::api::models::{Album, Asset, AssetDto, Exif};
 use crate::api::Client;
 use crate::i18n::{f, plural, t};
 use crate::rt;
-use crate::ui::{actions, sheet, util, viewer_extra, window::Window};
+use crate::ui::{sheet, util, viewer_extra, window::Window};
 
 /// The time on the clock where it was taken: `localDateTime` is that time, written as if it were UTC.
 fn clock(iso: &str) -> Option<glib::DateTime> {
     glib::DateTime::from_iso8601(iso, Some(&glib::TimeZone::utc())).ok()
-}
-
-/// What Immich wants for `stars` (0 = none): nothing at all since version 3, 0 before.
-fn rating(stars: u32, major: u32) -> Value {
-    match stars {
-        0 if major >= 3 => Value::Null,
-        n => json!(n),
-    }
 }
 
 fn place_of(e: &Exif) -> String {
@@ -322,9 +314,8 @@ fn stars(win: &Window, client: &Client, col: &gtk::Box, id: &str, now: u32) {
             now.set(next);
             show();
             let (c, id, now, show, w) = (c.clone(), id.clone(), now.clone(), show.clone(), w.clone());
-            let v = rating(next, actions::server().major);
             rt::spawn_local(async move {
-                if let Err(e) = rt::run(async move { c.update_asset(&id, json!({"rating": v})).await }).await {
+                if let Err(e) = rt::run(async move { c.update_asset(&id, json!({"rating": next})).await }).await {
                     now.set(before);
                     show();
                     w.toast(&util::humanize(&e));
@@ -365,13 +356,6 @@ fn mini_map(lat: f64, lon: f64) -> Option<gtk::Widget> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn no_stars_is_said_the_way_the_server_wants() {
-        assert_eq!(rating(0, 3), Value::Null);
-        assert_eq!(rating(0, 2), json!(0));
-        assert_eq!(rating(4, 3), json!(4));
-    }
 
     #[test]
     fn rows_leave_out_what_is_not_known() {

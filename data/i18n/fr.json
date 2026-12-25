@@ -762,7 +762,6 @@
 "This phone's keyring isn't answering, so these albums can't be opened now. They're still there. Try again in a moment.": "Le trousseau de clés de ce téléphone ne répond pas, ces albums ne peuvent donc pas être ouverts maintenant. Ils sont toujours là. Réessayez dans un instant.",
 "This phone's keyring isn't answering, so this can't be saved now. Try again in a moment.": "Le trousseau de clés de ce téléphone ne répond pas, l'enregistrement est donc impossible pour le moment. Réessayez dans un instant.",
 "This photo isn't in a stack": "Cette photo n'est pas dans une pile",
-"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x and 3.x, so some things may not work.": "Ce serveur utilise Immich {a0}.{a1}.{a2}. ImmichCtrl est conçu pour Immich 2.x et 3.x, certaines choses peuvent donc ne pas fonctionner.",
 "This server runs {cur}": "Ce serveur utilise {cur}",
 "Through the phone's fingerprint reader (fprintd). The PIN still works.": "Avec le lecteur d'empreintes du téléphone (fprintd). Le code PIN fonctionne toujours.",
 "Thumbnails and previews kept on the phone": "Miniatures et aperçus conservés sur le téléphone",
@@ -944,5 +943,8 @@
 "The last backup stopped before it was done.": "La dernière sauvegarde s'est arrêtée avant la fin.",
 "The server doesn't take this file.": "Le serveur n'accepte pas ce fichier.",
 "1 waits for Wi-Fi": "1 en attente du Wi-Fi",
-"{a0} wait for Wi-Fi": "{a0} en attente du Wi-Fi"
+"{a0} wait for Wi-Fi": "{a0} en attente du Wi-Fi",
+"Newer Immich version": "Version plus récente d'Immich",
+"This server runs Immich {a0}.{a1}.{a2}, which is newer than ImmichCtrl has been tested with. Most things should keep working. If something doesn't, look for an app update.": "Ce serveur exécute Immich {a0}.{a1}.{a2}, une version plus récente que celles testées avec ImmichCtrl. L'essentiel devrait continuer à fonctionner. Si quelque chose ne marche pas, vérifiez s'il existe une mise à jour de l'app.",
+"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Ce serveur exécute Immich {a0}.{a1}.{a2}. ImmichCtrl est conçu pour Immich 2.x, 3.x et 4.x, donc certaines choses peuvent ne pas fonctionner. Mettez à jour le serveur si possible."
 }

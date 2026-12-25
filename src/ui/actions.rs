@@ -52,12 +52,11 @@ pub struct Server {
     /// Deleted photos go to a trash first.
     pub trash: bool,
     pub ocr: bool,
-    pub major: u32,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        Self { config: ServerConfig::default(), trash: true, ocr: true, major: 3 }
+        Self { config: ServerConfig::default(), trash: true, ocr: true }
     }
 }
 
@@ -74,7 +73,8 @@ pub fn server() -> Server {
 pub fn learn_server(client: Client) {
     SERVER.with(|s| s.take());
     rt::spawn_local(async move {
-        let (config, features, version) = rt::run(async move { tokio::join!(client.server_config(), client.features(), client.version()) }).await;
+        // (Its version is kept by the client.)
+        let (config, features, _) = rt::run(async move { tokio::join!(client.server_config(), client.features(), client.version()) }).await;
         SERVER.with(|s| {
             let mut s = s.borrow_mut();
             if let Ok(c) = config {
@@ -82,9 +82,6 @@ pub fn learn_server(client: Client) {
             }
             if let Ok(f) = features {
                 (s.trash, s.ocr) = (f.trash, f.ocr);
-            }
-            if let Ok(v) = version {
-                s.major = v.major;
             }
         });
     });

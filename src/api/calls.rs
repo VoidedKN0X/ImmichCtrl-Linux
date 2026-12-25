@@ -19,7 +19,7 @@ pub struct TimelineQuery {
     pub visibility: Option<String>,
     pub with_partners: Option<bool>,
     pub with_stacked: Option<bool>,
-    /// "createdAt" sorts by upload date (Immich 3); None means date taken.
+    /// "createdAt" sorts by upload date (Immich 3 and newer); None means date taken.
     pub order_by: Option<String>,
     pub user_id: Option<String>,
     /// "asc" or "desc" (an album's own order).
@@ -55,7 +55,9 @@ impl Client {
         self.get("/server/features", &[]).await
     }
     pub async fn version(&self) -> Result<ServerVersion> {
-        self.get("/server/version", &[]).await
+        let v: ServerVersion = self.get("/server/version", &[]).await?;
+        self.learn(v.major);
+        Ok(v)
     }
     pub async fn storage(&self) -> Result<ServerStorage> {
         self.get("/server/storage", &[]).await
@@ -92,7 +94,7 @@ impl Client {
     pub async fn update_assets(&self, ids: &[String], fields: Value) -> Result<()> {
         let mut body = fields;
         body["ids"] = json!(ids);
-        self.send_unit(Method::PUT, "/assets", Some(&body)).await
+        self.update("/assets", &body).await
     }
     pub async fn delete_assets(&self, ids: &[String], force: bool) -> Result<()> {
         self.send_unit(Method::DELETE, "/assets", Some(&json!({"ids": ids, "force": force}))).await
@@ -142,7 +144,7 @@ impl Client {
         Ok(all)
     }
     pub async fn rename_person(&self, id: &str, name: &str) -> Result<()> {
-        self.send_unit(Method::PUT, &format!("/people/{id}"), Some(&json!({"name": name}))).await
+        self.update(&format!("/people/{id}"), &json!({"name": name})).await
     }
     pub async fn smart_search(&self, query: &str, page: u32) -> Result<SearchAssets> {
         Ok(self.send::<SearchResponse>(Method::POST, "/search/smart", &json!({"query": query, "page": page, "size": 100})).await?.assets)
@@ -150,8 +152,14 @@ impl Client {
     pub async fn metadata_search(&self, body: Value) -> Result<SearchAssets> {
         Ok(self.send::<SearchResponse>(Method::POST, "/search/metadata", &body).await?.assets)
     }
-    pub async fn memories(&self, for_iso: &str) -> Result<Vec<Memory>> {
-        self.get("/memories", &[("for", for_iso.to_string())]).await
+    /// The memories of a day: from Immich 3.1 on it is asked for as a date (`day`), before as a moment (`now`).
+    pub async fn memories(&self, day: &str, now: &str) -> Result<Vec<Memory>> {
+        let (first, second) = if self.ask_major().await >= 3 { (day, now) } else { (now, day) };
+        match self.get("/memories", &[("for", first.to_string())]).await {
+            // Not said in this server's way (3.0, or a version that isn't known yet).
+            Err(e) if e.downcast_ref::<super::ApiError>().is_some_and(|a| a.status.as_u16() == 400) => self.get("/memories", &[("for", second.to_string())]).await,
+            r => r,
+        }
     }
     pub async fn map_markers(&self) -> Result<Vec<MapMarker>> {
         self.get("/map/markers", &[("withPartners", "false".into()), ("withSharedAlbums", "true".into())]).await
@@ -182,7 +190,7 @@ impl Client {
         self.send(Method::POST, "/people", &json!({"name": name})).await
     }
     pub async fn update_person(&self, id: &str, fields: Value) -> Result<()> {
-        self.send_unit(Method::PUT, &format!("/people/{id}"), Some(&fields)).await
+        self.update(&format!("/people/{id}"), &fields).await
     }
     /// Folds `ids` into `into`: their faces become that person's.
     pub async fn merge_people(&self, into: &str, ids: &[String]) -> Result<Vec<BulkIdResult>> {
@@ -213,7 +221,7 @@ impl Client {
         self.send(Method::POST, "/stacks", &json!({"assetIds": ids})).await
     }
     pub async fn set_stack_primary(&self, id: &str, asset: &str) -> Result<()> {
-        self.send_unit(Method::PUT, &format!("/stacks/{id}"), Some(&json!({"primaryAssetId": asset}))).await
+        self.update(&format!("/stacks/{id}"), &json!({"primaryAssetId": asset})).await
     }
     pub async fn remove_from_stack(&self, id: &str, asset: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/stacks/{id}/assets/{asset}"), None).await
@@ -224,7 +232,7 @@ impl Client {
     }
     /// One photo's own fields (description, rating).
     pub async fn update_asset(&self, id: &str, fields: Value) -> Result<()> {
-        self.send_unit(Method::PUT, &format!("/assets/{id}"), Some(&fields)).await
+        self.update(&format!("/assets/{id}"), &fields).await
     }
     /// "refresh-metadata" or "regenerate-thumbnail".
     pub async fn asset_job(&self, id: &str, job: &str) -> Result<()> {
@@ -265,7 +273,7 @@ impl Client {
         self.send(Method::POST, "/shared-links", &body).await
     }
     pub async fn update_shared_link(&self, id: &str, fields: Value) -> Result<()> {
-        self.send_unit(Method::PATCH, &format!("/shared-links/{id}"), Some(&fields)).await
+        self.patch(&format!("/shared-links/{id}"), &fields).await
     }
     pub async fn delete_shared_link(&self, id: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/shared-links/{id}"), None).await
@@ -274,7 +282,7 @@ impl Client {
         self.get(&format!("/albums/{id}"), &[("withoutAssets", "true".into())]).await
     }
     pub async fn update_album(&self, id: &str, fields: Value) -> Result<()> {
-        self.send_unit(Method::PATCH, &format!("/albums/{id}"), Some(&fields)).await
+        self.patch(&format!("/albums/{id}"), &fields).await
     }
     pub async fn users(&self) -> Result<Vec<User>> {
         self.get("/users", &[]).await
@@ -283,6 +291,7 @@ impl Client {
         let list: Vec<Value> = users.iter().map(|u| json!({"userId": u, "role": role})).collect();
         self.send_unit(Method::PUT, &format!("/albums/{id}/users"), Some(&json!({"albumUsers": list}))).await
     }
+    /// (Leaving an album somebody shared: with your own id. "me" only worked until Immich 3.)
     pub async fn remove_album_user(&self, id: &str, user: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/albums/{id}/user/{user}"), None).await
     }
@@ -387,7 +396,7 @@ impl Client {
     }
     /// Changes the name, the permissions, or both.
     pub async fn update_api_key(&self, id: &str, fields: Value) -> Result<()> {
-        self.send_unit(Method::PUT, &format!("/api-keys/{id}"), Some(&fields)).await
+        self.update(&format!("/api-keys/{id}"), &fields).await
     }
     pub async fn delete_api_key(&self, id: &str) -> Result<()> {
         self.send_unit(Method::DELETE, &format!("/api-keys/{id}"), None).await
@@ -417,7 +426,7 @@ impl Client {
         self.send_unit(Method::POST, "/auth/change-password", Some(&json!({"password": old, "newPassword": new}))).await
     }
     pub async fn update_me(&self, name: &str) -> Result<()> {
-        self.send_unit(Method::PUT, "/users/me", Some(&json!({"name": name}))).await
+        self.update("/users/me", &json!({"name": name})).await
     }
     pub async fn set_profile_image(&self, bytes: Vec<u8>, name: &str) -> Result<()> {
         let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());

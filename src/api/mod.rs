@@ -116,6 +116,8 @@ impl std::error::Error for Said {}
 pub struct ApiError {
     pub status: StatusCode,
     pub message: String,
+    /// The message is Immich's own, not a page of something in between.
+    pub told: bool,
 }
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -123,6 +125,82 @@ impl std::fmt::Display for ApiError {
     }
 }
 impl std::error::Error for ApiError {}
+
+/// What the server says is wrong. Immich 4 lists the fields of a request it refuses apart, in "errors".
+fn message(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let list = |a: &Value, f: fn(&Value) -> Option<&str>| a.as_array().map(|a| a.iter().filter_map(f).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+    let said = v["message"].as_str().map(str::to_string).unwrap_or_else(|| list(&v["message"], Value::as_str));
+    let errors = list(&v["errors"], |e| e["message"].as_str());
+    let all: Vec<String> = [said, errors].into_iter().filter(|s| !s.trim().is_empty()).collect();
+    (!all.is_empty()).then(|| all.join(": "))
+}
+
+/// An answer as the app knows it. A text that says "nothing" as null (Immich 4: names, descriptions) is
+/// read like one that isn't there; it doesn't cost the whole list.
+pub(crate) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
+    fn without_nulls(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                m.retain(|_, v| !v.is_null());
+                m.values_mut().for_each(without_nulls);
+            }
+            Value::Array(a) => a.iter_mut().for_each(without_nulls),
+            _ => {}
+        }
+    }
+    if let Ok(v) = serde_json::from_slice(body) {
+        return Ok(v);
+    }
+    let mut v: Value = serde_json::from_slice(body)?;
+    without_nulls(&mut v);
+    Ok(serde_json::from_value(v)?)
+}
+
+// ---------- The server's version ----------
+
+/// The newest Immich this app has been tested with. A newer or unknown one is spoken to like this one.
+pub const NEWEST_MAJOR: u32 = 4;
+
+/// How something that exists is changed: up to Immich 3 with a PUT, from 4 on with a PATCH. Only for the
+/// calls that use `update`; the app's other PUTs are the same in every version.
+pub(crate) fn update_method(major: u32) -> Method {
+    if major >= 4 { Method::PATCH } else { Method::PUT }
+}
+
+/// Immich itself says that it has no such call ("Cannot PUT /api/assets"): it did nothing then. A photo
+/// that isn't there gets another answer, and so does a page from something in between.
+fn no_such_call(e: &anyhow::Error, method: &Method) -> bool {
+    e.downcast_ref::<ApiError>().is_some_and(|e| match e.status.as_u16() {
+        405 => true,
+        404 => e.told && e.message.starts_with(&format!("Cannot {method} /")),
+        _ => false,
+    })
+}
+
+/// The change as this version wants it. Immich 4 says an emptied text with null (before, null wasn't
+/// always allowed) and takes no empty password. From 3 on "no stars" is null. Before 3 a new end date of
+/// a link, or none, counts only with `changeExpiryTime`.
+fn wanted(change: &Value, major: u32) -> Value {
+    let mut v = change.clone();
+    if major >= 4 {
+        for k in ["name", "description", "password"] {
+            if v[k] == "" {
+                v[k] = Value::Null;
+            }
+        }
+    }
+    if major >= 3 && v["rating"] == 0 {
+        v["rating"] = Value::Null;
+    }
+    if major < 3 && v.get("expiresAt").is_some() {
+        v["changeExpiryTime"] = true.into();
+    }
+    v
+}
+
+/// The versions the servers have told, by their address.
+static MAJORS: std::sync::Mutex<std::collections::BTreeMap<String, u32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// How long a question to the server may take (not a photo or an upload: those take as long as they take).
 /// Without it a server that takes the question and never answers kept a page waiting for ever.
@@ -176,25 +254,20 @@ impl Client {
             return Ok(resp);
         }
         let body = resp.text().await.unwrap_or_default();
-        let message = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| v.get("message").map(|m| match m {
-                Value::Array(a) => a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("; "),
-                other => other.as_str().unwrap_or_default().to_string(),
-            }))
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string());
-        Err(ApiError { status, message }.into())
+        let said = message(&body);
+        let told = said.is_some();
+        let message = said.unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string());
+        Err(ApiError { status, message, told }.into())
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
         let resp = self.request(Method::GET, path).query(query).timeout(ANSWER).send().await.with_context(|| format!("GET {path}"))?;
-        Ok(Self::check(resp).await?.json().await?)
+        read(&Self::check(resp).await?.bytes().await?)
     }
 
     pub async fn send<T: DeserializeOwned>(&self, method: Method, path: &str, body: &Value) -> Result<T> {
         let resp = Self::change(self.request(method, path).json(body).timeout(ANSWER)).await.with_context(|| format!("{path}"))?;
-        Ok(Self::check(resp).await?.json().await?)
+        read(&Self::check(resp).await?.bytes().await?)
     }
 
     pub async fn send_unit(&self, method: Method, path: &str, body: Option<&Value>) -> Result<()> {
@@ -204,6 +277,57 @@ impl Client {
         }
         Self::check(Self::change(r).await.with_context(|| path.to_string())?).await?;
         Ok(())
+    }
+
+    /// The server's version (its first number); the newest one while it hasn't told.
+    fn major(&self) -> u32 {
+        self.told_major().unwrap_or(NEWEST_MAJOR)
+    }
+
+    fn told_major(&self) -> Option<u32> {
+        MAJORS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.base).copied()
+    }
+
+    /// The same, asked for first when the server hasn't told it yet.
+    pub async fn ask_major(&self) -> u32 {
+        if self.told_major().is_none() {
+            let _ = self.version().await;
+        }
+        self.major()
+    }
+
+    fn learn(&self, major: u32) {
+        if major > 0 {
+            MAJORS.lock().unwrap_or_else(|e| e.into_inner()).insert(self.base.clone(), major);
+        }
+    }
+
+    /// Changes something that exists, the way this server's version wants it. When the server says it has no
+    /// such call, it may have been updated since: its version is asked again, and the change goes out once
+    /// more only if that version wants it the other way (or the server doesn't tell).
+    pub async fn update(&self, path: &str, body: &Value) -> Result<()> {
+        let major = self.ask_major().await;
+        let first = update_method(major);
+        let r = self.send_unit(first.clone(), path, Some(&wanted(body, major))).await;
+        if !r.as_ref().is_err_and(|e| no_such_call(e, &first)) {
+            return r;
+        }
+        // (It doesn't say its version now: its answer told that it isn't one with the first way.)
+        let major = match self.version().await {
+            Ok(_) => self.major(),
+            Err(_) if first == update_method(NEWEST_MAJOR) => 3,
+            Err(_) => NEWEST_MAJOR,
+        };
+        let second = update_method(major);
+        if second == first {
+            return r;
+        }
+        self.send_unit(second, path, Some(&wanted(body, major))).await
+    }
+
+    /// A change whose call is the same in every version.
+    pub async fn patch(&self, path: &str, body: &Value) -> Result<()> {
+        self.send_unit(Method::PATCH, path, Some(&wanted(body, self.ask_major().await))).await
     }
 
     pub async fn bytes(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<u8>> {
@@ -308,6 +432,10 @@ async fn ping(http: &reqwest::Client, api: &str) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "versions-test.rs"]
+mod versions_test;
 
 #[cfg(test)]
 mod transfer_tests {

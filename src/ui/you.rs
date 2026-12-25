@@ -322,9 +322,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             }
             if let Some(v) = v {
                 version_row.set_subtitle(&crate::i18n::f("Immich {a0}.{a1}.{a2}{a3}", &[("a0", &v.major as &dyn std::fmt::Display), ("a1", &v.minor as &dyn std::fmt::Display), ("a2", &v.patch as &dyn std::fmt::Display), ("a3", &version_row.subtitle().map(|s| if s.is_empty() { String::new() } else { format!(" · {s}") }).unwrap_or_default() as &dyn std::fmt::Display)]));
-                if !(2..=3).contains(&v.major) {
-                    warning.set_title(crate::i18n::t("Server version not supported"));
-                    warning.set_description(Some(&crate::i18n::f("This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x and 3.x, so some things may not work.", &[("a0", &v.major as &dyn std::fmt::Display), ("a1", &v.minor as &dyn std::fmt::Display), ("a2", &v.patch as &dyn std::fmt::Display)])));
+                if !(2..=crate::api::NEWEST_MAJOR).contains(&v.major) {
+                    let newer = v.major > crate::api::NEWEST_MAJOR;
+                    warning.set_title(crate::i18n::t(if newer { "Newer Immich version" } else { "Server version not supported" }));
+                    warning.set_description(Some(&crate::i18n::f(if newer { "This server runs Immich {a0}.{a1}.{a2}, which is newer than ImmichCtrl has been tested with. Most things should keep working. If something doesn't, look for an app update." } else { "This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can." }, &[("a0", &v.major as &dyn std::fmt::Display), ("a1", &v.minor as &dyn std::fmt::Display), ("a2", &v.patch as &dyn std::fmt::Display)])));
                     warning.set_visible(true);
                 }
             }
