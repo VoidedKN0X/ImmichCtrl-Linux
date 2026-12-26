@@ -4,6 +4,27 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.26 (2026-12-26)
+
+New, as far as your server has it:
+
+- Keep a memory: tap the bookmark while it plays. "Kept memories" in Library shows them all.
+- An album's photos on the map: "Show on the map" in its menu (Immich 3 or newer, with "Show maps" on).
+- A shared album says who added how many photos.
+- Edited photos at backup: a photo you changed after its backup goes on top of its first version instead of next to it. Off until you turn it on in the backup settings.
+
+Better:
+
+- When the server refuses your sign-in, ImmichCtrl says so at the top of Photos, Search and Library, with a button to sign in again. It no longer sends the same sign-in over and over by itself, because some servers block you after a few tries. A sign-in page of a proxy or a VPN in between doesn't count as a refusal: it goes on trying by itself.
+- The date of the last backup is in the app's language, and pages no longer run off the screen with very large text in German and French.
+- The place in a long list stays when you archive a photo or undo it.
+- The corners of a long message no longer cut into its words.
+- Settings and other files you save are written whole: when that fails, the file from before stays. (Found by reading the code.)
+
+Security: the app remembers which fingers were there when you turned on the fingerprint. When one is added or removed, only the PIN opens the app until you turn the fingerprint on again, and the locked folder asks for its own PIN once. After this update the app asks for its PIN once, and the locked folder for its own PIN once; then the finger works again.
+
+Tried on a Fairphone 6 with a stand-in server as Immich 4 and a stand-in fingerprint reader, with the update from 1.0.25; the PIN, the sign-in and the settings stay. German and French at double text size on a PC with the phone's system. Not tried with a real finger or a real Immich server.
+
 ## v1.0.25 (2026-12-26)
 
 New, as far as your server has it:
