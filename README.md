@@ -63,6 +63,10 @@ solid rounded blocks, the floating pill tab bar that blurs the photos scrolling 
 "ImmichCtrl" wordmark, a big library number on You, switches that tick, "Reduce transparency", and
 the system fonts. And a hidden easter egg.
 
+**Short vibrations** when you switch tabs or flip a switch; a firmer one when you hold a photo and
+after a wrong PIN. They follow the phone's own feedback setting (feedbackd): on silent nothing
+vibrates. The app has no switch of its own for them.
+
 Not possible on Phosh: hiding the app in screenshots and in the app switcher (no such feature
 exists for apps there), and the Android battery-saver warning (Linux has no app battery limits).
 **Colour from wallpaper**: Phosh offers apps no wallpaper colours (Material You), so ImmichCtrl works
