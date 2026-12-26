@@ -4,6 +4,12 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.23 (2026-12-26)
+
+Changing the app's PIN and turning the lock off ask for the PIN on their own page, with the same wait after wrong tries as the lock screen; the wait goes on counting when you leave the page. If the lock comes on while the question is open, nothing is changed.
+
+Tried on a phone, with the update from the version before: the PIN, the sign-in and the locked folder's PIN stay. The fingerprint was tried with a stand-in reader, not with a real one.
+
 ## v1.0.22 (2026-12-26)
 
 When some photos couldn't be uploaded, the cloud button in Photos and the line above it still said that the backup is on. Now the button turns into a red cloud with an exclamation mark, and the line says how many couldn't be uploaded, or that the backup isn't complete. On a phone this also showed after closing and opening the app, and went away once the photos were uploaded, by "Back up now" or by picking a photo and uploading it. Backup names one of the files with the server's reason, as before.
