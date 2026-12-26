@@ -4,6 +4,12 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.24 (2026-12-26)
+
+Turning on "Unlock with fingerprint" asks for the app's PIN first now, so that nobody else can add a finger as a way in while your phone is open. The switch shows only while the app lock is on, and a new lock starts without the fingerprint.
+
+Tried with a stand-in reader, not with a real finger.
+
 ## v1.0.23 (2026-12-26)
 
 Changing the app's PIN and turning the lock off ask for the PIN on their own page, with the same wait after wrong tries as the lock screen; the wait goes on counting when you leave the page. If the lock comes on while the question is open, nothing is changed.
