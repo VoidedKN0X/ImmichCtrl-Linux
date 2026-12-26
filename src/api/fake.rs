@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 
 pub enum Answer {
     Json(u16, String),
+    /// What it says it is (nothing when empty), the number, and what it sends.
+    Of(&'static str, u16, String),
     /// Says it sends more than it does, then hangs up.
     Cut(Vec<u8>),
     HangUp,
@@ -54,6 +56,10 @@ pub fn serve(answer: impl Fn(&str, &str, &str) -> Answer + Send + Sync + 'static
                 match answer(method, path, &body) {
                     Answer::Json(code, b) => {
                         let _ = write!(s, "HTTP/1.1 {code} x\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{b}", b.len());
+                    }
+                    Answer::Of(kind, code, b) => {
+                        let kind = if kind.is_empty() { String::new() } else { format!("content-type: {kind}\r\n") };
+                        let _ = write!(s, "HTTP/1.1 {code} x\r\n{kind}content-length: {}\r\nconnection: close\r\n\r\n{b}", b.len());
                     }
                     Answer::Cut(b) => {
                         let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", b.len() + 1000);

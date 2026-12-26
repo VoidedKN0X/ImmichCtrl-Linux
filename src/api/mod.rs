@@ -136,6 +136,15 @@ fn message(body: &str) -> Option<String> {
     (!all.is_empty()).then(|| all.join(": "))
 }
 
+pub(crate) fn not_understood() -> anyhow::Error {
+    Said::t("The server's answer wasn't understood. Check the server's address.").into()
+}
+
+/// What the server says its answer is.
+fn kind(resp: &reqwest::Response) -> String {
+    resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_ascii_lowercase()
+}
+
 /// An answer as the app knows it. A text that says "nothing" as null (Immich 4: names, descriptions) is
 /// read like one that isn't there; it doesn't cost the whole list.
 pub(crate) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
@@ -260,6 +269,26 @@ impl Client {
         Err(ApiError { status, message, told }.into())
     }
 
+    /// A change was made: Immich says so with JSON or with an empty answer (2.0, 2.7, 3.4 and 4.0 alike).
+    /// Anything else is a page of something in between (a proxy's sign-in, say), whatever its number.
+    pub(crate) async fn done(resp: reqwest::Response) -> Result<()> {
+        let resp = Self::check(resp).await?;
+        if kind(&resp).starts_with("application/json") {
+            return Ok(());
+        }
+        let body = resp.bytes().await?;
+        if body.trim_ascii().is_empty() || serde_json::from_slice::<serde::de::IgnoredAny>(&body).is_ok() {
+            return Ok(());
+        }
+        Err(not_understood())
+    }
+
+    /// For a photo or a video: a web page isn't one.
+    async fn check_file(resp: reqwest::Response) -> Result<reqwest::Response> {
+        let resp = Self::check(resp).await?;
+        if kind(&resp).starts_with("text/html") { Err(not_understood()) } else { Ok(resp) }
+    }
+
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
         let resp = self.request(Method::GET, path).query(query).timeout(ANSWER).send().await.with_context(|| format!("GET {path}"))?;
         read(&Self::check(resp).await?.bytes().await?)
@@ -275,8 +304,7 @@ impl Client {
         if let Some(b) = body {
             r = r.json(b);
         }
-        Self::check(Self::change(r).await.with_context(|| path.to_string())?).await?;
-        Ok(())
+        Self::done(Self::change(r).await.with_context(|| path.to_string())?).await
     }
 
     /// The server's version (its first number); the newest one while it hasn't told.
@@ -332,14 +360,14 @@ impl Client {
 
     pub async fn bytes(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<u8>> {
         let resp = self.request(Method::GET, path).query(query).send().await?;
-        Ok(Self::check(resp).await?.bytes().await?.to_vec())
+        Ok(Self::check_file(resp).await?.bytes().await?.to_vec())
     }
 
     /// Streams a download to `dest` (originals and videos).
     pub async fn download(&self, path: &str, dest: &std::path::Path) -> Result<()> {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
-        let resp = Self::check(self.request(Method::GET, path).send().await?).await?;
+        let resp = Self::check_file(self.request(Method::GET, path).send().await?).await?;
         // The whole name plus ".part": two files that differ only in their extension don't share one.
         let mut tmp = dest.as_os_str().to_owned();
         tmp.push(".part");
@@ -449,6 +477,32 @@ mod transfer_tests {
         assert!(f.client.download("/assets/a/original", &d.join("a.jpg")).await.is_err());
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// How Immich answers a change, and what something in between may put in its place.
+    #[tokio::test]
+    async fn a_change_counts_only_with_an_answer_of_the_server() {
+        let page = "<!doctype html><title>Sign in</title>";
+        for (kind, code, body, good) in [
+            ("", 204, "", true),
+            ("", 200, "", true),
+            ("application/json; charset=utf-8", 200, r#"{"count":2}"#, true),
+            ("application/json", 201, "null", true),
+            ("text/plain", 200, "[]", true),
+            ("text/html", 200, page, false),
+            ("", 200, page, false),
+            ("text/plain", 200, "welcome", false),
+        ] {
+            let f = serve(move |_, _, _| Answer::Of(kind, code, body.into()));
+            let ids = ["a".to_string()];
+            let r = [f.client.delete_assets(&ids, false).await, f.client.restore_trash().await, f.client.set_profile_image(vec![1], "a.png").await];
+            assert!(r.iter().all(|r| r.is_ok() == good), "{kind} {code} {body}: {r:?}");
+        }
+        // Such a page isn't a photo either.
+        let f = serve(move |_, _, _| Answer::Of("text/html", 200, page.into()));
+        let d = std::env::temp_dir().join(format!("immichctrl-page-{}", std::process::id()));
+        assert!(f.client.bytes("/assets/a/thumbnail", &[]).await.is_err());
+        assert!(f.client.download("/assets/a/original", &d).await.is_err() && !d.exists());
     }
 
     #[tokio::test]

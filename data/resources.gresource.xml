@@ -10,6 +10,7 @@
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/tag-symbolic.svg">icons/scalable/actions/tag-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/cloud-done-symbolic.svg">icons/scalable/actions/cloud-done-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="icons/scalable/actions/cloud-upload-symbolic.svg">icons/scalable/actions/cloud-upload-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/actions/cloud-problem-symbolic.svg">icons/scalable/actions/cloud-problem-symbolic.svg</file>
     <file alias="icons/256x256/apps/com.vknxworks.ImmichCtrl.png">icons/com.vknxworks.ImmichCtrl.png</file>
   </gresource>
 </gresources>

@@ -21,8 +21,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     status.add(&now);
     page.add(&status);
     let show = {
-        let (state, bar) = (state.clone(), bar.clone());
+        let (state, bar, owner) = (state.clone(), bar.clone(), owner.clone());
         move |s: &backup::Status| {
+            if s.running && s.owner != *owner {
+                state.set_subtitle(crate::i18n::t("Another account's backup is running"));
+                return bar.set_visible(false);
+            }
             if s.running {
                 state.set_subtitle(&gtk::glib::markup_escape_text(&if s.total == 0 { crate::i18n::t("Looking for new photos…").to_string() } else { crate::i18n::f("{a0} of {a1} · {a2}", &[("a0", &s.done as &dyn std::fmt::Display), ("a1", &s.total as &dyn std::fmt::Display), ("a2", &s.current as &dyn std::fmt::Display)]) }));
             } else {
@@ -158,6 +162,9 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             crate::set_resident(p.background && p.backup_enabled);
             if p.backup_enabled {
                 backup::run_now(&win);
+            } else {
+                // (The Photos tab says that it is off.)
+                backup::look_again(&owner);
             }
         });
     }

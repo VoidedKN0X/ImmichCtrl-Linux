@@ -228,7 +228,32 @@ fn known(owner: &str) -> Status {
     Status { total: l.total, failed, for_wifi, folder: l.folder, error: l.why.filter(|_| had == 0 || failed > 0), last_run: (l.at > 0).then(|| when(l.at)).flatten(), owner: owner.into(), ..Default::default() }
 }
 
+/// What the Photos tab says of the backup.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Badge {
+    Off,
+    On,
+    Running,
+    Problem,
+}
+
 impl Status {
+    /// `on`: automatic backup is on for this account; the status is this account's.
+    pub fn badge(&self, on: bool) -> (Badge, String) {
+        let t = |s| crate::i18n::t(s).to_string();
+        if self.running {
+            (Badge::Running, t("Backing up"))
+        } else if !on {
+            (Badge::Off, t("Backup is off"))
+        } else if self.failed > 0 {
+            (Badge::Problem, couldnt(self.failed))
+        } else if self.error.is_some() || self.folder.is_some() {
+            (Badge::Problem, t("Backup isn't complete"))
+        } else {
+            (Badge::On, t("Backup is on"))
+        }
+    }
+
     /// The bar: full only when everything is backed up.
     pub fn part(&self) -> f64 {
         let of = |n: usize| if self.total == 0 { 0.0 } else { n as f64 / self.total as f64 };
@@ -277,6 +302,8 @@ thread_local! {
     static STATUS: RefCell<Status> = RefCell::new(Status::default());
     static LISTENERS: RefCell<Vec<std::rc::Weak<dyn Fn(&Status)>>> = RefCell::new(vec![]);
     static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How often a status was told.
+    static TOLD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub fn status() -> Status {
@@ -285,17 +312,32 @@ pub fn status() -> Status {
 
 /// For `owner`'s Backup page: a backup that runs, else what came of this account's last one.
 pub async fn status_of(owner: &str) -> Status {
-    let o = owner.to_string();
-    let mut s = rt::run(async move { tokio::task::spawn_blocking(move || known(&o)).await }).await.unwrap_or_default();
-    let now = status();
-    if now.running {
-        return now;
+    newest(owner, async || {
+        let o = owner.to_string();
+        rt::run(async move { tokio::task::spawn_blocking(move || known(&o)).await }).await.unwrap_or_default()
+    })
+    .await
+}
+
+/// `read`: what the disk says. While a backup runs that is all it still has to do; when it ends meanwhile,
+/// the disk is read again, or the count from before would take the place of what came of it.
+async fn newest(owner: &str, read: impl AsyncFn() -> Status) -> Status {
+    loop {
+        let told = TOLD.get();
+        let mut s = read().await;
+        let now = status();
+        if now.running {
+            return now;
+        }
+        if TOLD.get() != told {
+            continue;
+        }
+        if now.owner == owner {
+            s.uploaded = now.uploaded;
+            s.waiting = now.waiting;
+        }
+        return s;
     }
-    if now.owner == owner {
-        s.uploaded = now.uploaded;
-        s.waiting = now.waiting;
-    }
-    s
 }
 
 /// `f` runs on every status change for as long as `owner`'s screen is open (release::tie: the list
@@ -310,7 +352,43 @@ pub fn on_status(owner: &impl IsA<gtk::Widget>, f: impl Fn(&Status) + 'static) {
     });
 }
 
+/// For the Photos tab: `show` gets what is known of `owner`'s backup now, and on every change. What another
+/// account's backup does isn't told as this one's.
+pub fn follow(widget: &impl IsA<gtk::Widget>, owner: std::sync::Arc<str>, show: impl Fn(&Status) + 'static) {
+    let last = std::rc::Rc::new(RefCell::new(Some(status()).filter(|s| s.owner == *owner)));
+    show(&last.borrow().clone().unwrap_or_default());
+    let show = std::rc::Rc::new(show);
+    let (o, l, s) = (owner.clone(), last.clone(), show.clone());
+    on_status(widget, move |now| {
+        if now.owner == *o {
+            l.replace(Some(now.clone()));
+        }
+        // (Also when it is another's: whose backup is on may have changed.)
+        s(&l.borrow().clone().unwrap_or_default());
+    });
+    // What came of the last one, from the disk, unless something newer was told meanwhile.
+    rt::spawn_local(async move {
+        let s = rt::run(async move { tokio::task::spawn_blocking(move || known(&owner)).await }).await.unwrap_or_default();
+        if last.borrow().is_none() {
+            show(&s);
+            last.replace(Some(s));
+        }
+    });
+}
+
+/// Reads again what is known of `owner`'s backup, and tells the screens (not while one runs: it tells itself).
+pub fn look_again(owner: &str) {
+    let owner = owner.to_string();
+    rt::spawn_local(async move {
+        let s = status_of(&owner).await;
+        if !s.running && !status().running {
+            publish(s);
+        }
+    });
+}
+
 fn publish(s: Status) {
+    TOLD.set(TOLD.get() + 1);
     STATUS.with(|x| x.replace(s.clone()));
     // Collected first: a listener may register another one.
     let all: Vec<_> = LISTENERS.with(|l| l.borrow().iter().filter_map(|f| f.upgrade()).collect());
@@ -1221,6 +1299,43 @@ mod tests {
         assert_eq!(shut.len(), 1);
         assert_eq!(out.len(), 4);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_photos_tab_says_what_failed() {
+        let s = |failed, for_wifi, error: Option<&str>, folder: Option<&str>| Status { failed, for_wifi, total: 9, error: error.map(Into::into), folder: folder.map(Into::into), last_run: Some("12:00".into()), ..Default::default() };
+        assert_eq!(s(0, 0, None, None).badge(true), (Badge::On, "Backup is on".into()));
+        assert_eq!(s(2, 0, Some("x"), None).badge(true), (Badge::Problem, "2 couldn't be uploaded".into()));
+        // A backup that found no server, one that was cut off, a folder that can't be opened.
+        assert_eq!(s(0, 0, Some("x"), None).badge(true), (Badge::Problem, "Backup isn't complete".into()));
+        assert_eq!(s(0, 0, None, Some("x")).badge(true).0, Badge::Problem);
+        // Waiting for Wi-Fi is as it was asked to be. Off is off, whatever came of the last one.
+        assert_eq!(s(0, 3, None, None).badge(true).0, Badge::On);
+        assert_eq!(s(2, 0, Some("x"), None).badge(false), (Badge::Off, "Backup is off".into()));
+        assert_eq!(Status { running: true, ..s(2, 0, None, None) }.badge(true).0, Badge::Running);
+        assert_eq!(Status::default().badge(true).0, Badge::On);
+    }
+
+    #[tokio::test]
+    async fn a_count_from_before_the_end_of_a_backup_is_not_told_after_it() {
+        let s = |failed, uploaded, running| Status { failed, uploaded, running, owner: "me".into(), ..Default::default() };
+        publish(s(0, 0, true));
+        // It ends while the disk is read: what was read then is all it still had to do.
+        let n = std::cell::Cell::new(0);
+        let got = newest("me", async || {
+            n.set(n.get() + 1);
+            if n.get() == 1 {
+                publish(s(1, 479, false));
+                return s(480, 0, false);
+            }
+            s(1, 0, false)
+        })
+        .await;
+        assert_eq!((got.failed, got.uploaded, n.get()), (1, 479, 2));
+        // Nothing told meanwhile: read once. A running one is told as it is.
+        assert_eq!(newest("me", async || s(3, 0, false)).await.failed, 3);
+        publish(s(0, 5, true));
+        assert!(newest("me", async || s(3, 0, false)).await.running);
     }
 
     use crate::api::fake::{serve, Answer};

@@ -940,6 +940,8 @@
 "The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "De server stuurde deze wijziging door naar een ander adres ({host}), dus ze is niet uitgevoerd. Controleer het serveradres in ImmichCtrl.",
 "1 couldn't be uploaded": "1 kon niet worden geüpload",
 "{a0} couldn't be uploaded": "{a0} konden niet worden geüpload",
+"Backup isn't complete": "Back-up is niet volledig",
+"Another account's backup is running": "De back-up van een ander account is bezig",
 "The last backup stopped before it was done.": "De laatste back-up stopte voor hij klaar was.",
 "The server doesn't take this file.": "De server neemt dit bestand niet aan.",
 "1 waits for Wi-Fi": "1 wacht op wifi",

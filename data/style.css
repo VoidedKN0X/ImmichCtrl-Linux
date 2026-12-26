@@ -67,6 +67,7 @@ headerbar.ctrl-topbar { padding: 12px 14px 0 14px; min-height: 48px; background:
 .square-button { min-width: 44px; min-height: 44px; padding: 0; border-radius: 14px; background: var(--card-bg-color); border: 1px solid var(--ctrl-border); box-shadow: none; }
 .square-button.on { color: var(--accent-color); }
 .square-button.off { color: var(--ctrl-muted); }
+.square-button.problem { color: var(--error-color); }
 .profile-button { min-width: 44px; min-height: 44px; padding: 0; border-radius: 14px; background: var(--card-bg-color); border: 1px solid var(--ctrl-border); }
 .profile-badge { min-width: 6px; min-height: 6px; border-radius: 2px; background: var(--accent-bg-color); border: 2px solid var(--window-bg-color); margin: 0 1px 1px 0; }
 /* Sub screen top bars (ScreenTopBar): a 44 square back button with a thin edge, then the title on the left

@@ -940,6 +940,8 @@
 "The server sent this change on to another address ({host}), so it wasn't carried out. Check the server address in ImmichCtrl.": "Le serveur a renvoyé cette modification vers une autre adresse ({host}), elle n'a donc pas été effectuée. Vérifiez l'adresse du serveur dans ImmichCtrl.",
 "1 couldn't be uploaded": "Envoi impossible : 1",
 "{a0} couldn't be uploaded": "Envoi impossible : {a0}",
+"Backup isn't complete": "Sauvegarde incomplète",
+"Another account's backup is running": "La sauvegarde d'un autre compte est en cours",
 "The last backup stopped before it was done.": "La dernière sauvegarde s'est arrêtée avant la fin.",
 "The server doesn't take this file.": "Le serveur n'accepte pas ce fichier.",
 "1 waits for Wi-Fi": "1 en attente du Wi-Fi",

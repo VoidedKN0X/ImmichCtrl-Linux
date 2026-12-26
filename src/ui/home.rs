@@ -106,30 +106,27 @@ fn profile_button(win: &Window) -> gtk::Widget {
     o.upcast()
 }
 
-/// The Photos tab's backup button: cloud off, on, or uploading; opens Backup.
+/// The Photos tab's backup button: cloud off, on, uploading, or something isn't backed up; opens Backup.
 fn backup_button(win: &Window) -> gtk::Widget {
     let b = gtk::Button::builder().css_classes(["square-button"]).valign(gtk::Align::Center).build();
     let w = win.clone();
     b.connect_clicked(move |_| w.push(&crate::ui::backup_page::page(&w)));
-    let update = {
-        let (b, owner) = (b.downgrade(), win.client().map(|c| c.owner).unwrap_or_default());
-        move |s: &crate::backup::Status| {
-            let Some(b) = b.upgrade() else { return };
-            let on = crate::data::prefs::load().backs_up(&owner);
-            let (icon, tip) = if s.running {
-                ("cloud-upload-symbolic", crate::i18n::t("Backing up"))
-            } else if on {
-                ("cloud-done-symbolic", crate::i18n::t("Backup is on"))
-            } else {
-                ("cloud-disabled-symbolic", crate::i18n::t("Backup is off"))
-            };
-            b.set_icon_name(icon);
-            b.set_tooltip_text(Some(tip));
-            b.set_css_classes(&["square-button", if on || s.running { "on" } else { "off" }]);
-        }
-    };
-    update(&crate::backup::status());
-    crate::backup::on_status(&b, update);
+    let owner = win.client().map(|c| c.owner).unwrap_or_default();
+    let (b2, o) = (b.downgrade(), owner.clone());
+    crate::backup::follow(&b, owner, move |s| {
+        use crate::backup::Badge;
+        let Some(b) = b2.upgrade() else { return };
+        let (badge, tip) = s.badge(crate::data::prefs::load().backs_up(&o));
+        let (icon, look) = match badge {
+            Badge::Running => ("cloud-upload-symbolic", "on"),
+            Badge::On => ("cloud-done-symbolic", "on"),
+            Badge::Problem => ("cloud-problem-symbolic", "problem"),
+            Badge::Off => ("cloud-disabled-symbolic", "off"),
+        };
+        b.set_icon_name(icon);
+        b.set_tooltip_text(Some(&tip));
+        b.set_css_classes(&["square-button", look]);
+    });
     b.upcast()
 }
 

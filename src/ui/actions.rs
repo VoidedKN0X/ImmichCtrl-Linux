@@ -317,7 +317,7 @@ pub fn upload(win: &Window, client: &Client, assets: &[Asset], album: Option<(St
         Some((_, name)) => f("Uploading {a0} to {a1}", &[("a0", &n), ("a1", name)]),
         None => f("Uploading {a0}", &[("a0", &n)]),
     });
-    let (c, w) = (client.clone(), win.clone());
+    let (c, w, owner) = (client.clone(), win.clone(), client.owner.clone());
     rt::spawn_local(async move {
         let (done, failed) = rt::run(async move {
             let (ids, mut failed) = crate::backup::upload_picked(&c, files).await;
@@ -339,6 +339,8 @@ pub fn upload(win: &Window, client: &Client, assets: &[Asset], album: Option<(St
         }
         grid::refresh_all();
         crate::ui::library::reload_albums();
+        // (What failed in a backup may be there now.)
+        crate::backup::look_again(&owner);
     });
 }
 

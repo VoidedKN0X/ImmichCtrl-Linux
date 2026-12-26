@@ -432,8 +432,7 @@ impl Client {
         let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());
         let form = reqwest::multipart::Form::new().part("file", part);
         let resp = Self::change(self.request(Method::POST, "/users/profile-image").multipart(form)).await?;
-        Self::check(resp).await?;
-        Ok(())
+        Self::done(resp).await
     }
     pub async fn setup_pin(&self, pin: &str) -> Result<()> {
         self.send_unit(Method::POST, "/auth/pin-code", Some(&json!({"pinCode": pin}))).await
