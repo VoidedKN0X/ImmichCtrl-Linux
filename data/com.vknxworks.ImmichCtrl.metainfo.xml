@@ -86,6 +86,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.25" date="2026-12-26">
+      <description>
+        <p>New, as far as your server has it:</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.25</url>
+    </release>
     <release version="1.0.24" date="2026-12-26">
       <description>
         <p>Turning on "Unlock with fingerprint" asks for the app's PIN first now, so that nobody else can add a finger as a way in while your phone is open. The switch shows only while the app lock is on, and a new lock starts without the fingerprint.</p>

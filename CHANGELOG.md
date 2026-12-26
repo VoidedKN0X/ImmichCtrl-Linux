@@ -4,6 +4,26 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.25 (2026-12-26)
+
+New, as far as your server has it:
+
+- Search shows more and more results as you scroll, also past the first pages, and can be narrowed down by tag, rating and lens.
+- "Similar photos" in a photo's menu, when smart search is on.
+- Undo after archiving or moving to the trash. Copies on this phone come back too.
+- Tags on several photos at once, on and off, and renaming a tag (Immich 3.2 or newer).
+- Pinned albums (Immich 4). In a shared album the app says first that the pin is for everybody.
+- Sign in with a passkey, and your passkeys under your account (Immich 4). It happens on your server's own page in your browser, so the server needs an https address with a name. Not tried with a real passkey.
+
+Better:
+
+- Right after a backup, Photos still marked the new photos as not backed up, and deleting one said it would be gone for good. Both are right now, also for photos you had selected before the backup ended.
+- "Archived 2 items" also counted photos that are only on this phone and weren't archived.
+
+Security: with the locked folder open, its photos could show up in a search that includes archived ones and on a city's page. They don't any more. Found by reading the code; on a phone only the search was tried.
+
+Tried on a phone with a stand-in server: Immich 4.0, and the search also as 2.7, 3.1 and 3.4.
+
 ## v1.0.24 (2026-12-26)
 
 Turning on "Unlock with fingerprint" asks for the app's PIN first now, so that nobody else can add a finger as a way in while your phone is open. The switch shows only while the app lock is on, and a new lock starts without the fingerprint.
