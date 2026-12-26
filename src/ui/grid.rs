@@ -13,6 +13,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::api::calls::TimelineQuery;
 use crate::api::models::{Asset, TimeBucket};
+use crate::api::search::Place as At;
 use crate::api::Client;
 use crate::data::{kept, prefs, thumbs};
 use crate::rt;
@@ -26,13 +27,15 @@ pub enum Source {
     Photos(TimelineQuery),
     /// A fixed list (search results, a memory).
     List(Vec<Asset>),
-    /// A list that can be asked for again (pull down to refresh).
+    /// A list that can be asked for again (pull down to refresh), a page at a time as it is scrolled.
     Fetch(Fetch),
 }
 
-pub type Fetch = Rc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<Vec<Asset>>> + Send>>>;
+/// The page at that place (None: the first), and where the next one is (None: that was all).
+pub type Fetch = Rc<dyn Fn(Option<At>) -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<(Vec<Asset>, Option<At>)>> + Send>>>;
 
 thread_local! {
+    static NUMBER: Cell<u64> = const { Cell::new(1) };
     /// The grids on open pages: what an action changes shows in all of them.
     static LIVE: RefCell<Vec<std::rc::Weak<Inner>>> = const { RefCell::new(vec![]) };
 }
@@ -50,6 +53,15 @@ pub fn removed(ids: &[String]) {
     viewer::removed(ids);
     for g in live() {
         g.take_out(ids);
+    }
+}
+
+/// The next page of this list, while it still ends with this photo.
+pub fn more_after(list: u64, last: &str) {
+    for g in live() {
+        if g.number == list && g.last_id().as_deref() == Some(last) {
+            g.load_more();
+        }
     }
 }
 
@@ -166,6 +178,12 @@ struct Inner {
     picking: Cell<bool>,
     place: RefCell<Place>,
     fetch: Option<Fetch>,
+    /// Where the next page of `fetch` is, whether it is being asked for, and which list that is for.
+    next: RefCell<Option<At>>,
+    more: Cell<bool>,
+    list_run: Cell<u32>,
+    /// Which list this is, for the viewer opened from it.
+    number: u64,
     stack: glib::WeakRef<gtk::Stack>,
     /// What an empty grid says: icon, title, text.
     empty: RefCell<(&'static str, String, String)>,
@@ -264,14 +282,14 @@ fn query_key(q: &TimelineQuery) -> String {
 }
 
 /// This phone's photos and videos that aren't backed up, newest first.
-fn local_assets(owner: &str) -> Vec<Asset> {
+fn local_assets(owner: &str) -> (Vec<Asset>, std::collections::HashMap<String, String>) {
     let p = prefs::load();
-    let backed = crate::backup::backed_up_paths(owner);
+    let backed = crate::backup::backed_up_ids(owner);
     let mut out = vec![];
     for folder in &p.backup_folders {
         for f in crate::backup::media_in(std::path::Path::new(folder)) {
             let key = f.display().to_string();
-            if backed.contains(&key) {
+            if backed.contains_key(&key) {
                 continue;
             }
             let created = std::fs::metadata(&f)
@@ -287,7 +305,25 @@ fn local_assets(owner: &str) -> Vec<Asset> {
         }
     }
     out.sort_by(|a, b| b.created.cmp(&a.created));
-    out
+    (out, backed)
+}
+
+/// Selected photos that were only on this phone and are backed up by now: the selection goes on with the same photo
+/// on the server. `backed`: files on this phone and their ids there. True when something changed.
+fn on_server_now(selection: &mut Vec<Asset>, backed: &std::collections::HashMap<String, String>) -> bool {
+    let mut any = false;
+    for a in selection.iter_mut() {
+        if let Some(id) = a.local.as_ref().and_then(|p| backed.get(p)).filter(|id| !id.is_empty()) {
+            (a.id, a.local) = (id.clone(), None);
+            any = true;
+        }
+    }
+    // Two files with the same content are one photo there, and it may have been selected itself.
+    if any {
+        let mut had = std::collections::HashSet::new();
+        selection.retain(|a| had.insert(a.id.clone()));
+    }
+    any
 }
 
 impl Grid {
@@ -318,6 +354,10 @@ impl Grid {
                 Source::Fetch(f) => Some(f.clone()),
                 _ => None,
             },
+            next: RefCell::new(None),
+            more: Cell::new(false),
+            list_run: Cell::new(0),
+            number: NUMBER.with(|n| n.replace(n.get() + 1)),
             stack: stack.downgrade(),
             empty: RefCell::new(("image-x-generic-symbolic", crate::i18n::t("Nothing here yet").to_string(), String::new())),
             built: RefCell::new(vec![]),
@@ -571,6 +611,78 @@ impl Inner {
         self.show_page(any, None);
     }
 
+    /// The next page of the list, when the end of what is there comes near.
+    fn load_more(self: &Rc<Self>) {
+        let (Some(f), false) = (&self.fetch, self.more.get()) else { return };
+        let Some(at) = self.next.borrow().clone() else { return };
+        self.more.set(true);
+        let (fut, run, this) = (f(Some(at)), self.list_run.get(), self.clone());
+        rt::spawn_local(async move {
+            let r = rt::run(fut).await;
+            if this.list_run.get() != run {
+                return;
+            }
+            match r {
+                Ok((v, next)) => {
+                    this.next.replace(next);
+                    this.more.set(false);
+                    this.append(v);
+                }
+                Err(e) => {
+                    this.win.toast(&util::humanize(&e));
+                    // Not over and over while it stays at the end: with the next scroll after a while.
+                    let weak = Rc::downgrade(&this);
+                    glib::timeout_add_seconds_local_once(5, move || {
+                        if let Some(i) = weak.upgrade().filter(|i| i.list_run.get() == run) {
+                            i.more.set(false);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    fn last_id(&self) -> Option<String> {
+        self.buckets.borrow().last()?.assets.as_ref()?.last().map(|a| a.id.clone())
+    }
+
+    fn append(self: &Rc<Self>, mut items: Vec<Asset>) {
+        let mut grown = None;
+        let last = self.last_id();
+        let first_new = self.buckets.borrow().len();
+        {
+            let mut bs = self.buckets.borrow_mut();
+            // (Photos that came in meanwhile move the pages: none twice.)
+            let have: std::collections::HashSet<String> = bs.iter().flat_map(|b| b.assets.iter().flatten().map(|a| a.id.clone())).collect();
+            items.retain(|a| !have.contains(&a.id));
+            for a in items.iter().cloned() {
+                let key = month_key(&a.created);
+                let last = bs.len();
+                match bs.last_mut() {
+                    Some(b) if b.key == key => {
+                        b.assets.get_or_insert_default().push(a);
+                        if last == first_new {
+                            grown = Some(last - 1);
+                        }
+                    }
+                    _ => bs.push(Bucket { label: month_label(&key), key, server_count: 0, local: vec![], assets: Some(vec![a]), loading: false, stale: false }),
+                }
+            }
+        }
+        if let Some(i) = grown {
+            self.rebuild_bucket(i);
+        }
+        let mut rows = vec![];
+        for (bi, b) in self.buckets.borrow().iter().enumerate().skip(first_new) {
+            rows.extend(self.rows_for(bi, b));
+        }
+        self.rows.extend_from_slice(&rows);
+        self.near_later();
+        if let Some(last) = last {
+            viewer::added(self.number, &last, &items);
+        }
+    }
+
     /// The photos, or why there are none.
     fn show_page(&self, any: bool, failed: Option<&anyhow::Error>) {
         let Some(stack) = self.stack.upgrade() else { return };
@@ -620,6 +732,9 @@ impl Inner {
             self.rebuild_bucket(i);
         }
         if self.rows.n_items() == 0 {
+            if self.next.borrow().is_some() {
+                return self.refresh(None);
+            }
             self.show_page(false, None);
         }
     }
@@ -648,14 +763,43 @@ impl Inner {
         let done = done.unwrap_or_else(|| Box::new(|_| {}));
         let this = self.clone();
         if let Some(f) = &self.fetch {
-            let fut = f();
+            // As much as there is now, so that what is looked at stays.
+            let (f, had) = (f.clone(), self.buckets.borrow().iter().map(|b| b.count()).sum::<usize>());
+            let run = self.list_run.get() + 1;
+            self.list_run.set(run);
+            // No further page of the old list on top of the new one.
+            self.more.set(true);
             rt::spawn_local(async move {
-                match rt::run(fut).await {
-                    Ok(v) => {
+                let mut all: Vec<Asset> = vec![];
+                let mut at = None;
+                let r = loop {
+                    match rt::run(f(at.take())).await {
+                        Ok((v, next)) => {
+                            at = next;
+                            let have: std::collections::HashSet<String> = all.iter().map(|a| a.id.clone()).collect();
+                            all.extend(v.into_iter().filter(|a| !have.contains(&a.id)));
+                            if at.is_none() || all.len() >= had.max(1) || this.list_run.get() != run {
+                                break Ok((std::mem::take(&mut all), at));
+                            }
+                        }
+                        Err(e) => break Err(e),
+                    }
+                };
+                match r {
+                    // Asked again meanwhile: that answer counts.
+                    Ok(_) if this.list_run.get() != run => done(None),
+                    Ok((v, next)) => {
+                        this.next.replace(next);
+                        this.more.set(false);
                         this.set_list(v);
                         done(None);
                     }
-                    Err(e) => this.refresh_failed(e, done),
+                    Err(e) => {
+                        if this.list_run.get() == run {
+                            this.more.set(false);
+                        }
+                        this.refresh_failed(e, done)
+                    }
                 }
             });
             return;
@@ -666,12 +810,15 @@ impl Inner {
             let client = this.client.clone();
             let res = rt::run(async move {
                 let bs = client.buckets(&q).await?;
-                let local = if with_local { tokio::task::spawn_blocking(move || local_assets(&client.owner)).await.unwrap_or_default() } else { vec![] };
+                let local = if with_local { tokio::task::spawn_blocking(move || local_assets(&client.owner)).await.unwrap_or_default() } else { Default::default() };
                 Ok::<_, anyhow::Error>((bs, local))
             })
             .await;
             match res {
-                Ok((bs, local)) => {
+                Ok((bs, (local, backed))) => {
+                    if on_server_now(&mut this.selection.borrow_mut(), &backed) {
+                        this.notify_selection();
+                    }
                     if this.photos {
                         this.write_cache(&bs);
                     }
@@ -940,6 +1087,10 @@ impl Inner {
         if page <= 0.0 {
             return;
         }
+        let adj = view.vadjustment();
+        if self.fetch.is_some() && adj.value() + 3.0 * adj.page_size() > adj.upper() {
+            self.load_more();
+        }
         let mut built = self.built.borrow_mut();
         built.retain(|r| r.line.upgrade().is_some());
         for r in built.iter() {
@@ -1003,7 +1154,7 @@ impl Inner {
                 } else {
                     let all = this.loaded_assets();
                     let index = all.iter().position(|a| a.id == asset.id).unwrap_or(0);
-                    viewer::open(&this.win, this.client.clone(), all, index, this.place.borrow().clone());
+                    viewer::open_from(this.number, &this.win, this.client.clone(), all, index, this.place.borrow().clone());
                 }
             });
         }
@@ -1076,7 +1227,25 @@ pub fn load_local_thumb(pic: &gtk::Picture, path: String, is_image: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::near;
+    use super::{near, on_server_now};
+    use crate::api::models::Asset;
+
+    #[test]
+    fn a_selection_follows_a_photo_that_is_backed_up_now() {
+        let on_phone = |p: &str| Asset { id: format!("local:{p}"), local: Some(p.into()), ..Default::default() };
+        let mut sel = vec![on_phone("/p/a.jpg"), Asset::remote("s1".into(), true), on_phone("/p/b.jpg"), on_phone("/p/c.jpg")];
+        // b isn't backed up, and of c isn't known which photo it is there.
+        let backed = [("/p/a.jpg", "s9"), ("/p/c.jpg", ""), ("/p/other.jpg", "s7")].map(|(p, i)| (p.to_string(), i.to_string())).into();
+        assert!(on_server_now(&mut sel, &backed));
+        assert_eq!(sel.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["s9", "s1", "local:/p/b.jpg", "local:/p/c.jpg"]);
+        assert!(sel[0].is_remote() && !sel[2].is_remote());
+        assert!(!on_server_now(&mut sel, &backed));
+        // The same photo twice on the phone, and the one on the server selected too: once.
+        let mut sel = vec![on_phone("/p/a.jpg"), Asset::remote("s9".into(), true), on_phone("/p/a2.jpg"), on_phone("/p/b.jpg")];
+        let backed = [("/p/a.jpg", "s9"), ("/p/a2.jpg", "s9")].map(|(p, i)| (p.to_string(), i.to_string())).into();
+        assert!(on_server_now(&mut sel, &backed));
+        assert_eq!(sel.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["s9", "local:/p/b.jpg"]);
+    }
 
     #[test]
     fn rows_near_the_screen_have_pictures() {

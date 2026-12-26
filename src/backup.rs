@@ -482,6 +482,10 @@ pub fn run_now(win: &Window) {
             app.send_notification(Some("backup"), &n);
         }
         publish(fin);
+        // Photos no longer calls them "not backed up" (deleting one says that it is gone for good then).
+        if uploaded > 0 {
+            crate::ui::grid::refresh_all();
+        }
     });
 }
 
@@ -1060,15 +1064,81 @@ async fn remove_with(client: &Client, files: Vec<PathBuf>, trash: Trash) -> Remo
 }
 
 /// Photos that are only on this phone go to the phone's trash (you were asked, and told so).
-pub fn trash_local(files: &[PathBuf]) -> (usize, Option<anyhow::Error>) {
-    let (mut n, mut failed) = (0, None);
+pub fn trash_local(files: &[PathBuf]) -> (Vec<Moved>, Option<anyhow::Error>) {
+    use std::os::unix::fs::MetadataExt;
+    let (mut moved, mut failed) = (vec![], None);
     for f in files {
+        let was = std::fs::symlink_metadata(f).map(|m| (m.dev(), m.ino())).ok();
         match gio::File::for_path(f).trash(gio::Cancellable::NONE) {
-            Ok(()) => n += 1,
+            Ok(()) => moved.push(Moved { from: f.clone(), was, at: None }),
             Err(e) => failed = Some(e.into()),
         }
     }
-    (n, failed)
+    let mut trashes: Vec<PathBuf> = vec![];
+    for m in &moved {
+        for t in trashes_for(&m.from) {
+            if !trashes.contains(&t) {
+                trashes.push(t);
+            }
+        }
+    }
+    find_moved(&mut moved, &trashes);
+    (moved, failed)
+}
+
+/// A file that went to the phone's trash, and where it is there (when that was found).
+#[derive(Clone, Debug)]
+pub struct Moved {
+    from: PathBuf,
+    /// Its number on its disk, which stays when it is moved.
+    was: Option<(u64, u64)>,
+    at: Option<PathBuf>,
+}
+
+/// The trash folders a file can go to: the home folder's, or one at the top of the memory card it is on.
+fn trashes_for(f: &Path) -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut v = vec![glib::user_data_dir().join("Trash")];
+    if let Ok(uid) = std::fs::metadata("/proc/self").map(|m| m.uid()) {
+        for d in f.ancestors().skip(1) {
+            v.push(d.join(".Trash").join(uid.to_string()));
+            v.push(d.join(format!(".Trash-{uid}")));
+        }
+    }
+    v
+}
+
+fn find_moved(moved: &mut [Moved], trashes: &[PathBuf]) {
+    use std::os::unix::fs::MetadataExt;
+    for e in trashes.iter().filter_map(|t| std::fs::read_dir(t.join("files")).ok()).flatten().flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if let Some(f) = moved.iter_mut().find(|f| f.was == Some((m.dev(), m.ino()))) {
+            f.at = Some(e.path());
+        }
+    }
+}
+
+/// Puts files back from the phone's trash where they were; never over a file that is there now. How many are back.
+pub fn untrash(moved: &[Moved]) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let mut n = 0;
+    for m in moved {
+        let Some(at) = &m.at else { continue };
+        // Still that file: the trash may have been emptied and used again.
+        if std::fs::symlink_metadata(at).map(|x| (x.dev(), x.ino())).ok() != m.was {
+            continue;
+        }
+        let to = gio::File::for_path(&m.from);
+        if gio::File::for_path(at).move_(&to, gio::FileCopyFlags::NOFOLLOW_SYMLINKS, gio::Cancellable::NONE, None).is_err() {
+            continue;
+        }
+        n += 1;
+        // The trash's own note about it.
+        if let (Some(t), Some(name)) = (at.parent().and_then(Path::parent), at.file_name()) {
+            let _ = std::fs::remove_file(t.join("info").join(format!("{}.trashinfo", name.to_string_lossy())));
+        }
+    }
+    n
 }
 
 async fn read_db(client: &Client) -> Result<Db> {
@@ -1110,6 +1180,11 @@ fn merge_ids(db: &mut Db, unsure: bool, mut found: HashMap<String, String>) {
 /// Every phone file that's backed up (or found on the server), for "On this device".
 pub fn backed_up_paths(owner: &str) -> std::collections::HashSet<String> {
     load_db(owner).files.into_keys().collect()
+}
+
+/// The same, each with its photo's id on the server (empty when that isn't known).
+pub fn backed_up_ids(owner: &str) -> HashMap<String, String> {
+    load_db(owner).files.into_iter().map(|(p, d)| (p, d.id)).collect()
 }
 
 /// The photos and videos in `dir` and its subfolders.
@@ -1197,6 +1272,38 @@ mod tests {
         note(&owner, Path::new("/p/new.jpg"), 1, 1, "s9", "i9");
         assert!(file.is_dir());
         kept::forget(&owner);
+    }
+
+    #[test]
+    fn files_come_back_from_the_phones_trash_and_never_over_another() {
+        use std::os::unix::fs::MetadataExt;
+        let d = std::env::temp_dir().join(format!("immichctrl-untrash-{}", std::process::id()));
+        let t = d.join("Trash");
+        for x in ["files", "info"] {
+            std::fs::create_dir_all(t.join(x)).unwrap();
+        }
+        let mut moved = vec![];
+        for n in ["a.jpg", "b.jpg", "c.jpg"] {
+            let from = d.join(n);
+            std::fs::write(&from, n).unwrap();
+            let m = std::fs::metadata(&from).unwrap();
+            // As the phone's trash does it, with another name.
+            std::fs::rename(&from, t.join("files").join(format!("2-{n}"))).unwrap();
+            std::fs::write(t.join("info").join(format!("2-{n}.trashinfo")), "x").unwrap();
+            moved.push(Moved { from, was: Some((m.dev(), m.ino())), at: None });
+        }
+        std::fs::write(t.join("files/a.jpg"), "another a").unwrap();
+        find_moved(&mut moved, &[d.join("none"), t.clone()]);
+        assert!(moved.iter().all(|m| m.at.is_some()));
+        // A new b by now; c went out of the trash for good.
+        std::fs::write(d.join("b.jpg"), "new b").unwrap();
+        std::fs::rename(t.join("files/2-c.jpg"), d.join("elsewhere")).unwrap();
+        assert_eq!(untrash(&moved), 1);
+        assert_eq!(std::fs::read(d.join("a.jpg")).unwrap(), b"a.jpg");
+        assert_eq!(std::fs::read(d.join("b.jpg")).unwrap(), b"new b");
+        assert!(!t.join("info/2-a.jpg.trashinfo").exists() && t.join("info/2-b.jpg.trashinfo").exists() && t.join("files/a.jpg").exists() && t.join("files/2-b.jpg").exists());
+        assert_eq!(untrash(&moved), 0);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

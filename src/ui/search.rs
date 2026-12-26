@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::api::calls::TimelineQuery;
 use crate::api::Client;
 use crate::rt;
-use crate::ui::{grid, library, util, viewer_extra, window::Window};
+use crate::ui::{collections, grid, library, viewer_extra, window::Window};
 
 #[derive(Clone, Default)]
 struct Filters {
@@ -21,6 +21,11 @@ struct Filters {
     city: Option<String>,
     make: Option<String>,
     model: Option<String>,
+    lens: Option<String>,
+    /// Id and name; a photo has all of them.
+    tags: Vec<(String, String)>,
+    /// 1 to 5 stars.
+    rating: Option<u32>,
     after: Option<String>,
     before: Option<String>,
     kind: Option<&'static str>,
@@ -39,10 +44,16 @@ impl Filters {
         if !self.people.is_empty() {
             body["personIds"] = json!(self.people.iter().map(|p| p.0.clone()).collect::<Vec<_>>());
         }
-        for (k, v) in [("country", &self.country), ("city", &self.city), ("make", &self.make), ("model", &self.model), ("takenAfter", &self.after), ("takenBefore", &self.before)] {
+        for (k, v) in [("country", &self.country), ("city", &self.city), ("make", &self.make), ("model", &self.model), ("lensModel", &self.lens), ("takenAfter", &self.after), ("takenBefore", &self.before)] {
             if let Some(v) = v {
                 body[k] = json!(v);
             }
+        }
+        if !self.tags.is_empty() {
+            body["tagIds"] = json!(self.tags.iter().map(|t| &t.0).collect::<Vec<_>>());
+        }
+        if let Some(n) = self.rating {
+            body["rating"] = json!(n);
         }
         if let Some(k) = self.kind {
             body["type"] = json!(k);
@@ -60,7 +71,11 @@ impl Filters {
 
     fn summary(&self) -> String {
         let mut v: Vec<String> = self.people.iter().map(|p| p.1.clone()).collect();
-        v.extend([&self.city, &self.country, &self.make, &self.model].into_iter().flatten().cloned());
+        v.extend([&self.city, &self.country, &self.make, &self.model, &self.lens].into_iter().flatten().cloned());
+        v.extend(self.tags.iter().map(|t| t.1.clone()));
+        if let Some(n) = self.rating {
+            v.push(stars(n));
+        }
         if self.after.is_some() || self.before.is_some() {
             v.push(crate::i18n::t("Dates").into());
         }
@@ -73,6 +88,10 @@ impl Filters {
         if self.oldest_first { v.push(crate::i18n::t("Oldest first").into()); }
         v.join(" · ")
     }
+}
+
+fn stars(n: u32) -> String {
+    crate::i18n::plural("{a0} star", "{a0} stars", n as usize)
 }
 
 pub fn view(win: &Window) -> gtk::Widget {
@@ -106,41 +125,24 @@ pub fn view(win: &Window) -> gtk::Widget {
             if q.is_empty() && f.summary().is_empty() {
                 return;
             }
-            let m = mode.selected();
-            let (win, client, results) = (win.clone(), client.clone(), results.clone());
+            let (m, smart) = (mode.selected(), mode.selected() == 0 && !q.is_empty());
             while let Some(c) = results.first_child() {
                 results.remove(&c);
             }
-            results.append(&util::loading_page(crate::i18n::t("Searching…")));
-            rt::spawn_local(async move {
-                let c = client.clone();
-                let res = rt::run(async move {
-                    let mut body = json!({"size": 250});
-                    f.apply(&mut body, m == 0 && !q.is_empty());
-                    match m {
-                        0 if !q.is_empty() => {
-                            body["query"] = json!(q);
-                            Ok(c.send::<crate::api::models::SearchResponse>(reqwest::Method::POST, "/search/smart", &body).await?.assets)
-                        }
-                        1 if !q.is_empty() => { body["originalFileName"] = json!(q); c.metadata_search(body).await }
-                        2 if !q.is_empty() => { body["description"] = json!(q); c.metadata_search(body).await }
-                        3 if !q.is_empty() => { body["ocr"] = json!(q); c.metadata_search(body).await }
-                        _ => c.metadata_search(body).await,
-                    }
-                })
-                .await;
-                while let Some(c) = results.first_child() {
-                    results.remove(&c);
+            let mut by = json!({});
+            f.apply(&mut by, smart);
+            let fetch = if smart {
+                collections::smart(&client, Some(q), None, by)
+            } else {
+                if let (false, Some(k)) = (q.is_empty(), [None, Some("originalFileName"), Some("description"), Some("ocr")][m as usize % 4]) {
+                    by[k] = json!(q);
                 }
-                match res {
-                    Ok(r) if r.items.is_empty() => results.append(&adw::StatusPage::builder().icon_name("system-search-symbolic").title(crate::i18n::t("Nothing found")).build()),
-                    Ok(r) => {
-                        let g = Rc::new(grid::Grid::new(&win, client, grid::Source::List(r.items.iter().map(|a| a.to_asset()).collect())));
-                        results.append(&g.widget);
-                    }
-                    Err(e) => win.toast(&util::humanize(&e)),
-                }
-            });
+                collections::found(&client, by)
+            };
+            let g = Rc::new(grid::Grid::new(&win, client.clone(), grid::Source::Fetch(fetch)));
+            g.set_empty("system-search-symbolic", crate::i18n::t("Nothing found"), "");
+            crate::ui::actions::attach_bar(&win, &client, &g);
+            results.append(&g.widget);
         }
     });
     {
@@ -192,6 +194,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
         (adw::ComboRow::builder().title(crate::i18n::t("City")).build(), "city"),
         (adw::ComboRow::builder().title(crate::i18n::t("Camera make")).build(), "camera-make"),
         (adw::ComboRow::builder().title(crate::i18n::t("Camera model")).build(), "camera-model"),
+        (adw::ComboRow::builder().title(crate::i18n::t("Lens")).build(), "camera-lens-model"),
     ];
     for (row, kind) in &combos {
         place.add(row);
@@ -205,7 +208,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
             all.extend(values);
             let refs: Vec<&str> = all.iter().map(String::as_str).collect();
             row.set_model(Some(&gtk::StringList::new(&refs)));
-            let cur = { let b = f.borrow(); match kind { "country" => b.country.clone(), "city" => b.city.clone(), "camera-make" => b.make.clone(), _ => b.model.clone() } };
+            let cur = { let b = f.borrow(); match kind { "country" => b.country.clone(), "city" => b.city.clone(), "camera-make" => b.make.clone(), "camera-lens-model" => b.lens.clone(), _ => b.model.clone() } };
             if let Some(cur) = cur {
                 if let Some(i) = all.iter().position(|v| v == &cur) {
                     row.set_selected(i as u32);
@@ -215,12 +218,34 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
             row.connect_selected_notify(move |r| {
                 let v = (r.selected() > 0).then(|| all[r.selected() as usize].clone());
                 let mut b = f2.borrow_mut();
-                match kind { "country" => b.country = v, "city" => b.city = v, "camera-make" => b.make = v, _ => b.model = v }
+                match kind { "country" => b.country = v, "city" => b.city = v, "camera-make" => b.make = v, "camera-lens-model" => b.lens = v, _ => b.model = v }
             });
             let _ = w;
         });
     }
     page.add(&place);
+    // Tags (a photo has all that are chosen) and stars.
+    let marks = adw::PreferencesGroup::builder().title(crate::i18n::t("Tags and rating")).build();
+    let names = |f: &Filters| f.tags.iter().map(|t| t.1.clone()).collect::<Vec<_>>().join(", ");
+    let tags_row = adw::ActionRow::builder().title(crate::i18n::t("Tags")).subtitle(gtk::glib::markup_escape_text(&names(&f.borrow()))).activatable(true).build();
+    tags_row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let any = crate::i18n::t("Any").to_string();
+    let choices: Vec<String> = std::iter::once(any).chain((1..=5).map(stars)).collect();
+    let rating = adw::ComboRow::builder().title(crate::i18n::t("Rating")).model(&gtk::StringList::new(&choices.iter().map(String::as_str).collect::<Vec<_>>())).selected(f.borrow().rating.unwrap_or(0)).build();
+    marks.add(&tags_row);
+    marks.add(&rating);
+    page.add(&marks);
+    {
+        let (w, c, f) = (win.clone(), client.clone(), f.clone());
+        tags_row.connect_activated(move |row| {
+            let (f2, row) = (f.clone(), row.clone());
+            let now = f.borrow().tags.iter().map(|t| t.0.clone()).collect();
+            crate::ui::tags::choose(&w, &c, now, move |chosen| {
+                f2.borrow_mut().tags = chosen;
+                row.set_subtitle(&gtk::glib::markup_escape_text(&names(&f2.borrow())));
+            });
+        });
+    }
     let when = adw::PreferencesGroup::builder().title(crate::i18n::t("Date and type")).build();
     let after = adw::EntryRow::builder().title(crate::i18n::t("From (YYYY-MM-DD)")).text(f.borrow().after.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
     let before = adw::EntryRow::builder().title(crate::i18n::t("To (YYYY-MM-DD)")).text(f.borrow().before.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
@@ -281,6 +306,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
             b.after = date(&after, false);
             b.before = date(&before, true);
             b.kind = match kind.selected() { 1 => Some("IMAGE"), 2 => Some("VIDEO"), _ => None };
+            b.rating = Some(rating.selected()).filter(|n| (1..=5).contains(n));
             b.favourites = fav.is_active();
             b.archived = arch.is_active();
             b.not_in_album = nia.is_active();

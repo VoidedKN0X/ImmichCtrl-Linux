@@ -30,16 +30,18 @@ rotate, mirror; saved on the server and undoable); lossless video trimming saved
 phone; copy text from photos (OCR); faces, and changing who's who; stacks (browse, cover, unstack);
 change the date, time and location of one photo or many; details with a mini map and the owner;
 share at full size or smaller, without location, or as a link with expiry, password and download
-options.
+options; similar photos (with smart search on the server).
 
 **Library**: favourites, people (name, hide, merge, one or several), places, map with date and
 favourite filters, videos, recently added, archive, locked folder (PIN or fingerprint), shared
 links, partners, tags, folders, on this device, trash, duplicates, offline albums (their lists
 encrypted on the phone), and albums with search, six sort orders, grid or list, sharing with
-people (editors and viewers), comments and likes.
+people (editors and viewers), comments and likes; pinned albums (Immich 4). Tags go on and off
+several photos at once and can be renamed (Immich 3.2), and archiving or moving to the trash can be
+undone.
 
 **Search**: smart search, file name, description and text in photos, with filters for people,
-place, camera, dates, type, favourites, archived and not in any album.
+place, camera, lens, tags, rating, dates, type, favourites, archived and not in any album.
 
 **Backup**: the folders you choose, no duplicates, 1 to 4 at once, Wi-Fi only, charging only,
 videos only on Wi-Fi, skip large videos, only since a date, album sync, free up space (only files
@@ -50,7 +52,7 @@ every photo by itself).
 
 **Privacy and control**: app lock (PIN and fingerprint through fprintd, lock-again timer),
 read-only mode, show maps switch (off until you turn it on: map tiles come from OpenStreetMap), home network address, custom headers and client certificates,
-sign in with email and password, OAuth or an API key.
+sign in with email and password, OAuth, a passkey (Immich 4, in the browser) or an API key.
 
 **Everything else**: several servers and accounts, profile picture and password, signed-in
 devices, API keys with permissions, the notifications inbox, admin storage, users and jobs with

@@ -29,7 +29,7 @@ thread_local! {
 }
 
 /// Milliseconds since boot, sleep included.
-fn clock() -> i64 {
+pub(crate) fn clock() -> i64 {
     std::fs::read_to_string("/proc/uptime")
         .ok()
         .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))

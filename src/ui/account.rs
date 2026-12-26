@@ -116,6 +116,97 @@ pub fn devices(win: &Window, client: Client) {
     win.push(&util::toolbar_page(crate::i18n::t("Signed-in devices"), &crate::ui::util::back_bar(), &page));
 }
 
+/// The passkeys the server knows for this account. Making one happens on the server's own page.
+pub fn passkeys(win: &Window, client: Client) {
+    let page = adw::PreferencesPage::new();
+    let g = adw::PreferencesGroup::builder().description(crate::i18n::t("These are the passkeys your server knows for your account. The passkeys themselves are kept by your phone or password manager; ImmichCtrl never sees them.")).build();
+    let make = adw::ButtonRow::builder().title(crate::i18n::t("Make a passkey")).start_icon_name("list-add-symbolic").build();
+    let mg = adw::PreferencesGroup::builder().description(crate::i18n::t("On your server's own page, in your browser")).build();
+    mg.add(&make);
+    page.add(&g);
+    page.add(&mg);
+    {
+        let (w, c) = (win.clone(), client.clone());
+        make.connect_activated(move |_| {
+            let server = w.account().map(|a| a.server).unwrap_or_else(|| c.base.clone());
+            util::browse(&w, &format!("{}/user-settings?isOpen=passkeys", server.trim_end_matches("/api")), || {});
+        });
+    }
+    let nav = util::toolbar_page(crate::i18n::t("Passkeys"), &crate::ui::util::back_bar(), &page);
+    let load = {
+        let (win, g, shown) = (win.clone(), g.clone(), std::rc::Rc::new(std::cell::RefCell::new(Vec::<adw::ActionRow>::new())));
+        // (Each change asks for the list again, and holds this for as long as its row is there.)
+        let again: std::rc::Rc<std::cell::RefCell<std::rc::Weak<dyn Fn()>>> = std::rc::Rc::new(std::cell::RefCell::new(std::rc::Weak::<fn()>::new()));
+        let again2 = again.clone();
+        let load: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
+            let (w, c, g, shown, again) = (win.clone(), client.clone(), g.clone(), shown.clone(), again2.borrow().clone());
+            run(&win, { let c = c.clone(); async move { c.passkeys().await } }, move |list| {
+                for r in shown.take() {
+                    g.remove(&r);
+                }
+                g.set_title(if list.is_empty() { crate::i18n::t("No passkeys yet") } else { "" });
+                for k in list {
+                    let row = passkey_row(&w, &c, &k, again.clone());
+                    g.add(&row);
+                    shown.borrow_mut().push(row);
+                }
+            });
+        });
+        again.replace(std::rc::Rc::downgrade(&load));
+        load
+    };
+    load();
+    // Back from the browser, where one may have been made.
+    let handler = {
+        let (load, nav) = (load.clone(), nav.downgrade());
+        win.widget().connect_is_active_notify(move |w| {
+            if w.is_active() && nav.upgrade().is_some_and(|n| n.is_mapped()) {
+                load();
+            }
+        })
+    };
+    let w = win.widget().downgrade();
+    util::on_left(win, &nav, move || {
+        if let Some(w) = w.upgrade() {
+            w.disconnect(handler);
+        }
+    });
+    win.push(&nav);
+}
+
+fn passkey_row(win: &Window, client: &Client, k: &crate::api::models::Passkey, again: std::rc::Weak<dyn Fn()>) -> adw::ActionRow {
+    let name = k.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| crate::i18n::t("Passkey").to_string());
+    let made = crate::i18n::f("Made on {a0}", &[("a0", &util::date_label(&k.created_at) as &dyn std::fmt::Display)]);
+    let used = k.used_at.as_deref().map(|u| crate::i18n::f("Last used on {a0}", &[("a0", &util::date_label(u) as &dyn std::fmt::Display)]));
+    let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name)).subtitle(glib::markup_escape_text(&[Some(made), used].into_iter().flatten().collect::<Vec<_>>().join(" · "))).activatable(true).build();
+    let done = move || {
+        if let Some(f) = again.upgrade() {
+            f();
+        }
+    };
+    {
+        let (w, c, id, name, done) = (win.clone(), client.clone(), k.id.clone(), name.clone(), done.clone());
+        row.connect_activated(move |_| {
+            let (w2, c, id, done) = (w.clone(), c.clone(), id.clone(), done.clone());
+            crate::ui::sheet::ask_text(&w, crate::i18n::t("Rename passkey"), crate::i18n::t("Name"), &name, crate::i18n::t("Save"), false, move |new| {
+                let (c, id) = (c.clone(), id.clone());
+                crate::ui::sheet::change_task(&w2, crate::i18n::t("Passkey renamed").into(), async move { c.rename_passkey(&id, &new).await }, done.clone());
+            });
+        });
+    }
+    let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Delete passkey")).css_classes(["flat"]).build();
+    let (w, c, id) = (win.clone(), client.clone(), k.id.clone());
+    del.connect_clicked(move |_| {
+        let (w2, c, id, done) = (w.clone(), c.clone(), id.clone(), done.clone());
+        confirm(&w, &crate::i18n::f("Delete \"{a0}\"?", &[("a0", &name as &dyn std::fmt::Display)]), crate::i18n::t("You can't sign in with it any more. It may still be listed in your phone or password manager; delete it there too."), crate::i18n::t("Delete passkey"), move || {
+            let (c, id) = (c.clone(), id.clone());
+            crate::ui::sheet::change_task(&w2, crate::i18n::t("Passkey deleted").into(), async move { c.delete_passkey(&id).await }, done.clone());
+        });
+    });
+    row.add_suffix(&del);
+    row
+}
+
 /// A row's title as plain text again (rows show markup).
 fn unescape(title: &str) -> String {
     gtk::pango::parse_markup(title, '\0').map(|(_, text, _)| text.to_string()).unwrap_or_else(|_| title.to_string())

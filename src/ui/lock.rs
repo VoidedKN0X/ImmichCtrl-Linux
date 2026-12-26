@@ -307,6 +307,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
         move || {
             lock::unlocked();
             crate::ui::cover::hide(w.widget());
+            w.open_now();
             if lock::take_unsaved() {
                 w.toast(crate::i18n::t("Unlocked, but this couldn't be saved. Is this phone's storage full?"));
             }

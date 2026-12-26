@@ -150,7 +150,7 @@ fn main() -> gtk::glib::ExitCode {
         app.add_action(&quit);
     });
     app.connect_activate(|app| activate(app, !BACKGROUND.swap(false, Ordering::SeqCst)));
-    // The browser hands OAuth sign-in back as app.immich:///oauth-callback?…
+    // The browser hands a sign-in back as app.immich:///oauth-callback?… (or passkey-callback)
     app.connect_open(|app, files, _| {
         activate(app, true);
         let mut paths = vec![];
@@ -158,7 +158,7 @@ fn main() -> gtk::glib::ExitCode {
             let uri = f.uri().to_string();
             if uri.starts_with("app.immich:") {
                 if let Some(w) = ui::window::Window::current() {
-                    w.oauth_returned(uri);
+                    w.sign_in_returned(uri);
                 }
             } else if let Some(p) = f.path() {
                 paths.push(p);

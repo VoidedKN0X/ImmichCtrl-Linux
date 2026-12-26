@@ -257,6 +257,8 @@ pub struct Album {
     pub owner_id: Option<String>,
     pub owner: Option<User>,
     pub album_users: Vec<AlbumUser>,
+    /// From Immich 4 on, the same for everybody in the album; None on an older server.
+    pub is_pinned: Option<bool>,
 }
 
 /// Whose album: Immich 3 only lists the owner among the people of the album.
@@ -322,8 +324,9 @@ pub struct People {
 #[serde(rename_all = "camelCase", default)]
 pub struct SearchAssets {
     pub items: Vec<AssetDto>,
-    pub total: usize,
     pub next_page: Option<String>,
+    /// From Immich 3.2 on.
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -466,6 +469,8 @@ pub struct AlbumFull {
     pub order: Option<String>,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
+    /// See [Album].
+    pub is_pinned: Option<bool>,
 }
 
 impl AlbumFull {
@@ -537,6 +542,23 @@ pub struct Tag {
     pub name: String,
     pub value: String,
     pub color: Option<String>,
+}
+
+/// A tag, and which of the photos asked about have it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TagOn {
+    pub tag_id: String,
+    pub asset_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Passkey {
+    pub id: String,
+    pub name: Option<String>,
+    pub created_at: String,
+    pub used_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

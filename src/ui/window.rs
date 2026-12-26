@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
+use crate::api::passkey::{self, Ask};
 use crate::api::Client;
 use crate::data::account::{self, Account};
 use crate::rt;
@@ -22,7 +23,17 @@ struct Inner {
     account: RefCell<Option<Account>>,
     /// An OAuth sign-in waiting for the browser: (client, state, verifier).
     pub oauth: RefCell<Option<(Client, String, String, crate::api::Connection)>>,
+    /// A passkey sign-in waiting for the browser, and its number: another one once it doesn't count any more, also
+    /// while the server is answering it.
+    passkey: RefCell<Option<Ask>>,
+    passkey_run: std::cell::Cell<u32>,
+    /// The number of the one the browser came back with.
+    passkey_back: std::cell::Cell<u32>,
+    undo: gtk::glib::WeakRef<adw::Toast>,
 }
+
+/// The lock page is gone.
+static OPEN: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// "Try again", or ImmichCtrl came back in front, while the keyring doesn't answer.
 static AGAIN: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -112,7 +123,7 @@ impl Window {
                 crate::data::away::here();
             }
         });
-        let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None) }));
+        let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None), passkey: RefCell::new(None), passkey_run: Default::default(), passkey_back: Default::default(), undo: Default::default() }));
         CURRENT.with(|c| c.replace(Some(this.clone())));
         this
     }
@@ -152,6 +163,24 @@ impl Window {
         }
     }
     pub fn toast(&self, t: &str) {
+        self.show_toast(t);
+    }
+    /// A message with "Undo", for eight seconds; only the newest one can be used.
+    pub fn toast_undo(&self, t: &str, back: impl Fn() + 'static) {
+        self.no_undo();
+        let toast = self.show_toast(t);
+        toast.set_timeout(8);
+        toast.set_button_label(Some(crate::i18n::t("Undo")));
+        toast.connect_button_clicked(move |_| back());
+        self.0.undo.set(Some(&toast));
+    }
+    pub fn no_undo(&self) {
+        if let Some(t) = self.0.undo.upgrade() {
+            t.dismiss();
+        }
+        self.0.undo.set(None);
+    }
+    fn show_toast(&self, t: &str) -> adw::Toast {
         self.lift_toasts();
         // A long text wraps instead of being cut off at the edge of the message.
         let toast = adw::Toast::new("");
@@ -160,7 +189,8 @@ impl Window {
         let chars = (30.0 * 98304.0 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) as f64) as i32;
         let label = gtk::Label::builder().label(t).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(chars).justify(gtk::Justification::Center).build();
         toast.set_custom_title(Some(&label));
-        self.0.toasts.add_toast(toast);
+        self.0.toasts.add_toast(toast.clone());
+        toast
     }
     pub fn account(&self) -> Option<Account> {
         self.0.account.borrow().clone()
@@ -169,7 +199,34 @@ impl Window {
         self.account().and_then(|a| a.client().ok())
     }
     pub fn set_oauth(&self, v: Option<(Client, String, String, crate::api::Connection)>) {
+        self.set_passkey(None);
         self.0.oauth.replace(v);
+    }
+    /// Waits for this passkey sign-in; None: for none any more, and what still comes of one doesn't count.
+    pub fn set_passkey(&self, a: Option<Ask>) {
+        self.0.oauth.take();
+        self.0.passkey_run.set(self.0.passkey_run.get() + 1);
+        self.0.passkey.replace(a);
+    }
+    pub fn passkey_run(&self) -> u32 {
+        self.0.passkey_run.get()
+    }
+
+    fn locked(&self) -> bool {
+        crate::data::lock::asking() || crate::data::lock::needs_unlock() || crate::ui::cover::shown(&self.0.win)
+    }
+    /// Goes on once the app isn't locked.
+    pub async fn unlocked(&self) {
+        loop {
+            let open = OPEN.notified();
+            if !self.locked() {
+                return;
+            }
+            open.await;
+        }
+    }
+    pub fn open_now(&self) {
+        OPEN.notify_waiters();
     }
 
     fn only(&self, title: &str, child: &impl IsA<gtk::Widget>) {
@@ -303,6 +360,7 @@ impl Window {
     pub fn lock_answered(&self) {
         crate::ui::lock::answered(self);
         self.lock_if_needed();
+        self.open_now();
         // (The lock's file may have turned out to be damaged only now.)
         self.tell_unreadable(self.client().map(|c| c.owner).as_deref());
     }
@@ -314,9 +372,34 @@ impl Window {
         self.show_sign_in();
     }
 
-    /// The browser came back from OAuth sign-in (app.immich:///oauth-callback?code=…).
-    pub fn oauth_returned(&self, url: String) {
+    /// The browser came back from a sign-in (app.immich:///oauth-callback?code=… or /passkey-callback). It waits
+    /// for the lock.
+    pub fn sign_in_returned(&self, url: String) {
         self.present();
+        let (this, at) = (self.clone(), crate::data::away::clock());
+        rt::spawn_local(async move {
+            this.unlocked().await;
+            if !passkey::is_answer(&url) {
+                return this.oauth_returned(url);
+            }
+            let ask = this.0.passkey.borrow_mut().take();
+            match ask {
+                Some(a) => {
+                    this.0.passkey_back.set(this.passkey_run());
+                    signin::finish_passkey(&this, a, &url, at)
+                }
+                // The same link once more.
+                None if this.passkey_run() > 0 && this.0.passkey_back.get() == this.passkey_run() => {}
+                // The page it was started from was left.
+                None if this.passkey_run() > 0 && this.account().is_none() => this.toast(crate::i18n::t("The passkey sign-in was cancelled.")),
+                // (The app may have been closed while the browser was in front. Said only where someone signs in.)
+                None if this.account().is_none() => this.toast(crate::i18n::t("ImmichCtrl was closed meanwhile. Start the passkey sign-in again.")),
+                None => {}
+            }
+        });
+    }
+
+    fn oauth_returned(&self, url: String) {
         let Some((client, state, verifier, conn)) = self.0.oauth.borrow_mut().take() else {
             self.toast(crate::i18n::t("Sign-in expired, start again"));
             return;

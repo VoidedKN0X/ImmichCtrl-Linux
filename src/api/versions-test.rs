@@ -67,6 +67,9 @@ fn calls() -> BTreeSet<(String, String, String)> {
     found
 }
 
+/// Asked only of a server from Immich 4 on (each asks `at_least` first, or belongs to a page that did).
+const FROM_4: [&str; 6] = ["/public/config", "/auth/exchange", "/passkeys", "/passkeys/{id}", "/tags/assets/search", "/auth/passkey"];
+
 #[test]
 fn every_call_is_there_in_every_version() {
     let (calls, versions) = (calls(), versions());
@@ -74,7 +77,7 @@ fn every_call_is_there_in_every_version() {
     assert_eq!(versions.keys().copied().collect::<Vec<_>>(), (2..=NEWEST_MAJOR).collect::<Vec<_>>());
     let mut missing = vec![];
     for (major, routes) in &versions {
-        for (method, path, file) in &calls {
+        for (method, path, file) in calls.iter().filter(|c| *major >= 4 || !FROM_4.contains(&c.1.as_str())) {
             let method = if method == "UPDATE" { update_method(*major).to_string() } else { method.clone() };
             // (Tried only when the other one isn't there.)
             let instead = path == "/people/merge" && routes.contains("POST /people/{id}/merge");
@@ -90,7 +93,7 @@ fn every_call_is_there_in_every_version() {
 fn only_the_moved_calls_change_their_method() {
     let newest = &versions()[&NEWEST_MAJOR];
     let updates: BTreeSet<String> = calls().into_iter().filter(|c| c.0 == "UPDATE").map(|c| c.1).collect();
-    assert_eq!(updates.iter().map(String::as_str).collect::<Vec<_>>(), ["/api-keys/{id}", "/assets", "/assets/{id}", "/people/{id}", "/stacks/{id}", "/users/me"]);
+    assert_eq!(updates.iter().map(String::as_str).collect::<Vec<_>>(), ["/api-keys/{id}", "/assets", "/assets/{id}", "/people/{id}", "/stacks/{id}", "/tags/{id}", "/users/me"]);
     for u in &updates {
         assert!(!newest.contains(&format!("PUT {u}")) && newest.contains(&format!("PATCH {u}")), "{u}");
     }
@@ -137,12 +140,12 @@ async fn a_version_that_isnt_known_or_has_changed() {
     assert_eq!(asked(&f), ["GET /api/server/version", r#"PATCH /api/assets/a {"rating":null}"#]);
     // Known as Immich 2, updated to 4 since: "no stars" was 0 there and is refused as that now.
     let f = immich(4);
-    f.client.learn(2);
+    f.client.learn(2, 0);
     f.client.update_asset("a", json!({"rating": 0})).await.unwrap();
     assert_eq!(asked(&f), [r#"PUT /api/assets/a {"rating":0}"#, "GET /api/server/version", r#"PATCH /api/assets/a {"rating":null}"#]);
     // Known as Immich 3, updated to 4 since.
     let f = immich(4);
-    f.client.learn(3);
+    f.client.learn(3, 0);
     f.client.rename_person("p", "").await.unwrap();
     assert_eq!(asked(&f), [r#"PUT /api/people/p {"name":""}"#, "GET /api/server/version", r#"PATCH /api/people/p {"name":null}"#]);
 }
@@ -162,7 +165,7 @@ async fn a_server_that_never_tells_its_version() {
     assert_eq!(asked(&f), ["GET /api/server/version", r#"PATCH /api/assets/a {"description":null}"#, "GET /api/server/version", r#"PUT /api/assets/a {"description":""}"#]);
     // Known as Immich 3 from before, updated since.
     let f = silent(4);
-    f.client.learn(3);
+    f.client.learn(3, 0);
     f.client.update_asset("a", json!({"description": ""})).await.unwrap();
     assert_eq!(asked(&f), [r#"PUT /api/assets/a {"description":""}"#, "GET /api/server/version", r#"PATCH /api/assets/a {"description":null}"#]);
     // Neither way is there: two tries, then the answer.
@@ -175,14 +178,14 @@ async fn a_server_that_never_tells_its_version() {
 async fn a_refused_change_isnt_sent_again() {
     // The photo isn't there.
     let f = immich(4);
-    f.client.learn(4);
+    f.client.learn(4, 0);
     assert!(f.client.update_asset("gone", json!({"rating": 3})).await.is_err());
     assert_eq!(asked(&f).len(), 1);
     // A page of something in between, an answer that never came, a server without that call at all.
     let others: [(fn() -> Answer, usize); 3] = [(|| Answer::Json(404, "<h1>Cannot PATCH /api/assets</h1>".into()), 1), (|| Answer::HangUp, 1), (|| Answer::Json(405, "{}".into()), 2)];
     for (answer, n) in others {
         let f = serve(move |m, _, _| if m == "GET" { Answer::Json(200, r#"{"major":4}"#.into()) } else { answer() });
-        f.client.learn(4);
+        f.client.learn(4, 0);
         assert!(f.client.update_assets(&["a".into()], json!({"isFavorite": true})).await.is_err());
         let sent = asked(&f);
         assert_eq!(sent.len(), n, "{sent:?}");
@@ -193,11 +196,11 @@ async fn a_refused_change_isnt_sent_again() {
 #[tokio::test]
 async fn values_each_version_says_differently() {
     let f = immich(4);
-    f.client.learn(4);
+    f.client.learn(4, 0);
     f.client.update_album("a", json!({"description": ""})).await.unwrap();
     f.client.update_shared_link("l", json!({"description": "x", "password": "", "allowUpload": false})).await.unwrap();
     assert_eq!(asked(&f), [r#"PATCH /api/albums/a {"description":null}"#, r#"PATCH /api/shared-links/l {"allowUpload":false,"description":"x","password":null}"#]);
-    f.client.learn(3);
+    f.client.learn(3, 0);
     f.client.update_album("a", json!({"description": ""})).await.unwrap();
     assert_eq!(asked(&f), [r#"PATCH /api/albums/a {"description":""}"#]);
     // A link's end date, or none, and "no stars".
@@ -214,7 +217,7 @@ async fn memories_are_asked_for_the_way_each_version_reads_a_day() {
     let (day, now) = ("2026-12-25", "2026-12-25T10:00:00Z");
     let server = |major: u32| {
         let f = serve(move |_, p, _| if p.contains('T') == (major < 3) { Answer::Json(200, "[]".into()) } else { Answer::Json(400, r#"{"message":"Validation failed"}"#.into()) });
-        f.client.learn(major);
+        f.client.learn(major, 0);
         f
     };
     for major in [2, 3, 4, 5] {
@@ -224,7 +227,7 @@ async fn memories_are_asked_for_the_way_each_version_reads_a_day() {
     }
     // Told wrong: the other way, once.
     let f = server(2);
-    f.client.learn(4);
+    f.client.learn(4, 0);
     f.client.memories(day, now).await.unwrap();
     assert_eq!(asked(&f).len(), 2);
 }

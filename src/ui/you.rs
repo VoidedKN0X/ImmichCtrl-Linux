@@ -219,6 +219,13 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let (w, c) = (win.clone(), client.clone());
         nav_row(&more, crate::i18n::t("Signed-in devices"), crate::i18n::t("Where your account is signed in"), "phone-symbolic", move || acct::devices(&w, c.clone()));
     }
+    if !client.uses_api_key() {
+        let (w, c) = (win.clone(), client.clone());
+        let row = nav_row(&more, crate::i18n::t("Passkeys"), crate::i18n::t("Sign in without your password"), "dialog-password-symbolic", move || acct::passkeys(&w, c.clone()));
+        row.set_visible(false);
+        let c = client.clone();
+        rt::spawn_local(async move { row.set_visible(rt::run(async move { c.has_passkeys().await }).await) });
+    }
     {
         let (w, c) = (win.clone(), client.clone());
         nav_row(&more, crate::i18n::t("API keys"), crate::i18n::t("Keys that other apps and scripts use to reach your account"), "dialog-password-symbolic", move || acct::api_keys(&w, c.clone()));

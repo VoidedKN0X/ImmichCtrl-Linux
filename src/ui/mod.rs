@@ -22,6 +22,7 @@ pub mod pull;
 pub mod search;
 pub mod settings;
 pub mod sheet;
+pub mod tags;
 pub mod signin;
 pub mod util;
 pub mod viewer;

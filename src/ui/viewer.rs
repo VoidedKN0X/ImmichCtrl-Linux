@@ -27,6 +27,8 @@ struct State {
     win: Window,
     client: Client,
     assets: RefCell<Vec<Asset>>,
+    /// The grid it was opened from (0: none).
+    list: u64,
     index: Cell<usize>,
     /// Another photo of the same stack, picked in the strip.
     picked: RefCell<Option<Asset>>,
@@ -59,6 +61,16 @@ pub fn removed(ids: &[String]) {
     }
 }
 
+/// The list a viewer goes through got longer: `last` was its last photo.
+pub fn added(list: u64, last: &str, new: &[Asset]) {
+    for st in opened() {
+        if st.list == list && st.assets.borrow().last().is_some_and(|a| a.id == last) {
+            st.assets.borrow_mut().extend_from_slice(new);
+            st.count();
+        }
+    }
+}
+
 /// Changes these photos in the open viewer.
 pub fn edited(ids: &[String], f: &dyn Fn(&mut Asset)) {
     for st in opened() {
@@ -76,6 +88,11 @@ pub fn edited(ids: &[String], f: &dyn Fn(&mut Asset)) {
 }
 
 pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, place: Place) {
+    open_from(0, win, client, assets, index, place);
+}
+
+/// The viewer for a grid's photos; it goes on with the grid's further pages.
+pub fn open_from(list: u64, win: &Window, client: Client, assets: Vec<Asset>, index: usize, place: Place) {
     if assets.is_empty() {
         return;
     }
@@ -106,6 +123,7 @@ pub fn open(win: &Window, client: Client, assets: Vec<Asset>, index: usize, plac
         win: win.clone(),
         client,
         assets: RefCell::new(assets),
+        list,
         index: Cell::new(index),
         picked: RefCell::new(None),
         place,
@@ -180,13 +198,22 @@ impl State {
         self.display(transition);
     }
 
+    fn count(&self) {
+        self.title.set_subtitle(&f("{a0} of {a1}", &[("a0", &(self.index.get() + 1)), ("a1", &self.assets.borrow().len())]));
+    }
+
     /// Shows the current photo (or the one picked in the strip).
     fn display(self: &Rc<Self>, transition: gtk::StackTransitionType) {
         let i = self.index.get();
         self.zoom.set(1.0);
         let Some(a) = self.current() else { return };
         self.title.set_title(&util::date_label(&a.created));
-        self.title.set_subtitle(&f("{a0} of {a1}", &[("a0", &(i + 1)), ("a1", &self.assets.borrow().len())]));
+        self.count();
+        // Near the end of a list that comes in pages: the next one.
+        let last = self.assets.borrow().last().filter(|_| i + 5 >= self.assets.borrow().len()).map(|a| a.id.clone());
+        if let Some(last) = last {
+            grid::more_after(self.list, &last);
+        }
         self.detail.replace(None);
         self.live.set_visible(false);
         self.whose.set_visible(false);
@@ -443,11 +470,14 @@ impl State {
         if a.is_image && actions::server().ocr {
             v.push(item("insert-text-symbolic", t("Text in this photo"), act(|st, a| viewer_extra::copy_text(&st.win, st.client.clone(), a.id))));
         }
+        if a.is_remote() && !locked && actions::server().smart {
+            v.push(item("system-search-symbolic", t("Similar photos"), act(|st, a| crate::ui::collections::similar(&st.win, st.client.clone(), a.id))));
+        }
         if a.is_image {
             v.push(item("system-users-symbolic", t("People in this photo"), act(|st, a| viewer_extra::faces(&st.win, st.client.clone(), a.id, st.again()))));
         }
         if mine {
-            v.push(item("tag-symbolic", t("Tag"), act(|st, a| actions::pick_tag(&st.win, &st.client, &[a], || {}))));
+            v.push(item("tag-symbolic", t("Tags"), act(|st, a| crate::ui::tags::edit(&st.win, &st.client, &[a], || {}))));
             v.push(item("x-office-calendar-symbolic", t("Change date and time"), act(|st, a| actions::set_date(&st.win, &st.client, vec![a], st.again()))));
             v.push(item("mark-location-symbolic", t("Change location"), act(|st, a| actions::set_location(&st.win, &st.client, vec![a], st.again()))));
             if a.visibility == "archive" {

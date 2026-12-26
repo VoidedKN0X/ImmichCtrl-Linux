@@ -74,12 +74,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
     OPEN.with(|o| o.borrow_mut().push(Rc::downgrade(&p)));
     p.load();
     // The page keeps it for as long as it is open.
-    let keep = RefCell::new(Some(p));
-    nav.connect_hidden(move |n| {
-        if n.parent().is_none() {
-            keep.take();
-        }
-    });
+    util::on_left(win, &nav, move || drop(p));
     win.push(&nav);
 }
 
@@ -276,6 +271,9 @@ impl Page {
                 sheet::ask_text(&p.win, t("Description"), t("Description"), &text, t("Save"), true, move |n| this.change(json!({"description": n})));
             })));
         }
+        if let (true, Some(pinned)) = (look.edit, a.is_pinned) {
+            v.push(item("view-pin-symbolic", t(if pinned { "Unpin album" } else { "Pin album" }), act(|p| p.pin())));
+        }
         if look.owner {
             let oldest = a.order.as_deref() == Some("asc");
             let p = self.clone();
@@ -305,6 +303,26 @@ impl Page {
         }
         v.push(item("media-playback-start-symbolic", t("Play as slideshow"), act(|p| p.play())));
         sheet::actions(&self.win, &a.album_name, v);
+    }
+
+    /// Pins the album or takes that back: the same for everybody in it, which is said before.
+    fn pin(self: &Rc<Self>) {
+        let a = self.album.borrow().clone();
+        let on = a.is_pinned != Some(true);
+        let this = self.clone();
+        let go = move || {
+            let (c, id) = (this.client.clone(), this.id.clone());
+            sheet::change_task(&this.win, t(if on { "Album pinned" } else { "Album unpinned" }).into(), async move { c.update_album(&id, json!({"isPinned": on})).await }, library::reload_albums);
+        };
+        if !a.shared && a.members().is_empty() {
+            return go();
+        }
+        let (title, body, ok) = if on {
+            ("Pin this album for everybody?", "This album is shared. Everybody in it then sees it at the top of their albums.", "Pin album")
+        } else {
+            ("Unpin this album for everybody?", "This album is shared. It then no longer stays at the top for everybody in it.", "Unpin album")
+        };
+        sheet::confirm(&self.win, t(title), t(body), t(ok), false, go);
     }
 
     /// The album is no longer there for you: its page goes, the lists follow.

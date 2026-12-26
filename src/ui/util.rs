@@ -148,6 +148,20 @@ pub fn thumb(client: &crate::api::Client, id: Option<&str>, size: i32) -> gtk::W
     gtk::Frame::builder().child(&pic).css_classes(["album-thumb"]).valign(gtk::Align::Center).halign(gtk::Align::Center).overflow(gtk::Overflow::Hidden).build().upcast()
 }
 
+/// Does `then` once `page` is left for good: gone from the pages one can go back to, not only covered by another
+/// one. (When a page says it is hidden it still has its parent, so that can't tell the two apart.)
+pub fn on_left(win: &crate::ui::window::Window, page: &adw::NavigationPage, then: impl FnOnce() + 'static) {
+    let (nav, then) = (win.nav().downgrade(), std::cell::Cell::new(Some(then)));
+    page.connect_hidden(move |p| {
+        let there = nav.upgrade().is_some_and(|n| n.navigation_stack().iter::<adw::NavigationPage>().flatten().any(|q| q == *p));
+        if !there {
+            if let Some(f) = then.take() {
+                f();
+            }
+        }
+    });
+}
+
 /// A sub screen's top bar (ScreenTopBar): a 44 square back button with a thin edge, then the page's
 /// title on the left (titleLarge). The title follows the navigation page's; a title widget set later
 /// (a selection count) takes its place, an adw::WindowTitle only gives it its text. No back button on
@@ -204,4 +218,21 @@ pub fn back_bar() -> adw::HeaderBar {
         }
     });
     hb
+}
+
+/// Opens a page of the server in the browser; this trip isn't leaving the app.
+pub fn browse(win: &crate::ui::window::Window, url: &str, failed: impl FnOnce() + 'static) {
+    crate::data::away::expect_return();
+    // Test instances only: this program gets the page instead of the browser.
+    if let Ok(p) = crate::hook!("IMMICHCTRL_BROWSER") {
+        let _ = std::process::Command::new(p).arg(url).spawn();
+        return;
+    }
+    let w = win.clone();
+    gtk::UriLauncher::new(url).launch(Some(win.widget()), gtk::gio::Cancellable::NONE, move |r| {
+        if r.is_err() {
+            failed();
+            w.toast(crate::i18n::t("No browser found on this phone"));
+        }
+    });
 }

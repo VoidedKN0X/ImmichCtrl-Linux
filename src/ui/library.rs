@@ -79,6 +79,7 @@ pub fn open_collection(win: &Window, client: Client, title: &str, query: Timelin
             let (w, c) = (win.clone(), client.clone());
             sheet::confirm(&win, crate::i18n::t("Empty the trash?"), crate::i18n::t("Everything in the trash is deleted from the server for good."), crate::i18n::t("Empty trash"), true, move || {
                 let c = c.clone();
+                w.no_undo();
                 sheet::change_task(&w, crate::i18n::t("Emptying the trash").into(), async move { c.empty_trash().await }, grid::refresh_all);
             });
         });
@@ -314,6 +315,14 @@ pub fn sort_albums(list: &mut [Album], how: &str) {
         "count" => list.sort_by(|a, b| b.asset_count.cmp(&a.asset_count)),
         _ => list.sort_by(|a, b| b.last_modified_asset_timestamp.clone().unwrap_or(b.updated_at.clone()).cmp(&a.last_modified_asset_timestamp.clone().unwrap_or(a.updated_at.clone()))),
     }
+    // Pinned ones first, each in that order.
+    list.sort_by_key(|a| a.is_pinned != Some(true));
+}
+
+fn pin_icon() -> gtk::Image {
+    let i = gtk::Image::builder().icon_name("view-pin-symbolic").tooltip_text(crate::i18n::t("Pinned")).valign(gtk::Align::Center).build();
+    i.update_property(&[gtk::accessible::Property::Label(crate::i18n::t("Pinned"))]);
+    i
 }
 
 /// "12 items · Shared"
@@ -333,7 +342,13 @@ fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {
         });
     }
     col.append(&pic);
-    col.append(&gtk::Label::builder().label(&a.album_name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build());
+    let name = gtk::Label::builder().label(&a.album_name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build();
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    line.append(&name);
+    if a.is_pinned == Some(true) {
+        line.append(&pin_icon());
+    }
+    col.append(&line);
     col.append(&gtk::Label::builder().label(count_line(&a)).ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).css_classes(["dim-label", "caption"]).build());
     let b = gtk::Button::builder().child(&col).css_classes(["flat"]).build();
     let (win, client) = (win.clone(), client.clone());
@@ -367,6 +382,9 @@ fn album_row(win: &Window, client: &Client, a: Album) -> adw::ActionRow {
     }
     let frame = gtk::Frame::builder().child(&pic).css_classes(["album-thumb"]).valign(gtk::Align::Center).overflow(gtk::Overflow::Hidden).build();
     row.add_prefix(&frame);
+    if a.is_pinned == Some(true) {
+        row.add_suffix(&pin_icon());
+    }
     let (win, client) = (win.clone(), client.clone());
     row.connect_activated(move |_| crate::ui::album::open(&win, client.clone(), a.id.clone(), a.album_name.clone()));
     row

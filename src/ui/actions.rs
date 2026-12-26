@@ -10,7 +10,7 @@ use adw::prelude::*;
 use serde_json::json;
 
 use crate::api::calls::TimelineQuery;
-use crate::api::models::{Album, Asset, ServerConfig, Tag};
+use crate::api::models::{Album, Asset, ServerConfig};
 use crate::api::Client;
 use crate::data::{prefs, thumbs};
 use crate::i18n::{f, items, plural, t};
@@ -52,11 +52,13 @@ pub struct Server {
     /// Deleted photos go to a trash first.
     pub trash: bool,
     pub ocr: bool,
+    /// It can look for photos by what is on them.
+    pub smart: bool,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        Self { config: ServerConfig::default(), trash: true, ocr: true }
+        Self { config: ServerConfig::default(), trash: true, ocr: true, smart: false }
     }
 }
 
@@ -81,7 +83,7 @@ pub fn learn_server(client: Client) {
                 s.config = c;
             }
             if let Ok(f) = features {
-                (s.trash, s.ocr) = (f.trash, f.ocr);
+                (s.trash, s.ocr, s.smart) = (f.trash, f.ocr, f.smart_search);
             }
         });
     });
@@ -109,7 +111,7 @@ pub fn is_mine(win: &Window, a: &Asset) -> bool {
 
 /// The photos on the server that are yours. Others are left as they are, with a message; photos only on
 /// this phone have their own actions.
-fn own(win: &Window, assets: &[Asset]) -> Vec<String> {
+pub fn own(win: &Window, assets: &[Asset]) -> Vec<String> {
     let remote: Vec<&Asset> = assets.iter().filter(|a| a.is_remote()).collect();
     let mine: Vec<String> = remote.iter().filter(|a| is_mine(win, a)).map(|a| a.id.clone()).collect();
     let skipped = remote.len() - mine.len();
@@ -147,6 +149,38 @@ pub fn set_favorite(win: &Window, client: &Client, assets: &[Asset], on: bool) {
     });
 }
 
+/// The photos that a move to `visibility` really changes, by where they were.
+fn changed_by(assets: &[Asset], ids: &[String], visibility: &str) -> Vec<(String, Vec<String>)> {
+    let mut v: Vec<(String, Vec<String>)> = vec![];
+    for a in assets.iter().filter(|a| ids.contains(&a.id)) {
+        let was = if a.visibility.is_empty() { "timeline" } else { &a.visibility };
+        match v.iter_mut().find(|x| x.0 == was) {
+            _ if was == visibility => {}
+            Some(x) => x.1.push(a.id.clone()),
+            None => v.push((was.to_string(), vec![a.id.clone()])),
+        }
+    }
+    v
+}
+
+type TakeBack = Rc<dyn Fn(&Window, Client)>;
+
+/// A message with "Undo" for what is done now; what was offered before goes. Only for the account it was done with.
+fn undo(win: &Window, client: &Client) -> impl Fn(&str, TakeBack) + 'static {
+    win.no_undo();
+    let (w, c, key) = (win.clone(), client.clone(), win.account().map(|a| a.key()));
+    move |text, back| {
+        let (w2, c, key) = (w.clone(), c.clone(), key.clone());
+        if w.account().map(|a| a.key()) == key {
+            w.toast_undo(text, move || {
+                if w2.account().map(|a| a.key()) == key {
+                    back(&w2, c.clone());
+                }
+            });
+        }
+    }
+}
+
 /// `visibility`: "timeline", "archive" or "locked". Going into the locked folder, the phone's copies go to the
 /// phone's trash and what the app kept of the photos is removed.
 pub fn set_visibility(win: &Window, client: &Client, assets: &[Asset], visibility: &'static str, done: String) {
@@ -156,6 +190,9 @@ pub fn set_visibility(win: &Window, client: &Client, assets: &[Asset], visibilit
     }
     let (c, w, ids2, ids3) = (client.clone(), win.clone(), ids.clone(), ids.clone());
     let locking = visibility == "locked";
+    // Photos that were archived already stay archived when this is taken back.
+    let before = if visibility == "archive" { changed_by(assets, &ids, visibility) } else { vec![] };
+    let undo = undo(win, client);
     sheet::change(
         win,
         async move {
@@ -168,7 +205,19 @@ pub fn set_visibility(win: &Window, client: &Client, assets: &[Asset], visibilit
         },
         move |copies| {
             grid::removed(&ids);
-            w.toast(&done);
+            if before.is_empty() {
+                w.toast(&done);
+            } else {
+                undo(&done, Rc::new(move |w, c| {
+                    let before = before.clone();
+                    sheet::change_task(w, t("Moved back to Photos").into(), async move {
+                        for (was, ids) in &before {
+                            c.update_assets(ids, json!({"visibility": was})).await?;
+                        }
+                        Ok(())
+                    }, grid::refresh_all);
+                }));
+            }
             if let Some(r) = copies.filter(|r| r.kept > 0) {
                 w.toast(&f("{a0} stayed on this phone", &[("a0", &items(r.kept))]));
             }
@@ -191,8 +240,10 @@ fn trash(win: &Window, client: &Client, assets: &[Asset], for_good: bool) {
     let ids = if local.len() == assets.len() { vec![] } else { own(win, assets) };
     let (c, w, ids2) = (client.clone(), win.clone(), ids.clone());
     let force = for_good || !server().trash;
+    let undo = undo(win, client);
     let locals: Vec<(String, PathBuf)> = assets.iter().filter_map(|a| Some((a.id.clone(), PathBuf::from(a.local.as_ref()?)))).collect();
     rt::spawn_local(async move {
+        let mut said = None;
         if !ids.is_empty() {
             let done = rt::run(async move { c.delete_assets(&ids2, force).await }).await;
             if force {
@@ -201,7 +252,7 @@ fn trash(win: &Window, client: &Client, assets: &[Asset], for_good: bool) {
             match done {
                 Ok(()) => {
                     grid::removed(&ids);
-                    w.toast(&f(if force { "Deleted {a0}" } else { "Moved {a0} to the trash" }, &[("a0", &items(ids.len()))]));
+                    said = Some(f(if force { "Deleted {a0}" } else { "Moved {a0} to the trash" }, &[("a0", &items(ids.len()))]));
                 }
                 // The phone's files stay too. Cut off, the server may have done it all the same: ask again.
                 Err(e) => {
@@ -210,16 +261,31 @@ fn trash(win: &Window, client: &Client, assets: &[Asset], for_good: bool) {
                 }
             }
         }
+        let mut moved = vec![];
         if !locals.is_empty() {
             let files: Vec<PathBuf> = locals.iter().map(|l| l.1.clone()).collect();
-            let (n, failed) = rt::run(async move { tokio::task::spawn_blocking(move || crate::backup::trash_local(&files)).await.unwrap_or_default() }).await;
+            let failed;
+            (moved, failed) = rt::run(async move { tokio::task::spawn_blocking(move || crate::backup::trash_local(&files)).await.unwrap_or_default() }).await;
             let gone: Vec<String> = locals.iter().filter(|l| !l.1.exists()).map(|l| l.0.clone()).collect();
             grid::removed(&gone);
-            if n > 0 {
-                w.toast(&f("Removed {a0} from this phone", &[("a0", &items(n))]));
+            // (Together with the server's there is one message, about all of them.)
+            if !moved.is_empty() && (said.is_none() || force) {
+                let phone = f("Removed {a0} from this phone", &[("a0", &items(moved.len()))]);
+                match &said {
+                    Some(_) => w.toast(&phone),
+                    None => said = Some(phone),
+                }
             }
             if let Some(e) = failed {
                 w.toast(&util::humanize(&e));
+            }
+        }
+        // Offered once everything is where it goes.
+        if let Some(said) = said {
+            if force && !ids.is_empty() {
+                w.toast(&said);
+            } else {
+                undo(&said, Rc::new(move |w, c| back_from_trash(w, c, ids.clone(), moved.clone())));
             }
         }
         grid::refresh_all();
@@ -272,6 +338,62 @@ pub fn ask_trash(win: &Window, client: &Client, assets: Vec<Asset>, for_good: bo
         )
     };
     sheet::confirm(win, &title, &body, ok, true, go);
+}
+
+/// What an Undo after the trash did: `back` of `n` photos on the server, `phone` of `files` files on this phone.
+fn restored(n: usize, back: usize, phone: usize, files: usize) -> Vec<String> {
+    let mut said = vec![];
+    if n > 0 {
+        said.push(match back {
+            0 => t("Not restored: the photos aren't in the trash any more").to_string(),
+            _ if n > LOOK_AT => t("Restored").to_string(),
+            _ => f("Restored {a0}", &[("a0", &items(back))]),
+        });
+    }
+    // (Said by itself only where the first message doesn't cover it.)
+    if phone > 0 && back == 0 {
+        said.push(f("Back on this phone: {a0}", &[("a0", &items(phone))]));
+    }
+    if phone < files {
+        said.push(f("Still in this phone's trash: {a0}", &[("a0", &items(files - phone))]));
+    }
+    said
+}
+
+/// More than this many aren't looked at again one by one.
+const LOOK_AT: usize = 100;
+
+fn back_from_trash(win: &Window, c: Client, ids: Vec<String>, moved: Vec<crate::backup::Moved>) {
+    let (w, n, files) = (win.clone(), ids.len(), moved.len());
+    sheet::change(win, async move {
+        let phone = tokio::task::spawn_blocking(move || crate::backup::untrash(&moved)).await?;
+        if ids.is_empty() {
+            return Ok((0, phone));
+        }
+        c.restore_assets(&ids).await?;
+        // The server says yes to photos that are gone as well, when the trash was emptied meanwhile: look at them.
+        use futures_util::StreamExt;
+        let mut looks = futures_util::stream::iter(ids.into_iter().take(LOOK_AT).map(|id| {
+            let c = c.clone();
+            async move {
+                match c.asset(&id).await {
+                    Ok(a) => Ok(!a.is_trashed),
+                    Err(e) if e.downcast_ref::<crate::api::ApiError>().is_some_and(|e| matches!(e.status.as_u16(), 400 | 404)) => Ok(false),
+                    Err(e) => Err(e),
+                }
+            }
+        }))
+        .buffer_unordered(6);
+        let mut back = 0;
+        while let Some(r) = looks.next().await {
+            back += r? as usize;
+        }
+        Ok((back, phone))
+    }, move |(back, phone)| {
+        for said in restored(n, back, phone, files) {
+            w.toast(&said);
+        }
+    }, grid::refresh_all);
 }
 
 pub fn restore(win: &Window, client: &Client, assets: &[Asset]) {
@@ -478,7 +600,7 @@ pub fn shared_dir() -> PathBuf {
     gtk::glib::user_cache_dir().join("immichctrl").join("shared")
 }
 
-// ---------- Album and tag pickers ----------
+// ---------- Album picker ----------
 
 /// Pick an album you can add to, or make a new one.
 pub fn pick_album(win: &Window, client: &Client, assets: Vec<Asset>, done: impl Fn() + 'static) {
@@ -532,64 +654,6 @@ pub fn pick_album(win: &Window, client: &Client, assets: Vec<Asset>, done: impl 
                     d.close();
                 }
                 add_to_album(&w, &c, a.id.clone(), name.clone(), assets.clone());
-                done();
-            });
-            lb.append(&r);
-        }
-    });
-}
-
-/// Pick a tag for these photos, or make a new one.
-pub fn pick_tag(win: &Window, client: &Client, assets: &[Asset], done: impl Fn() + 'static) {
-    let ids = remote_ids(assets);
-    let done = Rc::new(done);
-    let lb = sheet::list();
-    let d = sheet::open(win, &f("Tag {a0}", &[("a0", &items(ids.len()))]), &sheet::scrolling(&lb), 480);
-    let new = sheet::row("list-add-symbolic", t("New tag"));
-    lb.append(&new);
-    let tag = {
-        let (w, c, ids) = (win.clone(), client.clone(), ids.clone());
-        Rc::new(move |id: Option<String>, name: String| {
-            let (c, ids) = (c.clone(), ids.clone());
-            let said = f("Tagged {a0} {a1}", &[("a0", &items(ids.len())), ("a1", &name)]);
-            sheet::task(
-                &w,
-                said,
-                async move {
-                    let id = match id {
-                        Some(i) => i,
-                        None => c.create_tag(&name).await?.id,
-                    };
-                    c.tag_assets(&[id], &ids).await
-                },
-                grid::refresh_all,
-            );
-        })
-    };
-    {
-        let (w, d, tag, done) = (win.clone(), d.downgrade(), tag.clone(), done.clone());
-        new.connect_activated(move |_| {
-            let (d, tag, done) = (d.clone(), tag.clone(), done.clone());
-            sheet::ask_text(&w, t("New tag"), t("Tag (use / for nested tags)"), "", t("Create"), false, move |name| {
-                if let Some(d) = d.upgrade() {
-                    d.close();
-                }
-                tag(None, name);
-                done();
-            });
-        });
-    }
-    let c = client.clone();
-    sheet::run(win, async move { c.tags().await }, move |mut tags: Vec<Tag>| {
-        tags.sort_by_key(|t| t.value.to_lowercase());
-        for x in tags {
-            let r = sheet::row("tag-symbolic", if x.value.is_empty() { &x.name } else { &x.value });
-            let (d, tag, done) = (d.downgrade(), tag.clone(), done.clone());
-            r.connect_activated(move |_| {
-                if let Some(d) = d.upgrade() {
-                    d.close();
-                }
-                tag(Some(x.id.clone()), x.name.clone());
                 done();
             });
             lb.append(&r);
@@ -745,12 +809,13 @@ fn more(win: &Window, client: &Client, g: &Rc<grid::Grid>, place: &Place, assets
     if *place == Place::Archive {
         v.push(item("package-x-generic-symbolic", t("Unarchive"), act(Box::new(|w, c, a| set_visibility(w, c, a, "timeline", t("Moved back to Photos").into())))));
     } else {
-        let said = f("Archived {a0}", &[("a0", &n)]);
+        // (Photos only on this phone, and those of others, stay where they are.)
+        let said = f("Archived {a0}", &[("a0", &items(assets.iter().filter(|a| a.is_remote() && is_mine(win, a)).count()))]);
         v.push(item("package-x-generic-symbolic", t("Archive"), act(Box::new(move |w, c, a| set_visibility(w, c, a, "archive", said.clone())))));
     }
     v.push(item("folder-download-symbolic", t("Save to phone"), act(Box::new(save_to_phone))));
     v.push(item("insert-link-symbolic", t("Share a link"), ask(Box::new(|w, c, a, done| viewer_extra::shared_link_dialog(w, c.clone(), None, Some(remote_ids(&a)), done)))));
-    v.push(item("tag-symbolic", t("Tag"), ask(Box::new(|w, c, a, done| pick_tag(w, c, &a, done)))));
+    v.push(item("tag-symbolic", t("Tags"), ask(Box::new(|w, c, a, done| crate::ui::tags::edit(w, c, &a, done)))));
     v.push(item("view-paged-symbolic", t("Stack"), act(Box::new(stack))));
     v.push(item("x-office-calendar-symbolic", t("Change date and time"), ask(Box::new(|w, c, a, done| set_date(w, c, a, done)))));
     v.push(item("mark-location-symbolic", t("Change location"), ask(Box::new(|w, c, a, done| set_location(w, c, a, done)))));
@@ -764,4 +829,37 @@ fn more(win: &Window, client: &Client, g: &Rc<grid::Grid>, place: &Place, assets
     }
     v.push(danger("user-trash-full-symbolic", t("Delete permanently"), ask(Box::new(|w, c, a, done| ask_trash(w, c, a, true, done)))));
     sheet::actions(win, &f("{a0} selected", &[("a0", &n)]), v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_undo_says_what_came_back_where() {
+        let gone = "Not restored: the photos aren't in the trash any more";
+        for ((n, back, phone, files), want) in [
+            ((3, 3, 0, 0), vec!["Restored 3 items"]),
+            ((3, 2, 2, 2), vec!["Restored 2 items"]),
+            // Gone at the server, the phone's copies are back: both are said.
+            ((2, 0, 2, 2), vec![gone, "Back on this phone: 2 items"]),
+            ((2, 0, 1, 2), vec![gone, "Back on this phone: 1 item", "Still in this phone's trash: 1 item"]),
+            ((2, 0, 0, 0), vec![gone]),
+            ((2, 2, 0, 2), vec!["Restored 2 items", "Still in this phone's trash: 2 items"]),
+            // Only on the phone.
+            ((0, 0, 1, 1), vec!["Back on this phone: 1 item"]),
+            ((0, 0, 0, 1), vec!["Still in this phone's trash: 1 item"]),
+            ((LOOK_AT + 1, LOOK_AT, 0, 0), vec!["Restored"]),
+        ] {
+            assert_eq!(restored(n, back, phone, files), want, "{n} {back} {phone} {files}");
+        }
+    }
+
+    #[test]
+    fn only_what_changed_goes_back() {
+        let a = |id: &str, v: &str| Asset { id: id.into(), visibility: v.into(), ..Default::default() };
+        let all = [a("1", "timeline"), a("2", "archive"), a("3", ""), a("4", "timeline"), a("5", "hidden")];
+        let ids: Vec<String> = ["1", "2", "3", "5"].map(String::from).into();
+        assert_eq!(changed_by(&all, &ids, "archive"), [("timeline".to_string(), vec!["1".to_string(), "3".to_string()]), ("hidden".to_string(), vec!["5".to_string()])]);
+    }
 }

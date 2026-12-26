@@ -6,6 +6,8 @@ pub mod calls;
 #[cfg(test)]
 pub mod fake;
 pub mod models;
+pub mod passkey;
+pub mod search;
 
 use anyhow::{bail, Context, Result};
 use reqwest::{Method, StatusCode};
@@ -208,8 +210,8 @@ fn wanted(change: &Value, major: u32) -> Value {
     v
 }
 
-/// The versions the servers have told, by their address.
-static MAJORS: std::sync::Mutex<std::collections::BTreeMap<String, u32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// The versions the servers have told (the first two numbers), by their address.
+static VERSIONS: std::sync::Mutex<std::collections::BTreeMap<String, (u32, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// How long a question to the server may take (not a photo or an upload: those take as long as they take).
 /// Without it a server that takes the question and never answers kept a page waiting for ever.
@@ -309,24 +311,29 @@ impl Client {
 
     /// The server's version (its first number); the newest one while it hasn't told.
     fn major(&self) -> u32 {
-        self.told_major().unwrap_or(NEWEST_MAJOR)
+        self.told().map_or(NEWEST_MAJOR, |v| v.0)
     }
 
-    fn told_major(&self) -> Option<u32> {
-        MAJORS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.base).copied()
+    fn told(&self) -> Option<(u32, u32)> {
+        VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.base).copied()
+    }
+
+    /// For what came with a certain version. False while the server hasn't told its version.
+    pub fn at_least(&self, major: u32, minor: u32) -> bool {
+        self.told().is_some_and(|v| v >= (major, minor))
     }
 
     /// The same, asked for first when the server hasn't told it yet.
     pub async fn ask_major(&self) -> u32 {
-        if self.told_major().is_none() {
+        if self.told().is_none() {
             let _ = self.version().await;
         }
         self.major()
     }
 
-    fn learn(&self, major: u32) {
+    fn learn(&self, major: u32, minor: u32) {
         if major > 0 {
-            MAJORS.lock().unwrap_or_else(|e| e.into_inner()).insert(self.base.clone(), major);
+            VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).insert(self.base.clone(), (major, minor));
         }
     }
 

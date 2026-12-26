@@ -56,7 +56,7 @@ impl Client {
     }
     pub async fn version(&self) -> Result<ServerVersion> {
         let v: ServerVersion = self.get("/server/version", &[]).await?;
-        self.learn(v.major);
+        self.learn(v.major, v.minor);
         Ok(v)
     }
     pub async fn storage(&self) -> Result<ServerStorage> {
@@ -145,12 +145,6 @@ impl Client {
     }
     pub async fn rename_person(&self, id: &str, name: &str) -> Result<()> {
         self.update(&format!("/people/{id}"), &json!({"name": name})).await
-    }
-    pub async fn smart_search(&self, query: &str, page: u32) -> Result<SearchAssets> {
-        Ok(self.send::<SearchResponse>(Method::POST, "/search/smart", &json!({"query": query, "page": page, "size": 100})).await?.assets)
-    }
-    pub async fn metadata_search(&self, body: Value) -> Result<SearchAssets> {
-        Ok(self.send::<SearchResponse>(Method::POST, "/search/metadata", &body).await?.assets)
     }
     /// The memories of a day: from Immich 3.1 on it is asked for as a date (`day`), before as a moment (`now`).
     pub async fn memories(&self, day: &str, now: &str) -> Result<Vec<Memory>> {
@@ -360,6 +354,26 @@ impl Client {
     }
     pub async fn tag_assets(&self, tags: &[String], ids: &[String]) -> Result<()> {
         self.send_unit(Method::PUT, "/tags/assets", Some(&json!({"tagIds": tags, "assetIds": ids}))).await
+    }
+    /// Takes one tag off these photos. A photo that didn't have it comes back as "not_found".
+    pub async fn untag_assets(&self, tag: &str, ids: &[String]) -> Result<Vec<BulkIdResult>> {
+        self.send(Method::DELETE, &format!("/tags/{tag}/assets"), &json!({"ids": ids})).await
+    }
+    /// On how many of these photos each tag is; None: this server can't say it for several photos (before Immich 4).
+    pub async fn tags_on(&self, ids: &[String]) -> Result<Option<std::collections::BTreeMap<String, usize>>> {
+        if let [one] = ids {
+            return Ok(Some(self.asset(one).await?.tags.unwrap_or_default().into_iter().map(|t| (t.id, 1)).collect()));
+        }
+        self.ask_major().await;
+        if !self.at_least(4, 0) {
+            return Ok(None);
+        }
+        let on: Vec<TagOn> = self.send(Method::POST, "/tags/assets/search", &json!({"assetIds": ids})).await?;
+        Ok(Some(on.into_iter().map(|t| (t.tag_id, t.asset_ids.len())).collect()))
+    }
+    /// From Immich 3.2 on; only the last part of a nested tag's name.
+    pub async fn rename_tag(&self, id: &str, name: &str) -> Result<()> {
+        self.update(&format!("/tags/{id}"), &json!({"name": name})).await
     }
     pub async fn create_tag(&self, name: &str) -> Result<Tag> {
         self.send(Method::POST, "/tags", &json!({"name": name})).await

@@ -9,6 +9,7 @@ use base64::Engine;
 use rand::RngCore;
 use sha2::Digest;
 
+use crate::api::passkey::{Answer, Ask, Offer};
 use crate::api::{self, AuthType, Client};
 use crate::data::account::{self, Account};
 use crate::rt;
@@ -117,14 +118,16 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 let res = rt::run(async move {
                     let base = api::discover(&address, &conn2).await?;
                     let c = Client::with_connection(&base, None, &conn2)?;
-                    let f = c.features().await.unwrap_or_default();
-                    Ok::<_, anyhow::Error>((c, f))
+                    let (f, passkey) = tokio::join!(c.features(), c.passkey_offer(&conn2));
+                    // Test instances only: the stand-in server has no https.
+                    let passkey = if crate::hook!("IMMICHCTRL_BROWSER").is_ok() && c.has_passkeys().await { Offer::Yes } else { passkey };
+                    Ok::<_, anyhow::Error>((c, f.unwrap_or_default(), passkey))
                 })
                 .await;
                 next.set_sensitive(true);
                 spinner.set_visible(false);
                 match res {
-                    Ok((c, f)) => win.push(&methods_page(&win, c, f, conn)),
+                    Ok((c, f, passkey)) => win.push(&methods_page(&win, c, f, passkey, conn)),
                     Err(e) => {
                         if let Some(fb) = e.downcast_ref::<api::HttpFallbackNeeded>() {
                             // As on Android: offer plain http, after saying what that means.
@@ -196,7 +199,7 @@ thread_local! {
     static RETRY: RefCell<Option<Rc<dyn Fn(String)>>> = const { RefCell::new(None) };
 }
 
-fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, conn: api::Connection) -> adw::NavigationPage {
+fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, passkey: Offer, conn: api::Connection) -> adw::NavigationPage {
     let page = adw::PreferencesPage::new();
     page.add(&adw::PreferencesGroup::builder().title(glib_escape(&client.base)).build());
     if f.oauth {
@@ -245,6 +248,18 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
         b.connect_clicked(move |b| g2(b.upcast_ref()));
         pass.connect_entry_activated(move |e| go(e.upcast_ref()));
     }
+    match passkey {
+        Offer::Yes => {
+            let g = adw::PreferencesGroup::new();
+            let b = gtk::Button::builder().label(crate::i18n::t("Sign in with a passkey")).css_classes(["pill"]).build();
+            g.add(&b);
+            page.add(&g);
+            let (win, client) = (win.clone(), client.clone());
+            b.connect_clicked(move |_| ask_passkey(&win, client.clone()));
+        }
+        Offer::NeedsDirectAccess => page.add(&adw::PreferencesGroup::builder().description(crate::i18n::t("Signing in with a passkey isn't possible here: it happens in your browser, and that doesn't send your custom headers or client certificate.")).build()),
+        Offer::No => {}
+    }
     // API key (Settings in Immich → API keys), as on Android.
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Or use an API key")).build();
     let key = adw::PasswordEntryRow::builder().title(crate::i18n::t("API key")).show_apply_button(true).build();
@@ -259,7 +274,97 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, co
             }
         });
     }
-    util::toolbar_page(crate::i18n::t("Sign in"), &crate::ui::util::back_bar(), &page)
+    let nav = util::toolbar_page(crate::i18n::t("Sign in"), &crate::ui::util::back_bar(), &page);
+    // Left: nobody waits for the browser any more.
+    let w = win.clone();
+    util::on_left(win, &nav, move || w.set_passkey(None));
+    nav
+}
+
+/// The passkey is used on the server's own page, in the browser. That page signs in and out again there.
+fn ask_passkey(win: &Window, client: Client) {
+    let w = win.clone();
+    crate::ui::sheet::confirm(
+        win,
+        crate::i18n::t("Open this in your browser?"),
+        crate::i18n::t("Your browser can't keep this page separate. If you're signed in to this server in your browser, that sign-in ends."),
+        crate::i18n::t("Continue"),
+        false,
+        move || {
+            let ask = Ask::new(client.clone(), crate::data::away::clock());
+            let page = ask.page();
+            w.set_passkey(Some(ask));
+            w.toast(crate::i18n::t("Finish signing in in the browser. You'll come back here automatically."));
+            let w2 = w.clone();
+            util::browse(&w, &page, move || w2.set_passkey(None));
+        },
+    );
+}
+
+/// What the server's page came back with, at `at`. A sign-in that is there already is only replaced after a yes.
+pub fn finish_passkey(win: &Window, ask: Ask, link: &str, at: i64) {
+    let code = match ask.read(link, at) {
+        Answer::Code(c) => c,
+        Answer::Cancelled => return win.toast(crate::i18n::t("The passkey sign-in was cancelled.")),
+        Answer::Failed => return win.toast(crate::i18n::t("The passkey sign-in didn't work. Try again.")),
+        Answer::TooLate => return win.toast(crate::i18n::t("The passkey sign-in took too long. Start it again.")),
+    };
+    let (win, run) = (win.clone(), win.passkey_run());
+    rt::spawn_local(async move {
+        let client = ask.client.clone();
+        let login = match rt::run(async move { ask.exchange(&code).await }).await {
+            Ok(l) => l,
+            Err(_) if win.passkey_run() != run => return,
+            // "Invalid code": it ends after a minute.
+            Err(e) if e.downcast_ref::<api::ApiError>().is_some_and(|e| e.status.as_u16() == 401) => return win.toast(crate::i18n::t("The passkey sign-in took too long. Start it again.")),
+            Err(e) => return win.toast(&util::humanize(&e)),
+        };
+        // Signs out again at the server what nobody uses. Without an answer it stays in the account's list of devices.
+        let end = {
+            let c = client.with_auth((AuthType::Bearer, login.access_token.clone()));
+            move || {
+                let c = c.clone();
+                rt::spawn_local(async move { _ = rt::run(async move { c.logout().await }).await });
+            }
+        };
+        let there = rt::run(account::all()).await;
+        // (Right before what follows: the lock can have come on while the keyring was asked.)
+        win.unlocked().await;
+        // The page was left while the server answered.
+        if win.passkey_run() != run {
+            return end();
+        }
+        let key = format!("{}|{}", client.base, login.user_id);
+        let there = match there {
+            Ok(l) => l.into_iter().find(|a| a.key() == key),
+            Err(e) if e.is::<account::Unreadable>() => None,
+            Err(e) => {
+                end();
+                return win.toast(&util::humanize(&e));
+            }
+        };
+        // The account keeps the headers it was saved with.
+        let conn = there.as_ref().map(|a| a.connection.clone()).unwrap_or_default();
+        let Some(a) = there else { return complete(&win, client, AuthType::Bearer, login.access_token, conn) };
+        let server = a.server.trim_end_matches("/api").to_string();
+        let d = adw::AlertDialog::new(
+            Some(crate::i18n::t("Replace this sign-in?")),
+            Some(&crate::i18n::f("{a0} is already signed in to {a1} in ImmichCtrl. Use the new sign-in instead?", &[("a0", &a.email as &dyn std::fmt::Display), ("a1", &server)])),
+        );
+        d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Replace"))]);
+        d.set_default_response(Some("cancel"));
+        d.set_close_response("cancel");
+        let w = win.clone();
+        d.connect_response(None, move |_, r| {
+            // (Not when the page was left with the question open.)
+            if r == "ok" && w.passkey_run() == run {
+                complete(&w, client.clone(), AuthType::Bearer, login.access_token.clone(), conn.clone());
+            } else {
+                end();
+            }
+        });
+        d.present(Some(win.widget()));
+    });
 }
 
 fn start_oauth(win: &Window, client: Client, conn: api::Connection) {
@@ -325,7 +430,11 @@ fn complete(win: &Window, client: Client, auth: AuthType, secret: String, connec
         let c = client.with_auth((auth, secret.clone()));
         let res = rt::run(async move {
             let me = c.me().await?;
-            let a = Account { server: c.base.clone(), auth, secret, user_id: me.id, name: me.name, email: me.email, connection, local_server: None, use_local: false };
+            let mut a = Account { server: c.base.clone(), auth, secret, user_id: me.id, name: me.name, email: me.email, connection, local_server: None, use_local: false };
+            // Signed in again: its address at home stays. (A list that can't be read is put aside by the saving.)
+            if let Some(old) = account::all().await.unwrap_or_default().into_iter().find(|x| x.key() == a.key()) {
+                (a.local_server, a.use_local) = (old.local_server, old.use_local);
+            }
             account::save(&a).await?;
             Ok::<_, anyhow::Error>(a)
         })

@@ -37,34 +37,44 @@ fn list_page(win: &Window, title: &str) -> (adw::PreferencesPage, adw::HeaderBar
     (page, header)
 }
 
-fn grid_page(win: &Window, client: Client, title: &str, fetch: grid::Fetch) {
+fn grid_page(win: &Window, client: Client, title: &str, fetch: grid::Fetch) -> Rc<grid::Grid> {
     let g = Rc::new(grid::Grid::new(win, client.clone(), grid::Source::Fetch(fetch)));
     let header = crate::ui::util::back_bar();
     let t = adw::WindowTitle::new(title, "");
     header.set_title_widget(Some(&t));
     actions::attach(win, &client, &g, &header);
     win.push(&util::toolbar_page(title, &header, &g.widget));
+    g
 }
 
-/// Everything a search on the photos' details finds, page after page.
-fn found(client: &Client, body: serde_json::Value) -> grid::Fetch {
+/// What a search on the photos' details finds, page after page.
+pub fn found(client: &Client, by: serde_json::Value) -> grid::Fetch {
     let c = client.clone();
-    Rc::new(move || {
-        let (c, mut body) = (c.clone(), body.clone());
+    Rc::new(move |at| {
+        let (c, by) = (c.clone(), by.clone());
         Box::pin(async move {
-            let mut all = vec![];
-            for page in 1..=50 {
-                body["page"] = json!(page);
-                body["size"] = json!(1000);
-                let r = c.metadata_search(body.clone()).await?;
-                all.extend(r.items.iter().map(|a| a.to_asset()));
-                if r.next_page.is_none() || r.items.is_empty() {
-                    break;
-                }
-            }
-            Ok(all)
+            let p = c.search_page(&by, at.as_ref(), 250).await?;
+            Ok((p.items.iter().map(|a| a.to_asset()).collect(), p.next))
         })
     })
+}
+
+/// What the server's smart search finds: photos that match these words, or that look like a photo (without that one).
+pub fn smart(client: &Client, query: Option<String>, like: Option<String>, by: serde_json::Value) -> grid::Fetch {
+    let c = client.clone();
+    Rc::new(move |at| {
+        let (c, query, like, by) = (c.clone(), query.clone(), like.clone(), by.clone());
+        Box::pin(async move {
+            let p = c.smart_page(query.as_deref(), like.as_deref(), &by, at.as_ref(), 100).await?;
+            Ok((p.items.iter().filter(|a| Some(&a.id) != like.as_ref()).map(|a| a.to_asset()).collect(), p.next))
+        })
+    })
+}
+
+/// Photos that look like this one, as the server's smart search sees them.
+pub fn similar(win: &Window, client: Client, id: String) {
+    let g = grid_page(win, client.clone(), t("Similar photos"), smart(&client, None, Some(id), json!({"visibility": "timeline"})));
+    g.set_empty("image-x-generic-symbolic", t("No similar photos found"), "");
 }
 
 fn thumb(client: &Client, id: &str, size: i32) -> gtk::Picture {
@@ -938,6 +948,25 @@ pub fn tag_page(win: &Window, client: Client, id: String, name: String) {
     if !crate::data::prefs::load().read_only {
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(t("Delete tag")).css_classes(["flat"]).build();
         header.pack_end(&del);
+        if client.at_least(3, 2) {
+            let b = gtk::Button::builder().icon_name("document-edit-symbolic").tooltip_text(t("Rename tag")).css_classes(["flat"]).build();
+            header.pack_end(&b);
+            let (win, client, id, name) = (win.clone(), client.clone(), id.clone(), name.clone());
+            b.connect_clicked(move |_| {
+                let (w, c, id) = (win.clone(), client.clone(), id.clone());
+                // (A nested tag keeps its place: only the last part of its name changes.)
+                sheet::ask_text(&win, t("Rename tag"), t("Name"), name.rsplit('/').next().unwrap_or(&name), t("Save"), false, move |new| {
+                    if new.contains('/') {
+                        return w.toast(t("A tag's name can't contain /"));
+                    }
+                    let (c, id, w2) = (c.clone(), id.clone(), w.clone());
+                    // Back to the list, which asks again: the names under it changed too.
+                    sheet::task(&w, t("Tag renamed").into(), async move { c.rename_tag(&id, &new).await }, move || {
+                        w2.nav().pop();
+                    });
+                });
+            });
+        }
         let (win, client, name) = (win.clone(), client.clone(), name.clone());
         del.connect_clicked(move |_| {
             let (w, c, id) = (win.clone(), client.clone(), id.clone());
