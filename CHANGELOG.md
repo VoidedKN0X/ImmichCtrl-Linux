@@ -4,6 +4,16 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.22 (2026-12-26)
+
+When some photos couldn't be uploaded, the cloud button in Photos and the line above it still said that the backup is on. Now the button turns into a red cloud with an exclamation mark, and the line says how many couldn't be uploaded, or that the backup isn't complete. On a phone this also showed after closing and opening the app, and went away once the photos were uploaded, by "Back up now" or by picking a photo and uploading it. Backup names one of the files with the server's reason, as before.
+
+Turning automatic backup off shows in Photos straight away.
+
+While the backup of another account runs, the Backup page says so and doesn't show its progress as this account's. (Found by reading the code; not tried on a phone.)
+
+A change only counts as made when the answer comes from Immich. A sign-in page of a proxy or a Wi-Fi network in between was taken for a yes (found by reading the code); now ImmichCtrl says that the answer wasn't understood, and shows the photo as it was. Tried on a phone against a stand-in server with the answers of Immich 3 and 4: marking a photo as a favourite, taking that back, and moving a photo to the trash. All other changes use the same check, going by the code and its tests. Such a page is no longer taken for a photo or a video either (a test in the code). Not tried with a real Immich server.
+
 ## v1.0.21 (2026-12-25)
 
 ImmichCtrl works with Immich 4. On a server with Immich 4, changes to photos (favourite, archive, date, place, description, stars), people, stacks and API keys were refused, and so was leaving a shared album. They are now sent the way your server's version wants them, also when the server is updated while ImmichCtrl is open or does not tell its version. A text the server leaves empty, such as an album's description, no longer costs the whole list. "On this day" shows memories again from Immich 3.1 on. A server newer than Immich 4 gets a calm note on the You page and is treated like Immich 4. When the server refuses something, the message says what was wrong, if the server tells. Tested on a phone with a stand-in made from Immich's public descriptions of 3.4 and 4.0, not with a real Immich 4: backup and albums, the changes above, link options, album descriptions, and deleting a photo while the server is away. Not tried on the phone: "Check everything again" in Backup. Every call the app makes was also checked against the lists of calls for Immich 2.7, 3.4 and 4.0. Not in the app yet: Immich 4's passkeys and pinned albums.
