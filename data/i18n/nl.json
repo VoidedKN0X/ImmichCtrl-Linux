@@ -948,5 +948,12 @@
 "{a0} wait for Wi-Fi": "{a0} wachten op wifi",
 "Newer Immich version": "Nieuwere versie van Immich",
 "This server runs Immich {a0}.{a1}.{a2}, which is newer than ImmichCtrl has been tested with. Most things should keep working. If something doesn't, look for an app update.": "Deze server draait Immich {a0}.{a1}.{a2}. Die is nieuwer dan de versies waarmee ImmichCtrl is getest. Het meeste zou moeten blijven werken. Werkt er iets niet, kijk dan of er een update van de app is.",
-"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Deze server draait Immich {a0}.{a1}.{a2}. ImmichCtrl is gemaakt voor Immich 2.x, 3.x en 4.x, dus sommige dingen werken misschien niet. Werk de server bij als dat kan."
+"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Deze server draait Immich {a0}.{a1}.{a2}. ImmichCtrl is gemaakt voor Immich 2.x, 3.x en 4.x, dus sommige dingen werken misschien niet. Werk de server bij als dat kan.",
+"Enter your current PIN": "Voer je huidige pincode in",
+"Turn off app lock": "App-vergrendeling uitzetten",
+"Enter your app PIN to turn the lock off.": "Voer je app-pincode in om de vergrendeling uit te zetten.",
+"ImmichCtrl was locked meanwhile, so nothing was changed. Try again.": "ImmichCtrl werd intussen vergrendeld, dus er is niets gewijzigd. Probeer het opnieuw.",
+"Turn on fingerprint unlock": "Ontgrendelen met vingerafdruk aanzetten",
+"Confirm your fingerprint": "Bevestig je vingerafdruk",
+"Couldn't set up fingerprint unlock": "Ontgrendelen met vingerafdruk kon niet worden ingesteld"
 }

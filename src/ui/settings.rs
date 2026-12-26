@@ -17,6 +17,59 @@ fn switch(group: &adw::PreferencesGroup, title: &str, subtitle: &str, get: fn(&P
     row
 }
 
+/// "Unlock with fingerprint": turned on with the fingerprint, as on Android; turned off without a question.
+fn fingerprint_row(win: &Window, subtitle: &str) -> adw::SwitchRow {
+    let row = adw::SwitchRow::builder().title(crate::i18n::t("Unlock with fingerprint")).subtitle(subtitle).active(prefs::load().app_lock_fingerprint).build();
+    let save = |on| {
+        let mut p = prefs::load();
+        p.app_lock_fingerprint = on;
+        prefs::save(&p);
+    };
+    let w = win.clone();
+    row.connect_active_notify(move |r| {
+        if r.is_active() == prefs::load().app_lock_fingerprint {
+            return;
+        }
+        if !r.is_active() {
+            return save(false);
+        }
+        let d = adw::AlertDialog::new(Some(crate::i18n::t("Turn on fingerprint unlock")), Some(crate::i18n::t("Confirm your fingerprint")));
+        d.add_responses(&[("cancel", crate::i18n::t("Cancel"))]);
+        let asked = std::rc::Rc::new(std::cell::Cell::new(true));
+        let (a, r2) = (asked.clone(), r.clone());
+        let (stop, stopped) = async_channel::bounded::<()>(1);
+        // Left, or out of sight because ImmichCtrl was locked (whose own page may need the reader).
+        d.connect_unmap(move |_| {
+            if a.replace(false) {
+                r2.set_active(false);
+            }
+            let _ = stop.try_send(());
+        });
+        d.present(Some(w.widget()));
+        let (d, r, w) = (d.downgrade(), r.clone(), w.clone());
+        crate::rt::spawn_local(async move {
+            let ok = crate::data::lock::verify_fingerprint_until(async {
+                let _ = stopped.recv().await;
+            })
+            .await;
+            let still = asked.replace(false);
+            if let Some(d) = d.upgrade() {
+                d.force_close();
+            }
+            if !still {
+                return;
+            }
+            if ok {
+                save(true);
+            } else {
+                r.set_active(false);
+                w.toast(crate::i18n::t("Couldn't set up fingerprint unlock"));
+            }
+        });
+    });
+    row
+}
+
 /// The list of a choice row: long values over more lines instead of cut off.
 fn wrap_list(r: &adw::ComboRow) {
     let text = |item: &gtk::ListItem| item.item().and_downcast::<gtk::StringObject>().map(|s| s.string()).unwrap_or_default();
@@ -112,7 +165,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             }
             if on {
                 let r2 = r.clone();
-                lock::choose_pin(&w, move |ok| {
+                lock::choose_pin(&w, None, move |ok| {
                     if !ok {
                         r2.set_active(false);
                     } else {
@@ -120,15 +173,23 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     }
                 });
             } else {
-                // (Off the main thread: it waits for the keyring.)
-                let (w, r) = (w.clone(), r.clone());
+                let (w2, r) = (w.clone(), r.clone());
                 r.set_sensitive(false);
-                crate::rt::spawn_local(async move {
-                    if !gtk::gio::spawn_blocking(crate::data::lock::clear_pin).await.unwrap_or(false) {
-                        w.toast(crate::i18n::t("This phone's keyring didn't answer, so the lock is still on. Try again."));
+                lock::ask_current(&w, crate::i18n::t("Turn off app lock"), crate::i18n::t("Enter your app PIN to turn the lock off."), move |proof| {
+                    let Some(proof) = proof else {
                         r.set_active(true);
-                    }
-                    r.set_sensitive(true);
+                        return r.set_sensitive(true);
+                    };
+                    // (Off the main thread: it waits for the keyring.)
+                    crate::rt::spawn_local(async move {
+                        use crate::data::lock::Change;
+                        let off = gtk::gio::spawn_blocking(move || crate::data::lock::turn_off(proof)).await.unwrap_or(Change::Failed);
+                        if off != Change::Done {
+                            w2.toast(if off == Change::NotAllowed { crate::i18n::t("ImmichCtrl was locked meanwhile, so nothing was changed. Try again.") } else { crate::i18n::t("This phone's keyring didn't answer, so the lock is still on. Try again.") });
+                            r.set_active(true);
+                        }
+                        r.set_sensitive(true);
+                    });
                 });
             }
         });
@@ -137,11 +198,18 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let change = adw::ActionRow::builder().title(crate::i18n::t("Change app PIN")).activatable(true).build();
     {
         let w = win.clone();
-        change.connect_activated(move |_| lock::choose_pin(&w, |_| {}));
+        change.connect_activated(move |_| {
+            let w2 = w.clone();
+            lock::ask_current(&w, crate::i18n::t("Change app PIN"), crate::i18n::t("Enter your current PIN"), move |proof| {
+                if proof.is_some() {
+                    lock::choose_pin(&w2, proof, |_| {});
+                }
+            });
+        });
     }
     lock_row.bind_property("active", &change, "visible").sync_create().build();
     g.add(&change);
-    switch(&g, crate::i18n::t("Unlock with fingerprint"), crate::i18n::t("Through the phone's fingerprint reader (fprintd). The PIN still works."), |p| p.app_lock_fingerprint, |p, v| p.app_lock_fingerprint = v);
+    g.add(&fingerprint_row(win, crate::i18n::t("Through the phone's fingerprint reader (fprintd). The PIN still works.")));
     combo(&g, crate::i18n::t("Lock again"), &[("0", crate::i18n::t("As soon as you leave the app")), ("60", crate::i18n::t("After 1 minute away")), ("300", crate::i18n::t("After 5 minutes away")), ("900", crate::i18n::t("After 15 minutes away")), ("3600", crate::i18n::t("After 1 hour away")), ("4294967295", crate::i18n::t("Only when the app restarts"))], |p| p.app_lock_timeout.to_string(), |p, v| p.app_lock_timeout = v.parse().unwrap_or(0));
     switch(&g, crate::i18n::t("Fingerprint for the locked folder"), crate::i18n::t("Remembers your locked-folder PIN on this phone, released by the fingerprint"), |p| p.locked_folder_fingerprint, |p, v| p.locked_folder_fingerprint = v);
     switch(&g, crate::i18n::t("Read-only mode"), crate::i18n::t("Only the timeline, nothing can be changed. Good for handing the phone to a child."), |p| p.read_only, |p, v| p.read_only = v);

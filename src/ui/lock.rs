@@ -11,8 +11,119 @@ fn pin_entry() -> gtk::Entry {
     gtk::Entry::builder().visibility(false).input_purpose(gtk::InputPurpose::Pin).xalign(0.5).max_length(12).width_chars(10).activates_default(true).halign(gtk::Align::Center).css_classes(["title-2"]).build()
 }
 
-/// Choose a new app PIN (asked twice). `done(true)` when set.
-pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
+/// Asks for the current PIN (with the lock page's limits). `then` gets the proof of it, or None when the
+/// question was left; it runs once.
+pub fn ask_current(win: &Window, title: &str, body: &str, then: impl FnOnce(Option<lock::Proof>) + 'static) {
+    let entry = pin_entry();
+    entry.update_property(&[gtk::accessible::Property::Label(crate::i18n::t("Enter your current PIN"))]);
+    let hint = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).max_width_chars(30).visible(false).build();
+    // Its own buttons: an AlertDialog closes the moment one of its responses is tapped, also after a wrong PIN.
+    let go = gtk::Button::builder().label(crate::i18n::t("Next")).css_classes(["suggested-action"]).build();
+    let cancel = gtk::Button::with_label(crate::i18n::t("Cancel"));
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    for w in [entry.upcast_ref::<gtk::Widget>(), hint.upcast_ref(), go.upcast_ref(), cancel.upcast_ref()] {
+        col.append(w);
+    }
+    let d = adw::AlertDialog::new(Some(title), Some(body));
+    d.set_extra_child(Some(&col));
+    d.set_focus(Some(&entry));
+    let then = std::rc::Rc::new(std::cell::RefCell::new(Some(then)));
+    {
+        let d = d.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(d) = d.upgrade() {
+                d.close();
+            }
+        });
+    }
+    {
+        // (After the right PIN `then` is used up already.)
+        let then = then.clone();
+        d.connect_closed(move |_| {
+            let f = then.borrow_mut().take();
+            if let Some(f) = f {
+                f(None);
+            }
+        });
+    }
+    // Wrong PINs: the wait of the lock page, counted down here too. True: there is one.
+    let wait = {
+        let (entry, go, hint) = (entry.downgrade(), go.downgrade(), hint.downgrade());
+        move || {
+            let (Some(entry), Some(go), Some(hint)) = (entry.upgrade(), go.upgrade(), hint.upgrade()) else { return false };
+            let left = lock::lockout_remaining();
+            entry.set_sensitive(left <= 0);
+            go.set_sensitive(left <= 0);
+            if left > 0 {
+                hint.set_label(&crate::i18n::f("Too many tries. Try again in {a0} s", &[("a0", &((left + 999) / 1000) as &dyn std::fmt::Display)]));
+                hint.set_visible(true);
+            } else {
+                hint.set_visible(false);
+                entry.grab_focus();
+            }
+            left > 0
+        }
+    };
+    let count = move || {
+        if wait() {
+            let wait = wait.clone();
+            gtk::glib::timeout_add_seconds_local(1, move || if wait() { gtk::glib::ControlFlow::Continue } else { gtk::glib::ControlFlow::Break });
+        }
+    };
+    count();
+    let check = {
+        let (d, entry, go, hint) = (d.downgrade(), entry.downgrade(), go.downgrade(), hint.downgrade());
+        std::rc::Rc::new(move || {
+            let (Some(e), Some(g)) = (entry.upgrade(), go.upgrade()) else { return };
+            let pin = e.text().to_string();
+            if pin.is_empty() || !g.is_sensitive() {
+                return;
+            }
+            e.set_text("");
+            e.set_sensitive(false);
+            g.set_sensitive(false);
+            let (d, hint, then, count) = (d.clone(), hint.clone(), then.clone(), count.clone());
+            // Checking is slow on purpose: off the main thread.
+            rt::spawn_local(async move {
+                let (r, proof) = gtk::gio::spawn_blocking(move || lock::prove(&pin)).await.unwrap_or((lock::PinResult::Wrong, None));
+                if proof.is_some() {
+                    // (Left meanwhile: `then` was told so, and nothing happens any more.)
+                    let f = then.borrow_mut().take();
+                    if let Some(d) = d.upgrade() {
+                        d.force_close();
+                    }
+                    if let Some(f) = f {
+                        f(proof);
+                    }
+                    return;
+                }
+                crate::haptic::haptic(crate::app_id(), crate::haptic::FIRM);
+                if lock::lockout_remaining() > 0 {
+                    return count();
+                }
+                e.set_sensitive(true);
+                g.set_sensitive(true);
+                if let Some(h) = hint.upgrade() {
+                    h.set_label(match r {
+                        lock::PinResult::NoKeyring => crate::i18n::t("This phone's keyring didn't answer, so the PIN couldn't be checked. Try again."),
+                        lock::PinResult::KeyGone => crate::i18n::t("What this phone kept to check your PIN with is gone, so no PIN can be checked. Your PIN isn't wrong. \"Forgot PIN?\" starts over."),
+                        _ => crate::i18n::t("Wrong PIN"),
+                    });
+                    h.set_visible(true);
+                }
+                e.grab_focus();
+            });
+        })
+    };
+    let c = check.clone();
+    go.connect_clicked(move |_| c());
+    entry.connect_activate(move |_| check());
+    d.present(Some(win.widget()));
+}
+
+/// Choose a new app PIN (asked twice); with a lock on, `proof` is of its PIN. `done(true)` when set.
+pub fn choose_pin(win: &Window, proof: Option<lock::Proof>, done: impl Fn(bool) + 'static) {
+    let proof = std::rc::Rc::new(std::cell::RefCell::new(proof));
     let entry = pin_entry();
     let d = adw::AlertDialog::new(Some(crate::i18n::t("Choose an app PIN")), Some(&crate::i18n::f("At least {a0} digits, separate from your phone's PIN", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)])));
     d.set_extra_child(Some(&entry));
@@ -36,15 +147,19 @@ pub fn choose_pin(win: &Window, done: impl Fn(bool) + 'static) {
         d2.set_focus(Some(&again));
         d2.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Set PIN"))]);
         d2.set_default_response(Some("ok"));
-        let (w2, done) = (w.clone(), done.clone());
+        let (w2, done, proof) = (w.clone(), done.clone(), proof.clone());
         d2.connect_response(None, move |_, r| {
             if r == "ok" && again.text() == first.as_str() {
                 // Storing the PIN is slow on purpose: off the main thread.
-                let (w3, done, pin) = (w2.clone(), done.clone(), first.clone());
+                let (w3, done, pin, proof) = (w2.clone(), done.clone(), first.clone(), proof.take());
                 rt::spawn_local(async move {
-                    let ok = gtk::gio::spawn_blocking(move || lock::set_pin(&pin)).await.unwrap_or(false);
-                    w3.toast(if ok { crate::i18n::t("App PIN set") } else { crate::i18n::t("Couldn't save the PIN. Is the keyring unlocked?") });
-                    done(ok);
+                    let ok = gtk::gio::spawn_blocking(move || lock::set_pin(&pin, proof)).await.unwrap_or(lock::Change::Failed);
+                    w3.toast(match ok {
+                        lock::Change::Done => crate::i18n::t("App PIN set"),
+                        lock::Change::Failed => crate::i18n::t("Couldn't save the PIN. Is the keyring unlocked?"),
+                        lock::Change::NotAllowed => crate::i18n::t("ImmichCtrl was locked meanwhile, so nothing was changed. Try again."),
+                    });
+                    done(ok == lock::Change::Done);
                 });
             } else {
                 if r == "ok" {
@@ -168,6 +283,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     if lock::asking() {
         return waiting(win);
     }
+    lock::locked();
     let entry = pin_entry();
     let status = adw::StatusPage::builder().icon_name("system-lock-screen-symbolic").title(crate::i18n::t("ImmichCtrl is locked")).description(crate::i18n::t("Enter your app PIN")).build();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -252,7 +368,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             let (unlock, w, sw, e) = (unlock.clone(), w.clone(), sw.clone(), e.clone());
             // Checking is slow on purpose: off the main thread.
             rt::spawn_local(async move {
-                let r = gtk::gio::spawn_blocking(move || lock::check_pin(&pin)).await.unwrap_or(lock::PinResult::Wrong);
+                let (r, proof) = gtk::gio::spawn_blocking(move || lock::prove(&pin)).await.unwrap_or((lock::PinResult::Wrong, None));
                 match r {
                     lock::PinResult::Ok => unlock(),
                     lock::PinResult::OkShort => {
@@ -260,7 +376,8 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                         // A PIN from an older release that is shorter than six digits: a new one.
                         let w2 = w.clone();
                         w.toast(&crate::i18n::f("Your app PIN is shorter than {a0} digits. Choose a new one.", &[("a0", &lock::MIN_PIN as &dyn std::fmt::Display)]));
-                        choose_pin(&w2, |_| {});
+                        // (It was entered a moment ago: not asked for again in this unlock.)
+                        choose_pin(&w2, proof, |_| {});
                     }
                     _ => {
                         crate::haptic::haptic(crate::app_id(), crate::haptic::FIRM);

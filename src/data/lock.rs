@@ -10,12 +10,13 @@
 //! - Wrong PINs: after 5 tries a 30 second wait, doubling up to 15 minutes. The count and the wait
 //!   are kept in a file and in the keyring (guard.rs), measured with the boot clock, so restarting
 //!   the app, changing the clock or deleting the file doesn't skip them.
+//! - With a lock on, setting another PIN and turning it off need the current PIN ([Proof]).
 //! - That a lock is set is also kept in the keyring, so editing the files doesn't turn it off, and a damaged
 //!   or missing one never does (lockstate.rs, intact.rs).
 
 use std::cell::Cell;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -179,10 +180,48 @@ fn store(pin: &str) -> bool {
     block(guard::keyring(crate::app_id(), PIN, guard::Secret::Put { label: crate::i18n::t("ImmichCtrl app PIN").into(), value: value.into_bytes() })).is_ok()
 }
 
-/// Sets (or changes) the PIN. Slow on purpose; call it off the main thread.
-pub fn set_pin(pin: &str) -> bool {
+/// How often the app was locked: what was proved before doesn't count after it.
+static LOCKS: AtomicU32 = AtomicU32::new(0);
+
+/// The current PIN was entered, since the app was last locked. Only [prove] makes one, and what it allows
+/// uses it up.
+pub struct Proof(u32);
+
+impl Proof {
+    fn holds(&self) -> bool {
+        self.0 == LOCKS.load(SeqCst)
+    }
+}
+
+/// [check_pin], with the proof when it was right.
+pub fn prove(pin: &str) -> (PinResult, Option<Proof>) {
+    let at = LOCKS.load(SeqCst);
+    let r = check_pin(pin);
+    let right = matches!(r, PinResult::Ok | PinResult::OkShort);
+    (r, right.then_some(Proof(at)))
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Change {
+    Done,
+    /// The keyring didn't answer, or it couldn't be saved. The lock is as it was.
+    Failed,
+    /// There is a lock, and its PIN wasn't entered since the app was last locked.
+    NotAllowed,
+}
+
+fn allowed(on: bool, proof: Option<Proof>) -> bool {
+    !on || proof.is_some_and(|p| p.holds())
+}
+
+/// Sets the PIN; with a lock on only with the proof of the current one. Slow on purpose; call it off the
+/// main thread.
+pub fn set_pin(pin: &str, proof: Option<Proof>) -> Change {
+    if !allowed(enabled(), proof) {
+        return Change::NotAllowed;
+    }
     if pin.len() < MIN_PIN || !pin.chars().all(|c| c.is_ascii_digit()) || !store(pin) {
-        return false;
+        return Change::Failed;
     }
     // (The new PIN is in the keyring already: when the lock was on, it holds, saved here or not.)
     let on = FILE.by_pin(|_| {}) || enabled();
@@ -190,7 +229,15 @@ pub fn set_pin(pin: &str) -> bool {
         save_mark();
         crate::data::prefs::save(&crate::data::prefs::load());
     }
-    on
+    if on { Change::Done } else { Change::Failed }
+}
+
+/// Turns the lock off, with the proof of its PIN (on a thread: it waits for the keyring).
+pub fn turn_off(proof: Proof) -> Change {
+    if !allowed(true, Some(proof)) {
+        return Change::NotAllowed;
+    }
+    if clear_pin() { Change::Done } else { Change::Failed }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -269,26 +316,66 @@ pub fn folder_pin() -> Option<String> {
     String::from_utf8(block(guard::keyring(crate::app_id(), FOLDER, guard::Secret::Get)).ok()??).ok()
 }
 
-/// Turns the lock off: the check value, the pepper, the wrong-try count and the keyring's note of
-/// the lock all go. False: the keyring didn't answer, and the lock is still on.
-pub fn clear_pin() -> bool {
+/// What the keyring keeps of the lock.
+trait Kept {
+    fn clear_mark(&self) -> bool;
+    fn save_mark(&self);
+    fn clear_pin(&self);
+    fn clear_pepper(&self);
+}
+
+struct Keyring;
+
+impl Kept for Keyring {
+    fn clear_mark(&self) -> bool {
+        guard::mark_clear(crate::app_id())
+    }
+    fn save_mark(&self) {
+        save_mark()
+    }
+    fn clear_pin(&self) {
+        let _ = block(guard::keyring(crate::app_id(), PIN, guard::Secret::Delete));
+    }
+    fn clear_pepper(&self) {
+        guard::pepper_clear(crate::app_id());
+    }
+}
+
+/// Cut off anywhere, the lock is off, or on with the PIN that opens it.
+fn take_off(file: &LockFile<State>, kept: &impl Kept) -> bool {
     // The note first: alone it would bring the lock back, with no PIN that opens it.
-    if !guard::mark_clear(crate::app_id()) {
+    if !kept.clear_mark() {
         return false;
     }
-    if !FILE.turn_off() {
-        save_mark();
+    if !file.turn_off() {
+        kept.save_mark();
         return false;
     }
-    let _ = block(guard::keyring(crate::app_id(), PIN, guard::Secret::Delete));
-    guard::pepper_clear(crate::app_id());
-    crate::data::prefs::save(&crate::data::prefs::load());
+    kept.clear_pin();
+    kept.clear_pepper();
     true
+}
+
+/// Turns the lock off without asking (for the reset; [turn_off] is the one for a screen): the check value,
+/// the pepper, the wrong-try count and the keyring's note of the lock all go. False: the keyring didn't
+/// answer, and the lock is still on.
+pub(super) fn clear_pin() -> bool {
+    let off = take_off(&FILE, &Keyring);
+    if off {
+        crate::data::prefs::save(&crate::data::prefs::load());
+    }
+    off
 }
 
 /// The phone locked its screen or went to sleep: the lock screen is due again.
 pub fn lock_now() {
     UNLOCKED.with(|u| u.set(false));
+    locked();
+}
+
+/// The lock screen shows: what was proved before doesn't count any more.
+pub fn locked() {
+    LOCKS.fetch_add(1, SeqCst);
 }
 
 /// Whether the lock screen should show now (on start, or after the "lock again" time away).
@@ -312,6 +399,11 @@ pub use super::away::left as left_app;
 
 /// Fingerprint check through fprintd (net.reactivated.Fprint), when the phone has it.
 pub async fn verify_fingerprint() -> bool {
+    verify_fingerprint_until(std::future::pending()).await
+}
+
+/// The same, given up when `left` comes: the reader is stopped and free again.
+pub async fn verify_fingerprint_until(left: impl std::future::Future<Output = ()>) -> bool {
     use gtk::gio;
     let Ok(conn) = gio::bus_get_future(gio::BusType::System).await else { return false };
     let Ok(dev) = conn
@@ -338,7 +430,11 @@ pub async fn verify_fingerprint() -> bool {
     });
     let started = conn.call_future(Some("net.reactivated.Fprint"), &path, iface, "VerifyStart", Some(&("any",).into()), None, gio::DBusCallFlags::NONE, 5000).await.is_ok();
     let ok = if started {
-        futures_util::future::select(Box::pin(rx.recv()), Box::pin(gtk::glib::timeout_future_seconds(30))).await.into_inner_first().unwrap_or(false)
+        futures_util::future::select(Box::pin(rx.recv()), Box::pin(async {
+            futures_util::future::select(Box::pin(gtk::glib::timeout_future_seconds(30)), Box::pin(left)).await;
+        }))
+        .await
+        .into_inner_first().unwrap_or(false)
     } else {
         false
     };
@@ -359,5 +455,88 @@ impl<A, B> FirstOf for futures_util::future::Either<(Result<bool, async_channel:
             futures_util::future::Either::Left((r, _)) => r.map_err(|_| ()),
             futures_util::future::Either::Right(_) => Err(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_lock_changes_only_with_its_pin_entered_since_it_was_last_locked() {
+        assert!(allowed(false, None));
+        assert!(!allowed(true, None));
+        let now = || Proof(LOCKS.load(SeqCst));
+        assert!(allowed(true, Some(now())));
+        let old = now();
+        locked();
+        assert!(!allowed(true, Some(old)));
+        assert_eq!(turn_off(Proof(LOCKS.load(SeqCst).wrapping_sub(1))), Change::NotAllowed);
+    }
+
+    /// The keyring of an app with a lock; everything stops when `steps` are used up, before or after
+    /// a change.
+    struct Fake {
+        items: RefCell<BTreeSet<&'static str>>,
+        steps: Cell<u32>,
+    }
+
+    impl Fake {
+        fn step(&self) {
+            if self.steps.get() == 0 {
+                std::panic::panic_any("cut off");
+            }
+            self.steps.set(self.steps.get() - 1);
+        }
+    }
+
+    impl Kept for Fake {
+        fn clear_mark(&self) -> bool {
+            self.step();
+            self.items.borrow_mut().remove("mark");
+            self.step();
+            true
+        }
+        fn save_mark(&self) {
+            self.step();
+            self.items.borrow_mut().insert("mark");
+            self.step();
+        }
+        fn clear_pin(&self) {
+            self.step();
+            self.items.borrow_mut().remove(PIN);
+            self.step();
+        }
+        fn clear_pepper(&self) {
+            self.step();
+            self.items.borrow_mut().remove("pepper");
+            self.step();
+        }
+    }
+
+    #[test]
+    fn turning_off_cut_off_anywhere_loses_nothing() {
+        let d = std::env::temp_dir().join(format!("immichctrl-off-{}", std::process::id()));
+        for steps in 0..=6 {
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            let open = || LockFile::<State>::new(d.join("lock.json"), None, true, || 1000, || "boot".into());
+            let file = open();
+            assert!(file.by_pin(|_| {}) && file.status() == Start::Locked);
+            let k = Fake { items: RefCell::new(["mark", PIN, "pepper", FOLDER, "sign-in"].into()), steps: Cell::new(steps) };
+            let whole = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| take_off(&file, &k))).is_ok_and(|off| off);
+            assert_eq!(whole, steps == 6);
+            // The next start: read anew from what is there.
+            let items = k.items.borrow();
+            let on = open().status() != Start::Open;
+            assert!(!on || (items.contains(PIN) && items.contains("pepper")), "a lock that no PIN opens after {steps}");
+            assert!(on || !items.contains("mark"), "the note would bring the lock back after {steps}");
+            // (The note first, then the file; both before the PIN.)
+            assert_eq!(on, steps < 2);
+            assert!(items.contains(FOLDER) && items.contains("sign-in"));
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

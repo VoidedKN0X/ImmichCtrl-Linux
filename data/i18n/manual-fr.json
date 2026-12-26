@@ -341,5 +341,12 @@
 "{a0} wait for Wi-Fi": "{a0} en attente du Wi-Fi",
 "Newer Immich version": "Version plus récente d'Immich",
 "This server runs Immich {a0}.{a1}.{a2}, which is newer than ImmichCtrl has been tested with. Most things should keep working. If something doesn't, look for an app update.": "Ce serveur exécute Immich {a0}.{a1}.{a2}, une version plus récente que celles testées avec ImmichCtrl. L'essentiel devrait continuer à fonctionner. Si quelque chose ne marche pas, vérifiez s'il existe une mise à jour de l'app.",
-"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Ce serveur exécute Immich {a0}.{a1}.{a2}. ImmichCtrl est conçu pour Immich 2.x, 3.x et 4.x, donc certaines choses peuvent ne pas fonctionner. Mettez à jour le serveur si possible."
+"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Ce serveur exécute Immich {a0}.{a1}.{a2}. ImmichCtrl est conçu pour Immich 2.x, 3.x et 4.x, donc certaines choses peuvent ne pas fonctionner. Mettez à jour le serveur si possible.",
+"Enter your current PIN": "Saisissez votre code PIN actuel",
+"Turn off app lock": "Désactiver le verrouillage de l'app",
+"Enter your app PIN to turn the lock off.": "Saisissez le code PIN de l'app pour désactiver le verrouillage.",
+"ImmichCtrl was locked meanwhile, so nothing was changed. Try again.": "ImmichCtrl a été verrouillé entre-temps, rien n'a donc été modifié. Réessayez.",
+"Turn on fingerprint unlock": "Activer le déverrouillage par empreinte",
+"Confirm your fingerprint": "Confirmez votre empreinte",
+"Couldn't set up fingerprint unlock": "Impossible de configurer le déverrouillage par empreinte"
 }

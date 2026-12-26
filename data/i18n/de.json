@@ -948,5 +948,12 @@
 "{a0} wait for Wi-Fi": "{a0} warten auf WLAN",
 "Newer Immich version": "Neuere Immich-Version",
 "This server runs Immich {a0}.{a1}.{a2}, which is newer than ImmichCtrl has been tested with. Most things should keep working. If something doesn't, look for an app update.": "Dieser Server läuft mit Immich {a0}.{a1}.{a2}. Das ist neuer als die Versionen, mit denen ImmichCtrl getestet wurde. Das meiste sollte weiter funktionieren. Falls etwas nicht geht, suche nach einem App-Update.",
-"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Dieser Server läuft mit Immich {a0}.{a1}.{a2}. ImmichCtrl ist für Immich 2.x, 3.x und 4.x gebaut, daher funktioniert manches vielleicht nicht. Aktualisiere den Server, wenn möglich."
+"This server runs Immich {a0}.{a1}.{a2}. ImmichCtrl is built for Immich 2.x, 3.x and 4.x, so some things may not work. Update the server if you can.": "Dieser Server läuft mit Immich {a0}.{a1}.{a2}. ImmichCtrl ist für Immich 2.x, 3.x und 4.x gebaut, daher funktioniert manches vielleicht nicht. Aktualisiere den Server, wenn möglich.",
+"Enter your current PIN": "Gib deine aktuelle PIN ein",
+"Turn off app lock": "App-Sperre ausschalten",
+"Enter your app PIN to turn the lock off.": "Gib deine App-PIN ein, um die Sperre auszuschalten.",
+"ImmichCtrl was locked meanwhile, so nothing was changed. Try again.": "ImmichCtrl wurde inzwischen gesperrt, daher wurde nichts geändert. Versuche es erneut.",
+"Turn on fingerprint unlock": "Entsperren per Fingerabdruck aktivieren",
+"Confirm your fingerprint": "Bestätige deinen Fingerabdruck",
+"Couldn't set up fingerprint unlock": "Entsperren per Fingerabdruck konnte nicht eingerichtet werden"
 }
