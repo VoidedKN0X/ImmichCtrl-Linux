@@ -159,7 +159,7 @@ async fn adopt_offline(list: Vec<Account>) {
 }
 
 pub fn set_active(a: &Account) {
-    let _ = crate::intact::write(&active_path(), a.key().as_bytes());
+    crate::saved::tell(crate::intact::write(&active_path(), a.key().as_bytes()));
 }
 
 /// Adds or updates an account and makes it the active one.

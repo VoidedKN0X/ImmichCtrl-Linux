@@ -222,9 +222,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     if !client.uses_api_key() {
         let (w, c) = (win.clone(), client.clone());
         let row = nav_row(&more, crate::i18n::t("Passkeys"), crate::i18n::t("Sign in without your password"), "dialog-password-symbolic", move || acct::passkeys(&w, c.clone()));
-        row.set_visible(false);
-        let c = client.clone();
-        rt::spawn_local(async move { row.set_visible(rt::run(async move { c.has_passkeys().await }).await) });
+        row.set_visible(crate::ui::actions::server().passkeys);
     }
     {
         let (w, c) = (win.clone(), client.clone());

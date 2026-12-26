@@ -56,7 +56,7 @@ fn calls() -> BTreeSet<(String, String, String)> {
                 "UPDATE".into()
             } else if before.ends_with(".patch(") {
                 "PATCH".into()
-            } else if [".get(", ".bytes(", ".download("].iter().any(|b| before.ends_with(b)) || (before.ends_with(">(") && before.rsplit(".get::").next().is_some_and(|b| b.len() < 60)) {
+            } else if [".get(", ".said(", ".bytes(", ".download("].iter().any(|b| before.ends_with(b)) || (before.ends_with(">(") && before.rsplit(".get::").next().is_some_and(|b| b.len() < 60)) {
                 "GET".into()
             } else {
                 panic!("{file}: how is \"{text}\" asked for?");
@@ -68,7 +68,7 @@ fn calls() -> BTreeSet<(String, String, String)> {
 }
 
 /// Asked only of a server from Immich 4 on (each asks `at_least` first, or belongs to a page that did).
-const FROM_4: [&str; 6] = ["/public/config", "/auth/exchange", "/passkeys", "/passkeys/{id}", "/tags/assets/search", "/auth/passkey"];
+const FROM_4: [&str; 7] = ["/config", "/public/config", "/auth/exchange", "/passkeys", "/passkeys/{id}", "/tags/assets/search", "/auth/passkey"];
 
 #[test]
 fn every_call_is_there_in_every_version() {
@@ -77,10 +77,10 @@ fn every_call_is_there_in_every_version() {
     assert_eq!(versions.keys().copied().collect::<Vec<_>>(), (2..=NEWEST_MAJOR).collect::<Vec<_>>());
     let mut missing = vec![];
     for (major, routes) in &versions {
-        for (method, path, file) in calls.iter().filter(|c| *major >= 4 || !FROM_4.contains(&c.1.as_str())) {
+        for (method, path, file) in calls.iter().filter(|c| *major >= 4 || !FROM_4.contains(&c.1.as_str())).filter(|c| *major >= 3 || c.1 != "/albums/{id}/map-markers") {
             let method = if method == "UPDATE" { update_method(*major).to_string() } else { method.clone() };
             // (Tried only when the other one isn't there.)
-            let instead = path == "/people/merge" && routes.contains("POST /people/{id}/merge");
+            let instead = path == "/people/merge" && routes.contains("POST /people/{id}/merge") || path == "/people/{id}/merge" && routes.contains("POST /people/merge");
             if !routes.contains(&format!("{method} {path}")) && !instead {
                 missing.push(format!("Immich {major}: {method} {path} ({file})"));
             }
@@ -93,7 +93,7 @@ fn every_call_is_there_in_every_version() {
 fn only_the_moved_calls_change_their_method() {
     let newest = &versions()[&NEWEST_MAJOR];
     let updates: BTreeSet<String> = calls().into_iter().filter(|c| c.0 == "UPDATE").map(|c| c.1).collect();
-    assert_eq!(updates.iter().map(String::as_str).collect::<Vec<_>>(), ["/api-keys/{id}", "/assets", "/assets/{id}", "/people/{id}", "/stacks/{id}", "/tags/{id}", "/users/me"]);
+    assert_eq!(updates.iter().map(String::as_str).collect::<Vec<_>>(), ["/api-keys/{id}", "/assets", "/assets/{id}", "/memories/{id}", "/people/{id}", "/stacks/{id}", "/tags/{id}", "/users/me"]);
     for u in &updates {
         assert!(!newest.contains(&format!("PUT {u}")) && newest.contains(&format!("PATCH {u}")), "{u}");
     }

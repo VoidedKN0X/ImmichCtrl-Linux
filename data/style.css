@@ -161,6 +161,8 @@ preferencespage > scrolledwindow > viewport > clamp > box { margin-left: 20px; m
 .browse-row { padding: 14px 4px; font-size: 12pt; font-weight: 400; }
 /* Messages above the floating tab bar. */
 toastoverlay.above-bar > toast { margin-bottom: 76px; }
+/* A message of many lines keeps its words inside: as round as on one line, not a circle at its ends. */
+toastoverlay > toast { border-radius: 26px; }
 
 /* The two buttons under a group of duplicates: beside the count on a phone. */
 button.dup-act { padding-left: 16px; padding-right: 16px; }

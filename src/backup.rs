@@ -212,7 +212,7 @@ fn still_missing(f: &str, db: &Db) -> bool {
 /// "Last checked at" this: the time, with the day when it wasn't today.
 fn when(at: i64) -> Option<String> {
     let (t, now) = (glib::DateTime::from_unix_local(at).ok()?, glib::DateTime::now_local().ok()?);
-    t.format(if t.ymd() == now.ymd() { "%H:%M" } else { "%x %H:%M" }).ok().map(|s| s.to_string())
+    Some(crate::i18n::format_date(&t, if t.ymd() == now.ymd() { "%H:%M" } else { "%e %b, %H:%M" }).trim().to_string())
 }
 
 /// What is known of `owner`'s last backup, from the disk (not on the main thread: the list can be long).
@@ -640,6 +640,8 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
         // goes by this list.
         let safe: HashMap<String, String> = check.results.iter().filter(|r| r.safely_on_server()).map(|r| (r.id.clone(), r.asset_id.clone().unwrap_or_default())).collect();
         let mut noted: Vec<(String, Done)> = vec![];
+        // What was edited since it was backed up: the file, its new photo and the one before.
+        let mut edited: Vec<(PathBuf, String, String)> = vec![];
         // Already on the server: still goes into its folder's album.
         for r in check.results.iter().filter(|r| r.safely_on_server()) {
             if let (Some(id), Some(folder)) = (&r.asset_id, Path::new(&r.id).parent()) {
@@ -683,6 +685,9 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
                         synced.entry(folder.to_path_buf()).or_default().push(s.id.clone());
                     }
                     left.remove(&f.display().to_string());
+                    if let (true, Some(old)) = (p.stack_edited && s.new, db.files.get(&*f.to_string_lossy()).filter(|d| !d.id.is_empty() && d.id != s.id)) {
+                        edited.push((f.clone(), s.id.clone(), old.id.clone()));
+                    }
                     noted.push((f.display().to_string(), Done { size, mtime, checksum: sum, id: s.id }));
                 }
                 Ok(_) => st.error = Some(in_trash(1)),
@@ -692,11 +697,29 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
         }
         let owner = client.owner.clone();
         tokio::task::spawn_blocking(move || change_db(&owner, |db| db.files.extend(noted))).await?;
+        for (f, new, old) in edited {
+            // Safe on the server by now, whatever comes of this: then the two are next to each other.
+            if let Err(e) = stack_on_original(client, f, new, old).await {
+                tracing::info!("not stacked: {e:#}");
+            }
+        }
     }
     // Album sync: each phone folder becomes an Immich album of the same name.
     // A bonus: the photos themselves are already uploaded, so a failure here isn't one of the backup.
     if p.album_sync && !synced.is_empty() {
         let _ = file_into_albums(client, synced).await;
+    }
+    Ok(())
+}
+
+/// Puts an edited photo on top of the one that was backed up before. A file's name can be given to another photo
+/// later on, so both must have been taken at the same second.
+async fn stack_on_original(client: &Client, file: PathBuf, new: String, old: String) -> Result<()> {
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let Some(taken) = tokio::task::spawn_blocking(move || crate::data::files::taken(&file)).await? else { return Ok(()) };
+    let a = client.asset(&old).await?;
+    if !a.is_trashed && a.visibility != "locked" && a.original_file_name == name && a.local_date_time.starts_with(&taken) {
+        client.create_stack(&[new, old]).await?;
     }
     Ok(())
 }
@@ -897,7 +920,7 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
         .text("fileModifiedAt", when)
         .text("isFavorite", "false")
         .part("assetData", part);
-    let resp = Client::change(client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form)).await?;
+    let resp = client.change(client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form)).await?;
     // (With the server's own words: a full quota, say.)
     let resp = Client::check(resp).await?;
     // An answer that can't be read, or that names no photo, is not "backed up".
@@ -1272,6 +1295,50 @@ mod tests {
         note(&owner, Path::new("/p/new.jpg"), 1, 1, "s9", "i9");
         assert!(file.is_dir());
         kept::forget(&owner);
+    }
+
+    /// A photo changed in its place: a new one on the server, and on top of the first only when it is the same photo.
+    #[tokio::test]
+    async fn an_edited_photo_goes_on_top_of_the_first() {
+        let _turn = crate::data::kept::TURN.lock().await;
+        use crate::api::fake::{serve, Answer};
+        let dir = std::env::temp_dir().join(format!("immichctrl-edited-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, crate::data::files::tests::taken_at("2024:05:01 12:30:00", true)).unwrap();
+        for (on, old, stacked) in [
+            (true, r#""originalFileName":"a.jpg","localDateTime":"2024-05-01T12:30:00.123Z""#, true),
+            (false, r#""originalFileName":"a.jpg","localDateTime":"2024-05-01T12:30:00.123Z""#, false),
+            // Another photo that had this name before, one in the trash.
+            (true, r#""originalFileName":"a.jpg","localDateTime":"2024-05-02T12:30:00.000Z""#, false),
+            (true, r#""originalFileName":"b.jpg","localDateTime":"2024-05-01T12:30:00.000Z""#, false),
+            (true, r#""originalFileName":"a.jpg","localDateTime":"2024-05-01T12:30:00.000Z","isTrashed":true"#, false),
+        ] {
+            let owner = kept::mark("edited-test");
+            kept::open(&owner);
+            note(&owner, &file, 1, 1, "before", "old-1");
+            let key = file.display().to_string();
+            let mut f = serve(move |m, p, _| match p {
+                "/api/assets/bulk-upload-check" => Answer::Json(200, serde_json::json!({"results": [{"id": key, "action": "accept"}]}).to_string()),
+                "/api/assets" if m == "POST" => Answer::Json(201, r#"{"id":"new-1","status":"created"}"#.into()),
+                "/api/assets/old-1" => Answer::Json(200, format!(r#"{{"id":"old-1",{old}}}"#)),
+                "/api/stacks" => Answer::Json(201, r#"{"id":"s","primaryAssetId":"new-1","assets":[]}"#.into()),
+                _ => Answer::Json(404, "{}".into()),
+            });
+            f.client.owner = owner.as_str().into();
+            let p = prefs::Prefs { backup_folders: vec![dir.display().to_string()], stack_edited: on, ..Default::default() };
+            let (tx, _rx) = async_channel::unbounded();
+            let mut st = Status::default();
+            go(&f.client, &p, &tx, &mut st, &mut Default::default(), &mut Default::default()).await.unwrap();
+            assert_eq!((st.uploaded, load_db(&owner).files[&file.display().to_string()].id.as_str()), (1, "new-1"));
+            let asked = f.asked.lock().unwrap().join("|");
+            assert_eq!(asked.contains("/api/stacks"), stacked, "{asked}");
+            if stacked {
+                assert!(asked.contains(r#"["new-1","old-1"]"#), "{asked}");
+            }
+            kept::forget(&owner);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -50,7 +50,8 @@ pub fn open_collection(win: &Window, client: Client, title: &str, query: Timelin
     // The trash: both ways out for everything, and how long things stay (TrashScreen).
     let days = actions::server().config.trash_days;
     let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let buttons = gtk::Box::builder().spacing(8).homogeneous(true).margin_start(16).margin_end(16).margin_top(4).build();
+    // (Large text: one under the other when they don't fit side by side.)
+    let buttons = adw::WrapBox::builder().child_spacing(8).line_spacing(8).justify(adw::JustifyMode::Fill).margin_start(16).margin_end(16).margin_top(4).build();
     let restore = gtk::Button::builder().label(crate::i18n::t("Restore all")).css_classes(["pill"]).build();
     let empty = gtk::Button::builder().label(crate::i18n::t("Empty trash")).css_classes(["pill", "destructive-action"]).build();
     for b in [&restore, &empty] {
@@ -118,6 +119,7 @@ pub fn view(win: &Window) -> gtk::Widget {
         ("Folders", crate::i18n::t("Folders"), "folder-symbolic"),
         ("On this device", crate::i18n::t("On this device"), "phone-symbolic"),
         ("Trash", crate::i18n::t("Trash"), "user-trash-symbolic"),
+        ("Kept memories", crate::i18n::t("Kept memories"), "bookmark-outline-symbolic"),
         ("Duplicates", crate::i18n::t("Duplicates"), "edit-copy-symbolic"),
         ("Available offline", crate::i18n::t("Available offline"), "folder-download-symbolic"),
     ];
@@ -144,13 +146,14 @@ pub fn view(win: &Window) -> gtk::Widget {
             }),
             "People" => crate::ui::collections::people(&win, client.clone()),
             "Places" => crate::ui::collections::places(&win, client.clone()),
-            "Map" => crate::ui::collections::map(&win, client.clone()),
+            "Map" => crate::ui::collections::map(&win, client.clone(), None),
             "Videos" => crate::ui::collections::videos(&win, client.clone()),
             "Shared links" => crate::ui::collections::shared_links(&win, client.clone()),
             "Partners" => crate::ui::collections::partners(&win, client.clone()),
             "Tags" => crate::ui::collections::tags(&win, client.clone()),
             "Folders" => crate::ui::collections::folders(&win, client.clone(), String::new()),
             "On this device" => crate::ui::collections::on_this_device(&win, client.clone()),
+            "Kept memories" => crate::ui::photos::kept_memories(&win, client.clone()),
             "Duplicates" => crate::ui::collections::duplicates(&win, client.clone()),
             _ => crate::ui::collections::offline(&win, client.clone()),
         });
@@ -415,9 +418,25 @@ pub fn unlock_then(win: &Window, client: Client, then: impl Fn() + 'static) {
         }
         // With "Fingerprint for the locked folder" on and the PIN remembered: the fingerprint opens it.
         if let (true, Some(pin)) = (crate::data::prefs::load().locked_folder_fingerprint, crate::data::prefs::load().locked_folder_fingerprint.then(crate::data::lock::folder_pin).flatten()) {
-            w.toast(crate::i18n::t("Touch the fingerprint sensor to open the locked folder"));
+            // Only the fingers of the moment the PIN was typed for it, and only while this page is in front. None are noted
+            // until the first PIN after the update that began to note them.
+            let known = crate::data::prefs::load().locked_folder_fingers;
+            if !known.is_empty() {
+                w.toast(crate::i18n::t("Touch the fingerprint sensor to open the locked folder"));
+            }
+            let (at, page) = (crate::data::lock::locks(), w.nav().visible_page());
             rt::spawn_local(async move {
-                if crate::data::lock::verify_fingerprint().await {
+                use crate::data::fprint::{self, Answer};
+                let front = w.widget().clone();
+                let a = if known.is_empty() { Answer::No } else { fprint::ask(Some(&known), || crate::data::lock::locks() == at && front.is_active() && w.nav().visible_page() == page).await };
+                if crate::data::lock::locks() != at || w.nav().visible_page() != page {
+                    return;
+                }
+                if a == Answer::Changed {
+                    crate::data::lock::forget_folder_pin();
+                    return ask_folder_pin(&w, c, then, false, Some(crate::i18n::t("A fingerprint was added or removed. Enter your PIN.").into()));
+                }
+                if a == Answer::Match {
                     let c2 = c.clone();
                     match rt::run(async move { c2.unlock_session(&pin).await }).await {
                         Ok(()) => return then(),
@@ -486,6 +505,11 @@ fn ask_folder_pin(win: &Window, client: Client, then: Rc<dyn Fn()>, new: bool, s
                 Ok(()) => {
                     if crate::data::prefs::load().locked_folder_fingerprint {
                         crate::data::lock::remember_folder_pin(&pin);
+                        // (Which fingers release it: with others the PIN is typed again.)
+                        let f = crate::data::fprint::fingers().await.unwrap_or_default();
+                        let mut p = crate::data::prefs::load();
+                        p.locked_folder_fingers = f;
+                        crate::data::prefs::save(&p);
                     }
                     then();
                 }

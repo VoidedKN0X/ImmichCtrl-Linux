@@ -26,6 +26,7 @@ mod intact;
 mod data;
 #[allow(dead_code)] // shared with the other Ctrl apps
 mod rt;
+mod saved;
 #[allow(dead_code)] // shared with the other Ctrl apps
 mod theme;
 mod ui;

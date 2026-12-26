@@ -114,7 +114,7 @@ pub fn people(win: &Window, client: Client) {
     }
     let shown = gtk::ToggleButton::builder().label(t("Shown")).active(true).css_classes(["pill", "chip"]).build();
     let hidden = gtk::ToggleButton::builder().label(t("Hidden")).group(&shown).css_classes(["pill", "chip"]).build();
-    let chips = gtk::Box::builder().spacing(8).margin_start(16).margin_end(16).margin_top(4).build();
+    let chips = adw::WrapBox::builder().child_spacing(8).line_spacing(8).margin_start(16).margin_end(16).margin_top(4).build();
     chips.append(&shown);
     chips.append(&hidden);
     let hint = gtk::Label::builder().wrap(true).xalign(0.0).css_classes(["dim-label", "caption"]).margin_start(20).margin_end(20).margin_top(8).visible(false).build();
@@ -537,7 +537,8 @@ pub fn places(win: &Window, client: Client) {
 
 // ---------- Map, with favourites and date filters ----------
 
-pub fn map(win: &Window, client: Client) {
+/// `album`: only that one's photos (its id and name).
+pub fn map(win: &Window, client: Client, album: Option<(String, String)>) {
     #[cfg(feature = "maps")]
     {
         use shumate::prelude::*;
@@ -545,6 +546,10 @@ pub fn map(win: &Window, client: Client) {
         let Some(source) = registry.by_id(shumate::MAP_SOURCE_OSM_MAPNIK) else { return };
         let map = shumate::SimpleMap::new();
         map.set_map_source(Some(&source));
+        // (On a narrow screen it lies over the map's licence line.)
+        if let Some(s) = map.scale() {
+            s.set_visible(false);
+        }
         let Some(vp) = map.viewport() else { return };
         vp.set_zoom_level(3.0);
         let layer = shumate::MarkerLayer::new(&vp);
@@ -552,9 +557,12 @@ pub fn map(win: &Window, client: Client) {
         let header = crate::ui::util::back_bar();
         let fav = gtk::ToggleButton::builder().icon_name("heart-outline-symbolic").tooltip_text(crate::i18n::t("Favourites only")).build();
         let range = gtk::DropDown::from_strings(&[crate::i18n::t("All time"), crate::i18n::t("Last year"), crate::i18n::t("Last 30 days")]);
-        header.pack_end(&fav);
-        header.pack_end(&range);
-        win.push(&util::toolbar_page(crate::i18n::t("Map"), &header, &map));
+        if album.is_none() {
+            header.pack_end(&fav);
+            header.pack_end(&range);
+        }
+        let title = album.as_ref().map_or(t("Map"), |a| if a.1.trim().is_empty() { t("Untitled") } else { &a.1 });
+        win.push(&util::toolbar_page(title, &header, &map));
         let load: Rc<dyn Fn()> = Rc::new({
             let (win, client, layer, map, fav, range) = (win.clone(), client.clone(), layer.clone(), map.clone(), fav.clone(), range.clone());
             move || {
@@ -568,9 +576,15 @@ pub fn map(win: &Window, client: Client) {
                         q.push(("fileCreatedAfter", after.to_string()));
                     }
                 }
+                let album = album.as_ref().map(|a| a.0.clone());
                 let (c, layer, map, win2, client) = (client.clone(), layer.clone(), map.clone(), win.clone(), client.clone());
                 let q2: Vec<(&'static str, String)> = q.into_iter().map(|(k, v)| (match k { "withPartners" => "withPartners", "withSharedAlbums" => "withSharedAlbums", "isFavorite" => "isFavorite", _ => "fileCreatedAfter" }, v)).collect();
-                run(&win, async move { c.get::<Vec<crate::api::models::MapMarker>>("/map/markers", &q2).await }, move |markers| {
+                run(&win, async move {
+                    match album {
+                        Some(a) => c.album_markers(&a).await,
+                        None => c.get::<Vec<crate::api::models::MapMarker>>("/map/markers", &q2).await,
+                    }
+                }, move |markers| {
                     layer.remove_all();
                     let mut first = true;
                     for m in markers.into_iter().take(5000) {
@@ -603,7 +617,7 @@ pub fn map(win: &Window, client: Client) {
     }
     #[cfg(not(feature = "maps"))]
     {
-        let _ = client;
+        let _ = (client, album);
         win.toast(crate::i18n::t("This build has no map"));
     }
 }

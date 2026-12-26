@@ -148,18 +148,52 @@ pub fn thumb(client: &crate::api::Client, id: Option<&str>, size: i32) -> gtk::W
     gtk::Frame::builder().child(&pic).css_classes(["album-thumb"]).valign(gtk::Align::Center).halign(gtk::Align::Center).overflow(gtk::Overflow::Hidden).build().upcast()
 }
 
+/// Milliseconds since the phone started, the time asleep included.
+pub fn since_boot() -> i64 {
+    let up = std::fs::read_to_string("/proc/uptime").ok();
+    let secs = up.and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok());
+    secs.map(|s| (s * 1000.0) as i64).unwrap_or_else(|| gtk::glib::monotonic_time() / 1000)
+}
+
 /// Does `then` once `page` is left for good: gone from the pages one can go back to, not only covered by another
-/// one. (When a page says it is hidden it still has its parent, so that can't tell the two apart.)
+/// one. (When a page says it is hidden it still has its parent, so that can't tell the two apart.) Call it when
+/// the page is on the stack or about to be pushed.
 pub fn on_left(win: &crate::ui::window::Window, page: &adw::NavigationPage, then: impl FnOnce() + 'static) {
-    let (nav, then) = (win.nav().downgrade(), std::cell::Cell::new(Some(then)));
-    page.connect_hidden(move |p| {
-        let there = nav.upgrade().is_some_and(|n| n.navigation_stack().iter::<adw::NavigationPage>().flatten().any(|q| q == *p));
-        if !there {
-            if let Some(f) = then.take() {
-                f();
+    use std::{cell::Cell, cell::RefCell, rc::Rc};
+    let nav = win.nav();
+    let then = Rc::new(Cell::new(Some(then)));
+    let ids: Rc<RefCell<Vec<gtk::glib::SignalHandlerId>>> = Rc::default();
+    let (n, i) = (nav.downgrade(), ids.clone());
+    let check = Rc::new(move |p: &adw::NavigationPage| {
+        let nav = n.upgrade();
+        if nav.as_ref().is_some_and(|n| n.navigation_stack().iter::<adw::NavigationPage>().flatten().any(|q| q == *p)) {
+            return;
+        }
+        if let Some(f) = then.take() {
+            for id in i.take() {
+                if let Some(n) = &nav {
+                    n.disconnect(id);
+                }
             }
+            f();
         }
     });
+    let c = check.clone();
+    page.connect_hidden(move |p| c(p));
+    // One that was covered when it went was hidden long before. (One on screen says so after its animation.)
+    let (c, me) = (check.clone(), page.downgrade());
+    let popped = nav.connect_popped(move |_, q| {
+        if me.upgrade().is_some_and(|p| p == *q && !p.is_mapped()) {
+            c(q);
+        }
+    });
+    let me = page.downgrade();
+    let replaced = nav.connect_replaced(move |_| {
+        if let Some(p) = me.upgrade().filter(|p| !p.is_mapped()) {
+            check(&p);
+        }
+    });
+    ids.borrow_mut().extend([popped, replaced]);
 }
 
 /// A sub screen's top bar (ScreenTopBar): a 44 square back button with a thin edge, then the page's

@@ -53,7 +53,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
     {
         let win = win.clone();
-        now.connect_activated(move |_| backup::run_now(&win));
+        now.connect_activated(move |_| {
+            crate::api::ask_again();
+            backup::run_now(&win);
+        });
     }
 
     let settings = adw::PreferencesGroup::builder().title(crate::i18n::t("Automatic backup")).build();
@@ -84,9 +87,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     settings.add(&maxv);
     settings.add(&since);
     settings.add(&sync);
+    let stack = adw::SwitchRow::builder().title(crate::i18n::t("Stack edited photos")).subtitle(crate::i18n::t("A photo you edited after it was backed up goes on top of the first version")).active(p.stack_edited).build();
+    stack.connect_active_notify(|r| { let mut p = prefs::load(); p.stack_edited = r.is_active(); prefs::save(&p); });
     let file = adw::ActionRow::builder().title(crate::i18n::t("Reorganise into albums")).subtitle(crate::i18n::t("Also file everything already backed up from this phone")).activatable(true).visible(p.album_sync).build();
     file.add_suffix(&gtk::Image::from_icon_name("folder-pictures-symbolic"));
     settings.add(&file);
+    settings.add(&stack);
     {
         let w = win.clone();
         file.connect_activated(move |row| {

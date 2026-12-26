@@ -69,6 +69,9 @@ fn block<T>(f: impl std::future::Future<Output = T>) -> T {
 struct State {
     /// The switch. (Versions up to 1.0.17 had it in the settings: none here.)
     app_lock: Option<bool>,
+    /// The fingers enrolled when "Unlock with fingerprint" was turned on (fprint::fingers): with others, only the PIN
+    /// opens the app.
+    fingers: String,
     failed: u32,
     lockout_remaining: i64,
     lockout_base: i64,
@@ -193,9 +196,14 @@ impl Proof {
     }
 }
 
-/// [check_pin], with the proof when it was right.
-pub fn prove(pin: &str) -> (PinResult, Option<Proof>) {
-    let at = LOCKS.load(SeqCst);
+/// How often the app was locked: what was asked before ends with it.
+pub fn locks() -> u32 {
+    LOCKS.load(SeqCst)
+}
+
+/// [check_pin], with the proof when it was right. `at`: [locks] when the PIN was given (not later: a lock in
+/// between has to count).
+pub fn prove(pin: &str, at: u32) -> (PinResult, Option<Proof>) {
     let r = check_pin(pin);
     let right = matches!(r, PinResult::Ok | PinResult::OkShort);
     (r, right.then_some(Proof(at)))
@@ -241,19 +249,48 @@ pub fn set_pin(pin: &str, proof: Option<Proof>) -> Change {
 
 /// Turns the lock off, with the proof of its PIN (on a thread: it waits for the keyring).
 pub fn turn_off(proof: Proof) -> Change {
-    if !allowed(true, Some(proof)) {
+    if !proof.holds() {
         return Change::NotAllowed;
     }
-    if clear_pin() { Change::Done } else { Change::Failed }
+    // (Asked again just before the lock goes: the keyring can take long to answer.)
+    let off = take_off(&FILE, &Keyring, || proof.holds());
+    if off {
+        fingerprint(false);
+        return Change::Done;
+    }
+    if proof.holds() { Change::Failed } else { Change::NotAllowed }
 }
 
-/// A finger may open the app from now on: only with the proof of the lock's PIN.
-pub fn allow_fingerprint(proof: Proof) -> Change {
+/// Exactly these `fingers` may open the app from now on: only with the proof of the lock's PIN. Without an answer about
+/// the fingers it stays off.
+pub fn allow_fingerprint(proof: Proof, fingers: Option<String>) -> Change {
     if !enabled() || !allowed(true, Some(proof)) {
         return Change::NotAllowed;
     }
+    let Some(fingers) = fingers.filter(|f| !f.is_empty()) else { return Change::Failed };
+    if !FILE.change(|s| s.fingers = fingers) {
+        return Change::Failed;
+    }
     fingerprint(true);
     Change::Done
+}
+
+/// The fingers that may open the app; none while that is off, and until the first unlock with this version (a release
+/// before didn't note them).
+pub fn known_fingers() -> String {
+    if crate::data::prefs::load().app_lock_fingerprint { FILE.state().fingers } else { String::new() }
+}
+
+/// Turned on with a release that didn't note the fingers: they are noted after an unlock with the PIN.
+pub fn note_fingers(fingers: &str) {
+    if crate::data::prefs::load().app_lock_fingerprint && known_fingers().is_empty() && !fingers.is_empty() {
+        FILE.change(|s| s.fingers = fingers.to_string());
+    }
+}
+
+/// Only the PIN opens the app from now on.
+pub fn no_fingerprint() {
+    fingerprint(false);
 }
 
 fn fingerprint(on: bool) {
@@ -364,12 +401,12 @@ impl Kept for Keyring {
 }
 
 /// Cut off anywhere, the lock is off, or on with the PIN that opens it.
-fn take_off(file: &LockFile<State>, kept: &impl Kept) -> bool {
+fn take_off(file: &LockFile<State>, kept: &impl Kept, still: impl Fn() -> bool) -> bool {
     // The note first: alone it would bring the lock back, with no PIN that opens it.
     if !kept.clear_mark() {
         return false;
     }
-    if !file.turn_off() {
+    if !still() || !file.turn_off() {
         kept.save_mark();
         return false;
     }
@@ -382,7 +419,7 @@ fn take_off(file: &LockFile<State>, kept: &impl Kept) -> bool {
 /// the pepper, the wrong-try count and the keyring's note of the lock all go. False: the keyring didn't
 /// answer, and the lock is still on.
 pub(super) fn clear_pin() -> bool {
-    let off = take_off(&FILE, &Keyring);
+    let off = take_off(&FILE, &Keyring, || true);
     if off {
         fingerprint(false);
     }
@@ -418,67 +455,6 @@ pub fn unlocked() {
 }
 
 pub use super::away::left as left_app;
-
-/// Fingerprint check through fprintd (net.reactivated.Fprint), when the phone has it.
-pub async fn verify_fingerprint() -> bool {
-    verify_fingerprint_until(std::future::pending()).await
-}
-
-/// The same, given up when `left` comes: the reader is stopped and free again.
-pub async fn verify_fingerprint_until(left: impl std::future::Future<Output = ()>) -> bool {
-    use gtk::gio;
-    let Ok(conn) = gio::bus_get_future(gio::BusType::System).await else { return false };
-    let Ok(dev) = conn
-        .call_future(Some("net.reactivated.Fprint"), "/net/reactivated/Fprint/Manager", "net.reactivated.Fprint.Manager", "GetDefaultDevice", None, None, gio::DBusCallFlags::NONE, 5000)
-        .await
-    else {
-        return false;
-    };
-    let Some((path,)) = dev.get::<(gtk::glib::variant::ObjectPath,)>() else { return false };
-    let path = path.as_str().to_string();
-    let iface = "net.reactivated.Fprint.Device";
-    let user = gtk::glib::user_name().to_string_lossy().to_string();
-    if conn.call_future(Some("net.reactivated.Fprint"), &path, iface, "Claim", Some(&(user,).into()), None, gio::DBusCallFlags::NONE, 5000).await.is_err() {
-        return false;
-    }
-    let (tx, rx) = async_channel::bounded::<bool>(1);
-    #[allow(deprecated)] // subscribe_to_signal needs a 'static closure type we can't name here
-    let sub = conn.signal_subscribe(Some("net.reactivated.Fprint"), Some(iface), Some("VerifyStatus"), Some(&path), None, gio::DBusSignalFlags::NONE, move |_, _, _, _, _, params| {
-        if let Some((result, done)) = params.get::<(String, bool)>() {
-            if done || result == "verify-match" {
-                let _ = tx.try_send(result == "verify-match");
-            }
-        }
-    });
-    let started = conn.call_future(Some("net.reactivated.Fprint"), &path, iface, "VerifyStart", Some(&("any",).into()), None, gio::DBusCallFlags::NONE, 5000).await.is_ok();
-    let ok = if started {
-        futures_util::future::select(Box::pin(rx.recv()), Box::pin(async {
-            futures_util::future::select(Box::pin(gtk::glib::timeout_future_seconds(30)), Box::pin(left)).await;
-        }))
-        .await
-        .into_inner_first().unwrap_or(false)
-    } else {
-        false
-    };
-    #[allow(deprecated)]
-    #[allow(deprecated)]
-    conn.signal_unsubscribe(sub);
-    let _ = conn.call_future(Some("net.reactivated.Fprint"), &path, iface, "VerifyStop", None, None, gio::DBusCallFlags::NONE, 5000).await;
-    let _ = conn.call_future(Some("net.reactivated.Fprint"), &path, iface, "Release", None, None, gio::DBusCallFlags::NONE, 5000).await;
-    ok
-}
-
-trait FirstOf {
-    fn into_inner_first(self) -> Result<bool, ()>;
-}
-impl<A, B> FirstOf for futures_util::future::Either<(Result<bool, async_channel::RecvError>, A), ((), B)> {
-    fn into_inner_first(self) -> Result<bool, ()> {
-        match self {
-            futures_util::future::Either::Left((r, _)) => r.map_err(|_| ()),
-            futures_util::future::Either::Right(_) => Err(()),
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -548,7 +524,7 @@ mod tests {
             let file = open();
             assert!(file.by_pin(|_| {}) && file.status() == Start::Locked);
             let k = Fake { items: RefCell::new(["mark", PIN, "pepper", FOLDER, "sign-in"].into()), steps: Cell::new(steps) };
-            let whole = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| take_off(&file, &k))).is_ok_and(|off| off);
+            let whole = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| take_off(&file, &k, || true))).is_ok_and(|off| off);
             assert_eq!(whole, steps == 6);
             // The next start: read anew from what is there.
             let items = k.items.borrow();
@@ -559,6 +535,18 @@ mod tests {
             assert_eq!(on, steps < 2);
             assert!(items.contains(FOLDER) && items.contains("sign-in"));
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_lock_that_comes_on_while_it_is_turned_off_stays() {
+        let d = std::env::temp_dir().join(format!("immichctrl-still-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = LockFile::<State>::new(d.join("lock.json"), None, true, || 1000, || "boot".into());
+        assert!(file.by_pin(|_| {}));
+        let k = Fake { items: RefCell::new(["mark", PIN, "pepper"].into()), steps: Cell::new(99) };
+        assert!(!take_off(&file, &k, || false));
+        assert!(file.status() == Start::Locked && k.items.borrow().len() == 3);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

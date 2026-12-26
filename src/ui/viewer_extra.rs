@@ -39,7 +39,12 @@ fn run<T: Send + 'static>(win: &Window, fut: impl std::future::Future<Output = a
 // ---------- Slideshow ----------
 
 /// Plays `assets` full screen from `start`, with the timing, shuffle and loop settings.
-pub fn slideshow(win: &Window, client: Client, mut assets: Vec<Asset>, start: usize) {
+pub fn slideshow(win: &Window, client: Client, assets: Vec<Asset>, start: usize) {
+    play(win, client, assets, start, None);
+}
+
+/// A slideshow with a button of its own over the photos.
+pub fn play(win: &Window, client: Client, mut assets: Vec<Asset>, start: usize, button: Option<gtk::Widget>) {
     let p = prefs::load();
     assets.retain(|a| a.is_image);
     if assets.is_empty() {
@@ -51,7 +56,11 @@ pub fn slideshow(win: &Window, client: Client, mut assets: Vec<Asset>, start: us
     }
     let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).transition_duration(600).build();
     stack.add_css_class("viewer");
-    let page = adw::NavigationPage::builder().title(crate::i18n::t("Slideshow")).child(&stack).build();
+    let over = gtk::Overlay::builder().child(&stack).build();
+    if let Some(b) = button {
+        over.add_overlay(&b);
+    }
+    let page = adw::NavigationPage::builder().title(crate::i18n::t("Slideshow")).child(&over).build();
     win.push(&page);
     win.widget().fullscreen();
     let index = Rc::new(Cell::new(start.min(assets.len() - 1)));

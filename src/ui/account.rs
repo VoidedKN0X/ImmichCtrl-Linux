@@ -556,7 +556,7 @@ pub fn change_password(win: &Window, client: Client) {
 fn shareable(p: &prefs::Prefs) -> serde_json::Value {
     let mut v = serde_json::to_value(p).unwrap_or_default();
     if let Some(o) = v.as_object_mut() {
-        for k in ["app_lock", "app_lock_timeout", "app_lock_fingerprint", "locked_folder_fingerprint", "read_only", "backup_enabled", "backup_account", "phone_only"] {
+        for k in ["app_lock", "app_lock_timeout", "app_lock_fingerprint", "locked_folder_fingerprint", "locked_folder_fingers", "read_only", "backup_enabled", "backup_account", "phone_only"] {
             o.remove(k);
         }
     }
@@ -570,7 +570,7 @@ pub fn export_settings(win: &Window) {
         if let Ok(f) = r {
             if let Some(path) = f.path() {
                 let json = serde_json::to_vec_pretty(&shareable(&prefs::load())).unwrap_or_default();
-                match std::fs::write(&path, json) {
+                match crate::data::save_as::write(&path, &json) {
                     Ok(()) => w.toast(crate::i18n::t("Settings saved")),
                     Err(e) => w.toast(&crate::plain::error(&e)),
                 }

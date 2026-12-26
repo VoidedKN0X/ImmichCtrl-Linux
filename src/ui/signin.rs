@@ -118,10 +118,11 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 let res = rt::run(async move {
                     let base = api::discover(&address, &conn2).await?;
                     let c = Client::with_connection(&base, None, &conn2)?;
-                    let (f, passkey) = tokio::join!(c.features(), c.passkey_offer(&conn2));
+                    let s = c.settings(false).await.unwrap_or_default();
+                    let passkey = c.passkey_offer(s.passkeys, &conn2);
                     // Test instances only: the stand-in server has no https.
-                    let passkey = if crate::hook!("IMMICHCTRL_BROWSER").is_ok() && c.has_passkeys().await { Offer::Yes } else { passkey };
-                    Ok::<_, anyhow::Error>((c, f.unwrap_or_default(), passkey))
+                    let passkey = if crate::hook!("IMMICHCTRL_BROWSER").is_ok() && s.passkeys { Offer::Yes } else { passkey };
+                    Ok::<_, anyhow::Error>((c, s.features, passkey))
                 })
                 .await;
                 next.set_sensitive(true);
@@ -291,7 +292,7 @@ fn ask_passkey(win: &Window, client: Client) {
         crate::i18n::t("Continue"),
         false,
         move || {
-            let ask = Ask::new(client.clone(), crate::data::away::clock());
+            let ask = Ask::new(client.clone(), crate::ui::util::since_boot());
             let page = ask.page();
             w.set_passkey(Some(ask));
             w.toast(crate::i18n::t("Finish signing in in the browser. You'll come back here automatically."));
@@ -426,6 +427,8 @@ pub fn test_login(win: &Window, spec: &str) {
 /// Checks the credentials, saves the account to the keyring and opens the library.
 fn complete(win: &Window, client: Client, auth: AuthType, secret: String, connection: api::Connection) {
     let win = win.clone();
+    // Somebody signs in: asked anew, also with the key that was refused before.
+    api::ask_again();
     rt::spawn_local(async move {
         let c = client.with_auth((auth, secret.clone()));
         let res = rt::run(async move {

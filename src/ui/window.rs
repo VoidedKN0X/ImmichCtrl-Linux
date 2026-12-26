@@ -125,6 +125,11 @@ impl Window {
         });
         let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None), passkey: RefCell::new(None), passkey_run: Default::default(), passkey_back: Default::default(), undo: Default::default() }));
         CURRENT.with(|c| c.replace(Some(this.clone())));
+        crate::saved::on_failure(|| {
+            let Some(w) = Window::current().filter(|w| w.widget().is_visible() && !crate::ui::cover::shown(w.widget()) && !crate::data::lock::needs_unlock()) else { return false };
+            w.toast(crate::i18n::t("This couldn't be saved. Is this phone's storage full?"));
+            true
+        });
         this
     }
 
@@ -141,6 +146,7 @@ impl Window {
             self.lock_if_needed();
         }
         self.0.win.present();
+        crate::saved::later();
     }
     pub fn widget(&self) -> &adw::ApplicationWindow {
         &self.0.win
@@ -376,7 +382,7 @@ impl Window {
     /// for the lock.
     pub fn sign_in_returned(&self, url: String) {
         self.present();
-        let (this, at) = (self.clone(), crate::data::away::clock());
+        let (this, at) = (self.clone(), util::since_boot());
         rt::spawn_local(async move {
             this.unlocked().await;
             if !passkey::is_answer(&url) {

@@ -32,6 +32,8 @@ struct Page {
     facts: gtk::Label,
     text: gtk::Label,
     faces: gtk::Box,
+    /// Who added how many photos.
+    added: gtk::Label,
     /// What the page was built for: another order or other rights build it again.
     built: RefCell<Option<Look>>,
 }
@@ -67,6 +69,7 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
         nav: nav.clone(),
         album: Default::default(),
         facts: gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label", "heading"]).build(),
+        added: gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label", "caption"]).margin_top(8).visible(false).build(),
         text: gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(4).ellipsize(gtk::pango::EllipsizeMode::End).margin_top(6).build(),
         faces: gtk::Box::builder().spacing(4).margin_top(10).build(),
         built: Default::default(),
@@ -76,6 +79,23 @@ pub fn open(win: &Window, client: Client, id: String, name: String) {
     // The page keeps it for as long as it is open.
     util::on_left(win, &nav, move || drop(p));
     win.push(&nav);
+}
+
+/// Who added how many, most first; the people who left the album together at the end.
+fn contributions(a: &AlbumFull, me: &str) -> Vec<(String, usize)> {
+    let name = |id: &str| a.owner.iter().chain(a.album_users.iter().map(|m| &m.user)).find(|u| u.id == id).map(|u| if id == me { t("You").to_string() } else { u.name.clone() });
+    let (mut here, mut left) = (vec![], 0);
+    for c in a.contributor_counts.iter().flatten().filter(|c| c.asset_count > 0) {
+        match name(&c.user_id) {
+            Some(n) => here.push((n, c.asset_count)),
+            None => left += c.asset_count,
+        }
+    }
+    here.sort_by_key(|c| std::cmp::Reverse(c.1));
+    if left > 0 {
+        here.push((t("people who left").into(), left));
+    }
+    here
 }
 
 /// "3 Mar 2024 – 9 Mar 2024", one date when both are the same.
@@ -119,7 +139,10 @@ impl Page {
         }
         let again = gtk::Button::builder().label(t("Retry")).css_classes(["pill"]).halign(gtk::Align::Center).build();
         let this = self.clone();
-        again.connect_clicked(move |_| this.load());
+        again.connect_clicked(move |_| {
+            crate::api::ask_again();
+            this.load();
+        });
         col.append(&again);
         s.set_child(Some(&col));
         self.set(&util::back_bar(), &s);
@@ -152,6 +175,9 @@ impl Page {
             self.faces.append(&adw::Avatar::builder().size(32).text(&u.name).show_initials(true).tooltip_text(&u.name).build());
         }
         let me = self.me();
+        let added: Vec<String> = if members.is_empty() { vec![] } else { contributions(&a, &me).iter().map(|(who, n)| format!("{who} ({n})")).collect() };
+        self.added.set_visible(!added.is_empty());
+        self.added.set_label(&f("Added by {a0}", &[("a0", &added.join(", "))]));
         let ro = crate::data::prefs::load().read_only;
         let look = Look { order: a.order.clone(), owner: a.owner_user() == me && !ro, edit: a.can_edit(&me) && !ro, activity: a.shared && a.is_activity_enabled };
         self.album.replace(a);
@@ -188,12 +214,12 @@ impl Page {
         g.set_empty("folder-pictures-symbolic", t("This album is empty"), if look.edit { t("Add photos from your library or this phone.") } else { "" });
         actions::attach_bar(&self.win, &self.client, &g);
         if let Some(p) = self.facts.parent().and_downcast::<gtk::Box>() {
-            for w in [self.facts.upcast_ref::<gtk::Widget>(), self.text.upcast_ref(), self.faces.upcast_ref()] {
+            for w in [self.facts.upcast_ref::<gtk::Widget>(), self.text.upcast_ref(), self.faces.upcast_ref(), self.added.upcast_ref()] {
                 p.remove(w);
             }
         }
         let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(20).margin_end(20).margin_top(4).margin_bottom(8).build();
-        for w in [self.facts.upcast_ref::<gtk::Widget>(), self.text.upcast_ref(), self.faces.upcast_ref()] {
+        for w in [self.facts.upcast_ref::<gtk::Widget>(), self.text.upcast_ref(), self.faces.upcast_ref(), self.added.upcast_ref()] {
             head.append(w);
         }
         let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -300,6 +326,9 @@ impl Page {
                     sheet::task(&this.win, t("Left the album").into(), async move { c.remove_album_user(&id, &me).await }, move || p.gone());
                 });
             })));
+        }
+        if cfg!(feature = "maps") && crate::data::prefs::load().show_maps && self.client.at_least(3, 0) && a.asset_count > 0 {
+            v.push(item("find-location-symbolic", t("Show on the map"), act(|p| crate::ui::collections::map(&p.win, p.client.clone(), Some((p.id.clone(), p.album.borrow().album_name.clone()))))));
         }
         v.push(item("media-playback-start-symbolic", t("Play as slideshow"), act(|p| p.play())));
         sheet::actions(&self.win, &a.album_name, v);
@@ -622,6 +651,14 @@ fn keep_offline(win: &Window, client: Client, album: String, name: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_added_how_many() {
+        let a: AlbumFull = serde_json::from_value(serde_json::json!({"id": "a", "albumUsers": [{"user": {"id": "o", "name": "Alex"}, "role": "owner"}, {"user": {"id": "me", "name": "Sam"}, "role": "viewer"}],
+            "contributorCounts": [{"userId": "me", "assetCount": 2}, {"userId": "o", "assetCount": 5}, {"userId": "x", "assetCount": 1}, {"userId": "y", "assetCount": 3}, {"userId": "o", "assetCount": 0}]})).unwrap();
+        assert_eq!(contributions(&a, "me"), [("Alex".to_string(), 5), (t("You").to_string(), 2), (t("people who left").to_string(), 4)]);
+        assert!(contributions(&AlbumFull::default(), "me").is_empty());
+    }
 
     #[test]
     fn dates_of_an_album() {

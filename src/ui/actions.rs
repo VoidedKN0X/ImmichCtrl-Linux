@@ -54,11 +54,12 @@ pub struct Server {
     pub ocr: bool,
     /// It can look for photos by what is on them.
     pub smart: bool,
+    pub passkeys: bool,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        Self { config: ServerConfig::default(), trash: true, ocr: true, smart: false }
+        Self { config: ServerConfig::default(), trash: true, ocr: true, smart: false, passkeys: false }
     }
 }
 
@@ -76,16 +77,12 @@ pub fn learn_server(client: Client) {
     SERVER.with(|s| s.take());
     rt::spawn_local(async move {
         // (Its version is kept by the client.)
-        let (config, features, _) = rt::run(async move { tokio::join!(client.server_config(), client.features(), client.version()) }).await;
-        SERVER.with(|s| {
-            let mut s = s.borrow_mut();
-            if let Ok(c) = config {
-                s.config = c;
-            }
-            if let Ok(f) = features {
-                (s.trash, s.ocr, s.smart) = (f.trash, f.ocr, f.smart_search);
-            }
-        });
+        let Ok((four, now)) = rt::run(async move {
+            let _ = client.version().await;
+            client.settings(true).await.map(|s| (client.at_least(4, 0), s))
+        }).await else { return };
+        let f = now.features;
+        SERVER.with(|s| s.replace(Server { config: now.config, trash: f.trash, ocr: f.ocr, smart: f.smart_search, passkeys: now.passkeys && four }));
     });
 }
 

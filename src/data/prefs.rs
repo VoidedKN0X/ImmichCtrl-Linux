@@ -56,6 +56,8 @@ pub struct Prefs {
     pub app_lock_fingerprint: bool,
     /// Remember the locked-folder PIN, released by the fingerprint.
     pub locked_folder_fingerprint: bool,
+    /// The fingers enrolled when that PIN was typed (fprint::fingers): others don't release it.
+    pub locked_folder_fingers: String,
     /// Solid panels instead of glass.
     pub reduce_transparency: bool,
     pub show_maps: bool,
@@ -84,6 +86,8 @@ pub struct Prefs {
     pub backup_since: String,
     /// Phone folders become matching Immich albums.
     pub album_sync: bool,
+    /// A photo that was edited here goes on top of the one that was backed up before.
+    pub stack_edited: bool,
 }
 
 impl Prefs {
@@ -126,6 +130,7 @@ impl Default for Prefs {
             app_lock_timeout: 0,
             app_lock_fingerprint: false,
             locked_folder_fingerprint: false,
+            locked_folder_fingers: String::new(),
             reduce_transparency: false,
             show_maps: false,
             mini_map: false,
@@ -143,6 +148,7 @@ impl Default for Prefs {
             backup_videos_wifi_only: false,
             backup_since: String::new(),
             album_sync: false,
+            stack_edited: false,
         }
     }
 }
@@ -178,11 +184,7 @@ pub fn save(p: &Prefs) {
         return;
     }
     let p = &Prefs { app_lock: Some(crate::data::lock::enabled()), ..p.clone() };
-    if let Ok(j) = serde_json::to_vec_pretty(p) {
-        if let Err(e) = crate::intact::write(&path(), &j) {
-            tracing::warn!("the settings weren't saved: {e}");
-        }
-    }
+    crate::saved::json(p, |j| crate::intact::write(&path(), j));
     set_autostart(p.background && p.backup_enabled);
 }
 

@@ -34,7 +34,8 @@ fn fingerprint_row(win: &Window, subtitle: &str) -> adw::SwitchRow {
         }
         let (w2, r) = (w.clone(), r.clone());
         lock::ask_current(&w, crate::i18n::t("Unlock with fingerprint"), crate::i18n::t("Enter your current PIN"), move |proof| match proof {
-            Some(proof) => confirm_finger(&w2, &r, proof),
+            // (Run in the same turn as the proof was looked at.)
+            Some(proof) => confirm_finger(&w2, &r, proof, crate::data::lock::locks()),
             None => r.set_active(false),
         });
     });
@@ -43,26 +44,25 @@ fn fingerprint_row(win: &Window, subtitle: &str) -> adw::SwitchRow {
     row
 }
 
-fn confirm_finger(w: &Window, r: &adw::SwitchRow, proof: crate::data::lock::Proof) {
+/// `at`: how often the app had been locked when its PIN was asked.
+fn confirm_finger(w: &Window, r: &adw::SwitchRow, proof: crate::data::lock::Proof, at: u32) {
+    use crate::data::{fprint, lock};
     let d = adw::AlertDialog::new(Some(crate::i18n::t("Turn on fingerprint unlock")), Some(crate::i18n::t("Confirm your fingerprint")));
     d.add_responses(&[("cancel", crate::i18n::t("Cancel"))]);
     let asked = std::rc::Rc::new(std::cell::Cell::new(true));
     let (a, r2) = (asked.clone(), r.clone());
-    let (stop, stopped) = async_channel::bounded::<()>(1);
     // Left, or out of sight because ImmichCtrl was locked (whose own page may need the reader).
     d.connect_unmap(move |_| {
         if a.replace(false) {
             r2.set_active(false);
         }
-        let _ = stop.try_send(());
     });
     d.present(Some(w.widget()));
     let (d, r, w) = (d.downgrade(), r.clone(), w.clone());
     crate::rt::spawn_local(async move {
-        let ok = crate::data::lock::verify_fingerprint_until(async {
-            let _ = stopped.recv().await;
-        })
-        .await;
+        let front = w.widget().clone();
+        let matched = fprint::ask(None, || asked.get() && lock::locks() == at && front.is_active()).await == fprint::Answer::Match;
+        let fingers = if matched { fprint::fingers().await } else { None };
         let still = asked.replace(false);
         if let Some(d) = d.upgrade() {
             d.force_close();
@@ -70,7 +70,7 @@ fn confirm_finger(w: &Window, r: &adw::SwitchRow, proof: crate::data::lock::Proo
         if !still {
             return;
         }
-        if !ok || crate::data::lock::allow_fingerprint(proof) != crate::data::lock::Change::Done {
+        if !matched || lock::allow_fingerprint(proof, fingers) != lock::Change::Done {
             r.set_active(false);
             w.toast(crate::i18n::t("Couldn't set up fingerprint unlock"));
         }
@@ -201,6 +201,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             }
         });
     }
+    // Shown again after a lock: the switch as it is.
+    lock_row.connect_map(|r| {
+        if r.is_sensitive() {
+            r.set_active(crate::data::lock::enabled());
+        }
+    });
     g.add(&lock_row);
     let change = adw::ActionRow::builder().title(crate::i18n::t("Change app PIN")).activatable(true).build();
     {

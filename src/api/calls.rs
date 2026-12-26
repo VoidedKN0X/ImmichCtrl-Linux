@@ -51,9 +51,6 @@ impl TimelineQuery {
 }
 
 impl Client {
-    pub async fn features(&self) -> Result<ServerFeatures> {
-        self.get("/server/features", &[]).await
-    }
     pub async fn version(&self) -> Result<ServerVersion> {
         let v: ServerVersion = self.get("/server/version", &[]).await?;
         self.learn(v.major, v.minor);
@@ -61,9 +58,6 @@ impl Client {
     }
     pub async fn storage(&self) -> Result<ServerStorage> {
         self.get("/server/storage", &[]).await
-    }
-    pub async fn server_config(&self) -> Result<ServerConfig> {
-        self.get("/server/config", &[]).await
     }
     pub async fn login(&self, email: &str, password: &str) -> Result<LoginResponse> {
         self.send(Method::POST, "/auth/login", &json!({"email": email, "password": password})).await
@@ -146,6 +140,20 @@ impl Client {
     pub async fn rename_person(&self, id: &str, name: &str) -> Result<()> {
         self.update(&format!("/people/{id}"), &json!({"name": name})).await
     }
+    /// The memories that were kept, newest first; the server deletes the others after a while.
+    pub async fn kept_memories(&self) -> Result<Vec<Memory>> {
+        let mut v: Vec<Memory> = self.get("/memories", &[("isSaved", "true".into())]).await?;
+        v.retain(|m| !m.assets.is_empty());
+        v.sort_by(|a, b| b.memory_at.cmp(&a.memory_at));
+        Ok(v)
+    }
+    pub async fn keep_memory(&self, id: &str, keep: bool) -> Result<()> {
+        self.update(&format!("/memories/{id}"), &json!({"isSaved": keep})).await
+    }
+    /// Where an album's photos were taken. From Immich 3 on.
+    pub async fn album_markers(&self, id: &str) -> Result<Vec<MapMarker>> {
+        self.get(&format!("/albums/{id}/map-markers"), &[]).await
+    }
     /// The memories of a day: from Immich 3.1 on it is asked for as a date (`day`), before as a moment (`now`).
     pub async fn memories(&self, day: &str, now: &str) -> Result<Vec<Memory>> {
         let (first, second) = if self.ask_major().await >= 3 { (day, now) } else { (now, day) };
@@ -154,9 +162,6 @@ impl Client {
             Err(e) if e.downcast_ref::<super::ApiError>().is_some_and(|a| a.status.as_u16() == 400) => self.get("/memories", &[("for", second.to_string())]).await,
             r => r,
         }
-    }
-    pub async fn map_markers(&self) -> Result<Vec<MapMarker>> {
-        self.get("/map/markers", &[("withPartners", "false".into()), ("withSharedAlbums", "true".into())]).await
     }
     pub async fn bulk_upload_check(&self, items: &[(String, String)]) -> Result<BulkCheck> {
         let assets: Vec<Value> = items.iter().map(|(id, sum)| json!({"id": id, "checksum": sum})).collect();
@@ -188,12 +193,11 @@ impl Client {
     }
     /// Folds `ids` into `into`: their faces become that person's.
     pub async fn merge_people(&self, into: &str, ids: &[String]) -> Result<Vec<BulkIdResult>> {
-        match self.send(Method::POST, &format!("/people/{into}/merge"), &json!({"ids": ids})).await {
-            // Newer servers have one address for it, with the person that stays first.
-            Err(e) if is_404(&e) => {
-                let all: Vec<&str> = std::iter::once(into).chain(ids.iter().map(String::as_str)).collect();
-                self.send(Method::POST, "/people/merge", &json!({"ids": all})).await
-            }
+        // From Immich 3.2.1 on; the first one is the person that stays.
+        let all: Vec<&str> = std::iter::once(into).chain(ids.iter().map(String::as_str)).collect();
+        match self.send(Method::POST, "/people/merge", &json!({"ids": all})).await {
+            // Not there yet: nothing was done.
+            Err(e) if is_404(&e) => self.send(Method::POST, &format!("/people/{into}/merge"), &json!({"ids": ids})).await,
             r => r,
         }
     }
@@ -445,7 +449,7 @@ impl Client {
     pub async fn set_profile_image(&self, bytes: Vec<u8>, name: &str) -> Result<()> {
         let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());
         let form = reqwest::multipart::Form::new().part("file", part);
-        let resp = Self::change(self.request(Method::POST, "/users/profile-image").multipart(form)).await?;
+        let resp = self.change(self.request(Method::POST, "/users/profile-image").multipart(form)).await?;
         Self::done(resp).await
     }
     pub async fn setup_pin(&self, pin: &str) -> Result<()> {
@@ -456,7 +460,7 @@ impl Client {
     }
 }
 
-fn is_404(e: &anyhow::Error) -> bool {
+pub fn is_404(e: &anyhow::Error) -> bool {
     e.downcast_ref::<super::ApiError>().is_some_and(|a| a.status.as_u16() == 404)
 }
 

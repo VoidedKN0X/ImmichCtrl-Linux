@@ -58,6 +58,7 @@ pub fn on_pull(s: &gtk::ScrolledWindow, f: impl Fn() + 'static) {
         // One refresh per pull, however long the overshoot lasts.
         if pos == gtk::PositionType::Top && now - wheel.get() > 200_000 && now - last.get() > 1_500_000 {
             last.set(now);
+            crate::api::ask_again();
             f();
         }
     });

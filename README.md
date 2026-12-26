@@ -36,7 +36,8 @@ options; similar photos (with smart search on the server).
 favourite filters, videos, recently added, archive, locked folder (PIN or fingerprint), shared
 links, partners, tags, folders, on this device, trash, duplicates, offline albums (their lists
 encrypted on the phone), and albums with search, six sort orders, grid or list, sharing with
-people (editors and viewers), comments and likes; pinned albums (Immich 4). Tags go on and off
+people (editors and viewers), comments and likes; pinned albums (Immich 4), an album's photos on the
+map (Immich 3), and who added how many to a shared one; memories you keep. Tags go on and off
 several photos at once and can be renamed (Immich 3.2), and archiving or moving to the trash can be
 undone.
 
@@ -44,7 +45,8 @@ undone.
 place, camera, lens, tags, rating, dates, type, favourites, archived and not in any album.
 
 **Backup**: the folders you choose, no duplicates, 1 to 4 at once, Wi-Fi only, charging only,
-videos only on Wi-Fi, skip large videos, only since a date, album sync, free up space (only files
+videos only on Wi-Fi, skip large videos, only since a date, album sync, edited photos on top of their
+first version (off until you turn it on), free up space (only files
 the server confirmed it has, outside its trash, and that haven't changed since), also with
 the window closed and after a restart; open or share photos with ImmichCtrl to upload them (turn
 on Settings → Sharing → Show in “Open with” first, so the phone doesn't pick ImmichCtrl for

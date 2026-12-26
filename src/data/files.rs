@@ -38,22 +38,68 @@ fn be16(b: &[u8], at: usize) -> Option<usize> {
     Some(u16::from_be_bytes([*b.get(at)?, *b.get(at + 1)?]) as usize)
 }
 
+/// An APP1 segment's EXIF.
+struct ExifData<'a> {
+    t: &'a [u8],
+    le: bool,
+}
+
+impl<'a> ExifData<'a> {
+    fn of(app1: &'a [u8]) -> Option<Self> {
+        let t = app1.strip_prefix(b"Exif\0\0")?;
+        let le = match t.get(..2)? {
+            b"II" => true,
+            b"MM" => false,
+            _ => return None,
+        };
+        Some(Self { t, le })
+    }
+    fn u16(&self, i: usize) -> Option<usize> {
+        let b: [u8; 2] = self.t.get(i..i.checked_add(2)?)?.try_into().ok()?;
+        Some(if self.le { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) } as usize)
+    }
+    fn u32(&self, i: usize) -> Option<usize> {
+        let b: [u8; 4] = self.t.get(i..i.checked_add(4)?)?.try_into().ok()?;
+        Some(if self.le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) } as usize)
+    }
+    /// Where the value of `tag` is, in the list at `ifd`.
+    fn find(&self, ifd: usize, tag: usize) -> Option<usize> {
+        for i in 0..self.u16(ifd)? {
+            let e = ifd.checked_add(2 + i * 12)?;
+            if self.u16(e)? == tag {
+                return Some(e + 8);
+            }
+        }
+        None
+    }
+}
+
 /// The way up a photo is stored (EXIF orientation, 1 to 8), from an APP1 segment's data.
 fn orientation(app1: &[u8]) -> Option<u8> {
-    let t = app1.strip_prefix(b"Exif\0\0")?;
-    let le = match t.get(..2)? {
-        b"II" => true,
-        b"MM" => false,
-        _ => return None,
-    };
-    let u16_at = |i: usize| -> Option<usize> { let b = [*t.get(i)?, *t.get(i + 1)?]; Some(if le { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) } as usize) };
-    let u32_at = |i: usize| -> Option<usize> { let b: [u8; 4] = t.get(i..i + 4)?.try_into().ok()?; Some(if le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) } as usize) };
-    let ifd = u32_at(4)?;
-    for i in 0..u16_at(ifd)? {
-        let e = ifd.checked_add(2 + i * 12)?;
-        if u16_at(e)? == 0x0112 {
-            return u16_at(e + 8).filter(|o| (1..=8).contains(o)).map(|o| o as u8);
+    let x = ExifData::of(app1)?;
+    x.u16(x.find(x.u32(4)?, 0x0112)?).filter(|o| (1..=8).contains(o)).map(|o| o as u8)
+}
+
+/// When a photo says it was taken, by the clock of that place: "2024-05-01T12:30:00". Only a JPEG's.
+pub fn taken(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut b = vec![];
+    std::fs::File::open(path).ok()?.take(1 << 18).read_to_end(&mut b).ok()?;
+    if !b.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut i = 2;
+    // Up to the picture itself.
+    while *b.get(i)? == 0xFF && *b.get(i + 1)? != 0xDA {
+        let len = be16(&b, i + 2)?;
+        if let (0xE1, Some(x)) = (b[i + 1], b.get(i + 4..i + 2 + len).and_then(ExifData::of)) {
+            let sub = x.u32(x.find(x.u32(4)?, 0x8769)?)?;
+            let at = x.u32(x.find(sub, 0x9003)?)?;
+            let s = std::str::from_utf8(x.t.get(at..at.checked_add(19)?)?).ok()?;
+            let good = s.char_indices().all(|(i, c)| match i { 4 | 7 | 13 | 16 => c == ':', 10 => c == ' ', _ => c.is_ascii_digit() });
+            return (good && !s.starts_with("0000")).then(|| format!("{}-{}-{}T{}", &s[..4], &s[5..7], &s[8..10], &s[11..]));
         }
+        i += 2 + len;
     }
     None
 }
@@ -196,8 +242,56 @@ pub fn checksum_hex(server: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// The start of a JPEG taken at `at` ("2024:05:01 12:30:00").
+    pub fn taken_at(at: &str, le: bool) -> Vec<u8> {
+        let n16 = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let n32 = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let mut t = if le { b"II".to_vec() } else { b"MM".to_vec() };
+        t.extend(n16(42));
+        t.extend(n32(8));
+        // One entry (the list with the date is at 26), then that list with one entry (the date is at 44).
+        for (tag, kind, n, v) in [(0x8769, 4, 1, 26), (0x9003, 2, 20, 44)] {
+            t.extend(n16(1));
+            t.extend(n16(tag));
+            t.extend(n16(kind));
+            t.extend(n32(n));
+            t.extend(n32(v));
+            t.extend(n32(0));
+        }
+        t.extend(at.as_bytes());
+        t.push(0);
+        let mut b = b"\xFF\xD8\xFF\xE1".to_vec();
+        b.extend(((t.len() + 8) as u16).to_be_bytes());
+        b.extend(b"Exif\0\0");
+        b.extend(t);
+        b.extend(b"\xFF\xDA\0\x02picture");
+        b
+    }
+
+    #[test]
+    fn when_a_photo_was_taken() {
+        let p = std::env::temp_dir().join(format!("immichctrl-taken-{}.jpg", std::process::id()));
+        for (b, want) in [
+            (taken_at("2024:05:01 12:30:00", true), Some("2024-05-01T12:30:00")),
+            (taken_at("2024:05:01 12:30:00", false), Some("2024-05-01T12:30:00")),
+            (taken_at("0000:00:00 00:00:00", true), None),
+            (taken_at("yesterday, at noon.", true), None),
+            (jpeg(), None),
+            (b"\x89PNG".to_vec(), None),
+        ] {
+            std::fs::write(&p, &b).unwrap();
+            assert_eq!(taken(&p).as_deref(), want);
+            // Cut off anywhere: never a wrong date, never a crash.
+            for n in 0..b.len().min(90) {
+                std::fs::write(&p, &b[..n]).unwrap();
+                assert!(taken(&p).is_none() || taken(&p).as_deref() == want);
+            }
+        }
+        std::fs::remove_file(&p).unwrap();
+    }
 
     fn jpeg() -> Vec<u8> {
         let img = image::RgbImage::from_fn(48, 32, |x, y| image::Rgb([x as u8 * 5, y as u8 * 7, 90]));

@@ -343,6 +343,8 @@ pub struct Memory {
     #[serde(default, rename = "type")]
     pub kind: String,
     pub memory_at: String,
+    /// Kept: the server doesn't delete it after a while.
+    pub is_saved: bool,
     pub assets: Vec<AssetDto>,
     pub data: serde_json::Value,
 }
@@ -471,6 +473,15 @@ pub struct AlbumFull {
     pub end_date: Option<String>,
     /// See [Album].
     pub is_pinned: Option<bool>,
+    /// Who added how many photos.
+    pub contributor_counts: Option<Vec<Contributor>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Contributor {
+    pub user_id: String,
+    pub asset_count: usize,
 }
 
 impl AlbumFull {

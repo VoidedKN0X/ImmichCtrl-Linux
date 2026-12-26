@@ -40,7 +40,10 @@ pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
     header.pack_end(&upload);
     {
         let w = win.clone();
-        upload.connect_clicked(move |_| crate::backup::run_now(&w));
+        upload.connect_clicked(move |_| {
+            crate::api::ask_again();
+            crate::backup::run_now(&w);
+        });
     }
     let _ = client;
     win.push(&util::toolbar_page(crate::i18n::t("On this device"), &header, &gtk::ScrolledWindow::builder().child(&flow).vexpand(true).build()));

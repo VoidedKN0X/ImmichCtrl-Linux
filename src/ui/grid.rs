@@ -83,9 +83,11 @@ pub fn edited(ids: &[String], f: impl Fn(&mut Asset)) {
                 })
                 .collect()
         };
+        let place = g.place();
         for i in changed {
             g.rebuild_bucket(i);
         }
+        g.back_to(place);
     }
 }
 
@@ -121,7 +123,7 @@ pub fn back_clears_selection() -> bool {
     any
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Row {
     Header { label: String, day: bool, bucket: usize },
     Cells { bucket: usize, start: usize, len: usize },
@@ -324,6 +326,31 @@ fn on_server_now(selection: &mut Vec<Asset>, backed: &std::collections::HashMap<
         selection.retain(|a| had.insert(a.id.clone()));
     }
     any
+}
+
+/// Photos with where their row starts on screen, and whether the list has the focus.
+type Looked = (Vec<(String, f32)>, bool);
+
+/// How many rows are the same from the start.
+fn same_start(old: &[Row], new: &[Row]) -> usize {
+    old.iter().zip(new).take_while(|(a, b)| a == b).count()
+}
+
+/// The row with the first of `ids` that is still there, and that photo. `month`: the photos of a month, if loaded.
+fn row_of<'a>(rows: impl Iterator<Item = Row>, ids: &[String], month: impl Fn(usize) -> Option<&'a [Asset]>) -> Option<(u32, String)> {
+    let mut best: Option<(usize, u32)> = None;
+    for (n, row) in rows.enumerate() {
+        let Row::Cells { bucket, start, len } = row else { continue };
+        for a in month(bucket).into_iter().flatten().skip(start).take(len) {
+            if let Some(i) = ids.iter().position(|id| *id == a.id).filter(|i| best.is_none_or(|b| *i < b.0)) {
+                best = Some((i, n as u32));
+            }
+        }
+        if best.is_some_and(|b| b.0 == 0) {
+            break;
+        }
+    }
+    best.map(|(i, n)| (n, ids[i].clone()))
 }
 
 impl Grid {
@@ -670,7 +697,7 @@ impl Inner {
             }
         }
         if let Some(i) = grown {
-            self.rebuild_bucket(i);
+            self.grow_bucket(i);
         }
         let mut rows = vec![];
         for (bi, b) in self.buckets.borrow().iter().enumerate().skip(first_new) {
@@ -728,9 +755,11 @@ impl Inner {
         if changed.is_empty() {
             return;
         }
+        let place = self.place().map(|p| (p.0, true));
         for i in changed {
             self.rebuild_bucket(i);
         }
+        self.back_to(place);
         if self.rows.n_items() == 0 {
             if self.next.borrow().is_some() {
                 return self.refresh(None);
@@ -921,12 +950,77 @@ impl Inner {
         rows
     }
 
+    /// The photos on screen, from the top, each with where its row starts, and whether the list has the focus.
+    /// None at the top: new photos come in view there.
+    fn place(&self) -> Option<Looked> {
+        let view = self.viewport.upgrade()?;
+        if view.vadjustment().value() < 1.0 {
+            return None;
+        }
+        let built = self.built.borrow();
+        let on_screen = built.iter().filter_map(|r| {
+            let b = r.line.upgrade().filter(|l| l.is_mapped() && l.height() > 0)?.compute_bounds(&view)?;
+            (b.y() + b.height() > 0.0 && b.y() < view.height() as f32).then_some((r, b.y()))
+        });
+        let mut rows: Vec<_> = on_screen.collect();
+        rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let focus = view.child().is_some_and(|l| l.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN));
+        Some((rows.iter().flat_map(|(r, y)| r.pics.iter().map(|c| (c.asset.id.clone(), *y))).collect(), focus))
+    }
+
+    /// After the rows were replaced: what was looked at ([Self::place]) is where it was.
+    fn back_to(self: &Rc<Self>, place: Option<Looked>) {
+        let Some((place, focus)) = place else { return };
+        let Some(view) = self.viewport.upgrade() else { return };
+        let Some(list) = view.child().and_downcast::<gtk::ListView>() else { return };
+        let ids: Vec<String> = place.iter().map(|p| p.0.clone()).collect();
+        let found = {
+            let months = self.buckets.borrow();
+            row_of(self.rows.iter::<glib::BoxedAnyObject>().flatten().map(|o| o.borrow::<Row>().clone()), &ids, |b| months.get(b).and_then(|m| m.assets.as_deref()))
+        };
+        let Some((at, id)) = found else { return };
+        let y = place.iter().find(|p| p.0 == id).map_or(0.0, |p| p.1);
+        // The focus too: the list goes to the row that has it, and without this that's the first one (seen when the menu
+        // the photo was archived from closed).
+        list.scroll_to(at, if focus { gtk::ListScrollFlags::FOCUS } else { gtk::ListScrollFlags::NONE }, None);
+        // That only brings it into view. Its exact place, once it is laid out.
+        let (weak, tries) = (Rc::downgrade(self), Cell::new(0));
+        view.add_tick_callback(move |view, _| {
+            let Some(this) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let now = this.built.borrow().iter().filter(|r| r.pics.iter().any(|c| c.asset.id == id)).find_map(|r| {
+                Some(r.line.upgrade().filter(|l| l.is_mapped() && l.height() > 0)?.compute_bounds(view)?.y())
+            });
+            let off = now.map(|n| (n - y) as f64);
+            if let Some(off) = off.filter(|o| o.abs() >= 1.0) {
+                let adj = view.vadjustment();
+                adj.set_value(adj.value() + off);
+            }
+            tries.set(tries.get() + 1);
+            if off.is_some_and(|o| o.abs() < 1.0) || tries.get() > 10 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+        });
+    }
+
+    /// More photos at the end of a month: what is there already stays as it is.
+    fn grow_bucket(self: &Rc<Self>, bi: usize) {
+        let n = self.rows.n_items();
+        let row = |i| self.rows.item(i).and_downcast::<glib::BoxedAnyObject>().map(|o| o.borrow::<Row>().clone());
+        let first = (0..n).find(|i| row(*i).is_some_and(|r| r.bucket() == bi)).unwrap_or(n);
+        let count = (first..n).take_while(|i| row(*i).is_some_and(|r| r.bucket() == bi)).count();
+        let old: Vec<Row> = (first..first + count as u32).filter_map(row).collect();
+        let rows = { let bs = self.buckets.borrow(); bs.get(bi).map(|b| self.rows_for(bi, b)).unwrap_or_default() };
+        let new: Vec<Row> = rows.iter().map(|o| o.borrow::<Row>().clone()).collect();
+        let same = same_start(&old, &new);
+        self.rows.splice(first + same as u32, (count - same) as u32, &rows[same..]);
+    }
+
     fn rebuild_rows(self: &Rc<Self>) {
+        let place = self.place();
         let mut rows = vec![];
         for (bi, b) in self.buckets.borrow().iter().enumerate() {
             rows.extend(self.rows_for(bi, b));
         }
         self.rows.splice(0, self.rows.n_items(), &rows);
+        self.back_to(place);
     }
 
     /// Replaces only one month's rows (so the view doesn't jump).
@@ -995,6 +1089,8 @@ impl Inner {
             // The months may have been replaced in the meantime (a refresh): by name, not by number.
             let Some(bi) = this.buckets.borrow().iter().position(|b| b.key == month) else { return };
             let failed = res.is_err();
+            // A month that was shown already may have other photos now.
+            let place = this.buckets.borrow()[bi].assets.is_some().then(|| this.place()).flatten();
             if let Some(b) = this.buckets.borrow_mut().get_mut(bi) {
                 b.loading = false;
                 match res {
@@ -1013,6 +1109,7 @@ impl Inner {
             // Tried again at the next check (once a minute), not straight away.
             if !failed {
                 this.rebuild_bucket(bi);
+                this.back_to(place);
             }
         });
     }
@@ -1227,8 +1324,37 @@ pub fn load_local_thumb(pic: &gtk::Picture, path: String, is_image: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{near, on_server_now};
+    use super::{near, on_server_now, row_of, Row};
     use crate::api::models::Asset;
+
+    #[test]
+    fn a_grown_month_keeps_the_rows_it_has() {
+        let c = |start, len| Row::Cells { bucket: 1, start, len };
+        let old = [c(0, 4), c(4, 2)];
+        assert_eq!(super::same_start(&old, &[c(0, 4), c(4, 4), c(8, 1)]), 1);
+        assert_eq!(super::same_start(&old, &[c(0, 4), c(4, 2), c(6, 4)]), 2);
+        assert_eq!(super::same_start(&old, &[]), 0);
+    }
+
+    #[test]
+    fn the_row_that_was_looked_at_is_found_again() {
+        let months: Vec<Option<Vec<Asset>>> = vec![None, Some(["n", "a", "b", "c", "d"].map(|i| Asset::remote(i.into(), true)).to_vec())];
+        let rows = || {
+            vec![
+                Row::Header { label: "m".into(), day: false, bucket: 0 },
+                Row::Cells { bucket: 0, start: 0, len: 2 },
+                Row::Cells { bucket: 1, start: 0, len: 2 },
+                Row::Cells { bucket: 1, start: 2, len: 2 },
+                Row::Cells { bucket: 1, start: 4, len: 1 },
+            ]
+            .into_iter()
+        };
+        let find = |ids: &[&str]| row_of(rows(), &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>(), |b| months[b].as_deref());
+        assert_eq!(find(&["b", "c"]), Some((3, "b".into())));
+        // The first one is gone: the next one of that row counts.
+        assert_eq!(find(&["gone", "d", "a"]), Some((4, "d".into())));
+        assert_eq!(find(&["gone"]), None);
+    }
 
     #[test]
     fn a_selection_follows_a_photo_that_is_backed_up_now() {

@@ -8,6 +8,7 @@ pub mod fake;
 pub mod models;
 pub mod passkey;
 pub mod search;
+pub mod settings;
 
 use anyhow::{bail, Context, Result};
 use reqwest::{Method, StatusCode};
@@ -213,6 +214,44 @@ fn wanted(change: &Value, major: u32) -> Value {
 /// The versions the servers have told (the first two numbers), by their address.
 static VERSIONS: std::sync::Mutex<std::collections::BTreeMap<String, (u32, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+/// One sign-in at one server, as a number that says nothing about it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Mark(u64);
+
+fn mark(base: &str, secret: &str) -> Mark {
+    use std::hash::BuildHasher;
+    static KEYS: std::sync::LazyLock<std::hash::RandomState> = std::sync::LazyLock::new(Default::default);
+    Mark(KEYS.hash_one((base, secret)))
+}
+
+/// What Immich itself says to a sign-in it doesn't take.
+const REFUSES: [&str; 2] = ["Invalid user token", "Invalid API key"];
+
+#[derive(Default)]
+struct Known {
+    /// The server refused them: not sent again by a timer or a page, until [ask_again], a new sign-in or a new start.
+    /// (What stands before a server may block an address after a few tries.)
+    refused: std::collections::HashSet<Mark>,
+    /// The server answered to them.
+    taken: std::collections::HashSet<Mark>,
+}
+
+static KNOWN: std::sync::LazyLock<std::sync::Mutex<Known>> = std::sync::LazyLock::new(Default::default);
+static FIRST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn known() -> std::sync::MutexGuard<'static, Known> {
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The person wants it tried again: a pull, "Retry", "Back up now".
+pub fn ask_again() {
+    known().refused.clear();
+    REFUSALS.send_replace(());
+}
+
+/// Moves when a sign-in was refused or is tried again: see [Client::is_refused].
+pub static REFUSALS: std::sync::LazyLock<tokio::sync::watch::Sender<()>> = std::sync::LazyLock::new(|| tokio::sync::watch::channel(()).0);
+
 /// How long a question to the server may take (not a photo or an upload: those take as long as they take).
 /// Without it a server that takes the question and never answers kept a page waiting for ever.
 const ANSWER: std::time::Duration = std::time::Duration::from_secs(120);
@@ -251,11 +290,56 @@ impl Client {
         r
     }
 
+    /// The server refused this sign-in, and nobody asked for another try since.
+    pub fn is_refused(&self) -> bool {
+        self.auth.as_ref().is_some_and(|(_, secret)| known().refused.contains(&mark(&self.base, secret)))
+    }
+
+    /// Every request goes through here. A sign-in the server refused isn't sent again by itself, and until the server
+    /// has answered to it once, one request goes ahead of the others.
+    async fn sent(&self, r: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let Some(m) = self.auth.as_ref().map(|(_, secret)| mark(&self.base, secret)) else { return Ok(r.send().await?) };
+        let mut first = None;
+        if !known().taken.contains(&m) {
+            // (Not longer than this for one that gets no answer.)
+            first = tokio::time::timeout(std::time::Duration::from_secs(10), FIRST.lock()).await.ok();
+            if known().taken.contains(&m) {
+                first = None;
+            }
+        }
+        if known().refused.contains(&m) {
+            return Err(ApiError { status: StatusCode::UNAUTHORIZED, message: "refused before".into(), told: false }.into());
+        }
+        let answer = r.send().await;
+        let mut refused = None;
+        let answer = match answer {
+            Ok(resp) if resp.status() == StatusCode::UNAUTHORIZED => {
+                let e = Self::check(resp).await.err();
+                refused = e.as_ref().and_then(|e| e.downcast_ref::<ApiError>()).map(|e| e.told && REFUSES.contains(&e.message.as_str()));
+                Err(e.unwrap_or_else(not_understood))
+            }
+            r => r.map_err(Into::into),
+        };
+        // (The locked folder without its PIN is a 401 as well, and so is a proxy's or a VPN's page in between: those
+        // aren't the sign-in, and it goes on trying. Without an answer the others don't wait for each other.)
+        let mut k = known();
+        drop(first);
+        if refused == Some(true) {
+            k.refused.insert(m);
+            k.taken.remove(&m);
+            drop(k);
+            REFUSALS.send_replace(());
+        } else {
+            k.taken.insert(m);
+        }
+        answer
+    }
+
     /// Sends a change. One that would have gone on as a GET says so.
-    pub async fn change(r: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        r.send().await.map_err(|e| match sent_on::message(&e) {
+    pub async fn change(&self, r: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        self.sent(r).await.map_err(|e| match e.downcast_ref::<reqwest::Error>().and_then(|e| sent_on::message(e)) {
             Some(said) => Said(said).into(),
-            None => e.into(),
+            None => e,
         })
     }
 
@@ -292,12 +376,12 @@ impl Client {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
-        let resp = self.request(Method::GET, path).query(query).timeout(ANSWER).send().await.with_context(|| format!("GET {path}"))?;
+        let resp = self.sent(self.request(Method::GET, path).query(query).timeout(ANSWER)).await.with_context(|| format!("GET {path}"))?;
         read(&Self::check(resp).await?.bytes().await?)
     }
 
     pub async fn send<T: DeserializeOwned>(&self, method: Method, path: &str, body: &Value) -> Result<T> {
-        let resp = Self::change(self.request(method, path).json(body).timeout(ANSWER)).await.with_context(|| format!("{path}"))?;
+        let resp = self.change(self.request(method, path).json(body).timeout(ANSWER)).await.with_context(|| format!("{path}"))?;
         read(&Self::check(resp).await?.bytes().await?)
     }
 
@@ -306,7 +390,7 @@ impl Client {
         if let Some(b) = body {
             r = r.json(b);
         }
-        Self::done(Self::change(r).await.with_context(|| path.to_string())?).await
+        Self::done(self.change(r).await.with_context(|| path.to_string())?).await
     }
 
     /// The server's version (its first number); the newest one while it hasn't told.
@@ -366,7 +450,7 @@ impl Client {
     }
 
     pub async fn bytes(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<u8>> {
-        let resp = self.request(Method::GET, path).query(query).send().await?;
+        let resp = self.sent(self.request(Method::GET, path).query(query)).await?;
         Ok(Self::check_file(resp).await?.bytes().await?.to_vec())
     }
 
@@ -374,7 +458,7 @@ impl Client {
     pub async fn download(&self, path: &str, dest: &std::path::Path) -> Result<()> {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
-        let resp = Self::check_file(self.request(Method::GET, path).send().await?).await?;
+        let resp = Self::check_file(self.sent(self.request(Method::GET, path)).await?).await?;
         // The whole name plus ".part": two files that differ only in their extension don't share one.
         let mut tmp = dest.as_os_str().to_owned();
         tmp.push(".part");
@@ -574,6 +658,92 @@ mod redirect_tests {
             let (base, seen) = sent_on::server(status, &format!("{other}/new"), "{}");
             assert!(send(&base, Method::POST).await.is_err());
             assert!(seen.lock().unwrap().len() == 1 && there.lock().unwrap().is_empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod refused_tests {
+    use super::fake::{serve, Answer};
+    use super::*;
+
+    /// [ask_again] is for every sign-in: one of these at a time.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn a_refused_sign_in_is_sent_once() {
+        let _turn = TURN.lock().await;
+        let f = serve(|_, p, _| match p {
+            p if p.starts_with("/api/locked") => Answer::Json(401, r#"{"message":"Elevated permission is required","statusCode":401}"#.into()),
+            _ => Answer::Json(401, r#"{"message":"Invalid user token","statusCode":401}"#.into()),
+        });
+        let c = f.client.with_auth((AuthType::Bearer, "t1".into()));
+        let count = || f.asked.lock().unwrap().len();
+        // The locked folder's own no doesn't end the sign-in.
+        for _ in 0..2 {
+            assert!(c.get::<Value>("/locked", &[]).await.is_err());
+        }
+        assert_eq!(count(), 2);
+        for _ in 0..3 {
+            let e = c.get::<Value>("/users/me", &[]).await.unwrap_err();
+            assert_eq!(e.downcast_ref::<ApiError>().map(|e| e.status.as_u16()), Some(401));
+        }
+        assert!(c.send_unit(Method::DELETE, "/assets", None).await.is_err() && c.bytes("/assets/1/thumbnail", &[]).await.is_err());
+        assert_eq!(count(), 3);
+        assert!(c.is_refused());
+        // Another sign-in is asked, and the same one again when the person wants it.
+        assert!(c.with_auth((AuthType::Bearer, "t2".into())).get::<Value>("/users/me", &[]).await.is_err());
+        assert_eq!(count(), 4);
+        ask_again();
+        assert!(c.get::<Value>("/users/me", &[]).await.is_err() && c.get::<Value>("/users/me", &[]).await.is_err());
+        assert_eq!(count(), 5);
+        // Asked by many at once: one goes ahead.
+        ask_again();
+        let many = (0..8).map(|_| c.get::<Value>("/users/me", &[]));
+        assert!(futures_util::future::join_all(many).await.iter().all(|r| r.is_err()));
+        assert_eq!(count(), 6);
+    }
+    /// The same key typed again after a refusal, and the server takes it by now.
+    #[tokio::test]
+    async fn a_refused_key_can_be_typed_again() {
+        let _turn = TURN.lock().await;
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let f = serve(move |_, _, _| match n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => Answer::Json(401, r#"{"message":"Invalid API key","statusCode":401}"#.into()),
+            _ => Answer::Json(200, r#"{"id":"1"}"#.into()),
+        });
+        let c = f.client.with_auth((AuthType::ApiKey, "typed twice".into()));
+        assert!(c.get::<Value>("/users/me", &[]).await.is_err() && c.get::<Value>("/users/me", &[]).await.is_err());
+        assert!(c.is_refused() && f.asked.lock().unwrap().len() == 1);
+        ask_again();
+        assert!(f.client.with_auth((AuthType::ApiKey, "typed twice".into())).get::<Value>("/users/me", &[]).await.is_ok());
+        assert!(!c.is_refused() && f.asked.lock().unwrap().len() == 2);
+    }
+    /// Reached through a VPN or a proxy: what stands in between has its own refusals, and they go away by themselves.
+    #[tokio::test]
+    async fn a_page_in_between_is_no_refusal() {
+        for (status, said) in [
+            (401, "<html><title>Sign in</title></html>"),
+            (403, "<html><title>Sign in</title></html>"),
+            (401, r#"{"message":"Unauthorized"}"#),
+            (401, r#"{"message":"Authentication required"}"#),
+            (401, ""),
+            (200, "<html><title>Sign in</title></html>"),
+            (502, "Bad Gateway"),
+        ] {
+            let n = std::sync::atomic::AtomicUsize::new(0);
+            let f = serve(move |_, _, _| match n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0..=2 => Answer::Json(status, said.into()),
+                _ => Answer::Json(200, r#"{"id":"1"}"#.into()),
+            });
+            let c = f.client.with_auth((AuthType::Bearer, format!("between {status} {said}")));
+            for _ in 0..3 {
+                assert!(c.get::<Value>("/users/me", &[]).await.is_err(), "{status} {said}");
+                assert!(!c.is_refused(), "{status} {said}");
+            }
+            // The server again: it answers without anybody asking for another try.
+            assert!(c.get::<Value>("/users/me", &[]).await.is_ok(), "{status} {said}");
+            assert_eq!(f.asked.lock().unwrap().len(), 4);
         }
     }
 }

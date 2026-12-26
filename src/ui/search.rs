@@ -320,9 +320,13 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
 /// A section title with an optional "See all" (SearchScreen.kt SectionHeader).
 fn section(title: &str, all: Option<Box<dyn Fn()>>) -> gtk::Box {
     let b = gtk::Box::builder().css_classes(["explore-head"]).build();
-    b.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).css_classes(["explore-title"]).build());
+    b.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).wrap(true).css_classes(["explore-title"]).build());
     if let Some(f) = all {
         let btn = gtk::Button::builder().label(crate::i18n::t("See all")).css_classes(["flat", "explore-all"]).build();
+        // (Large text: over two lines, or every tab gets wider than the screen.)
+        if let Some(l) = btn.child().and_downcast::<gtk::Label>() {
+            l.set_wrap(true);
+        }
         btn.connect_clicked(move |_| f());
         b.append(&btn);
     }

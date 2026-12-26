@@ -130,6 +130,31 @@ fn backup_button(win: &Window) -> gtk::Widget {
     b.upcast()
 }
 
+/// Under the top bar while the server refuses the saved sign-in: why nothing new comes, and the way to sign in.
+fn refused_banner(win: &Window) -> adw::Banner {
+    let b = adw::Banner::new(crate::i18n::t("Your sign-in has expired or is wrong. Sign in again."));
+    b.set_button_label(Some(crate::i18n::t("Sign in")));
+    b.set_revealed(true);
+    b.set_visible(false);
+    let w = win.clone();
+    b.connect_button_clicked(move |_| w.push(&crate::ui::signin::page(&w)));
+    let Some(client) = win.client() else { return b };
+    let weak = b.downgrade();
+    crate::rt::spawn_local(async move {
+        let mut moved = crate::api::REFUSALS.subscribe();
+        loop {
+            let Some(b) = weak.upgrade() else { return };
+            // (Not only folded: hidden, so neither the keyboard nor a screen reader finds its button.)
+            b.set_visible(client.is_refused());
+            drop(b);
+            if moved.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+    b
+}
+
 pub fn page(win: &Window) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
     let titles = [crate::i18n::t("Photos"), crate::i18n::t("Search"), crate::i18n::t("Library")];
@@ -157,6 +182,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         let tv = adw::ToolbarView::new();
         let h = &headers[i];
         tv.add_top_bar(h);
+        tv.add_top_bar(&refused_banner(win));
         tv.set_content(Some(&pages[i]));
         stack.add_titled_with_icon(&tv, Some(name), titles[i], icon);
     }

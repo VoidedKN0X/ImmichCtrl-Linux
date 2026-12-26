@@ -6,7 +6,7 @@ use anyhow::Result;
 use base64::Engine;
 use rand::RngCore;
 use reqwest::Method;
-use serde_json::{json, Value};
+use serde_json::json;
 use sha2::Digest;
 
 use super::models::{LoginResponse, Passkey};
@@ -88,13 +88,8 @@ impl Ask {
 }
 
 impl Client {
-    /// Apps can sign in with a passkey at this server.
-    pub async fn has_passkeys(&self) -> bool {
-        self.ask_major().await;
-        self.at_least(4, 0) && self.get::<Value>("/public/config", &[]).await.is_ok_and(|v| v["passkey"]["enabled"] == true)
-    }
-    pub async fn passkey_offer(&self, conn: &Connection) -> Offer {
-        offer(&self.base, self.has_passkeys().await, conn)
+    pub fn passkey_offer(&self, on: bool, conn: &Connection) -> Offer {
+        offer(&self.base, on && self.at_least(4, 0), conn)
     }
     pub async fn passkeys(&self) -> Result<Vec<Passkey>> {
         self.get("/passkeys", &[]).await
@@ -153,17 +148,5 @@ mod tests {
         assert_eq!(a.exchange("c1").await.unwrap().user_id, "u");
         let asked = f.asked.lock().unwrap().join("|");
         assert!(asked.contains("c1") && asked.contains(&a.verifier), "sent with it");
-    }
-
-    #[tokio::test]
-    async fn an_older_server_isnt_asked_for_its_settings() {
-        for (major, on) in [(3, false), (4, true)] {
-            let f = serve(move |_, p, _| match p {
-                "/api/server/version" => Said::Json(200, json!({"major": major, "minor": 4, "patch": 0}).to_string()),
-                _ => Said::Json(200, r#"{"passkey":{"enabled":true}}"#.into()),
-            });
-            assert_eq!(f.client.has_passkeys().await, on);
-            assert_eq!(f.asked.lock().unwrap().iter().any(|a| a.contains("public/config")), on);
-        }
     }
 }

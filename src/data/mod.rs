@@ -2,6 +2,7 @@
 pub mod away;
 pub mod account;
 pub mod files;
+pub mod fprint;
 pub mod guard;
 pub mod kept;
 pub mod lock;
@@ -10,5 +11,6 @@ pub(crate) use crate::intact;
 pub mod offline;
 pub mod prefs;
 pub mod reset;
+pub mod save_as;
 pub mod thumbs;
 pub mod openwith;

@@ -3,6 +3,7 @@
 
 use adw::prelude::*;
 
+use crate::data::fprint::{self, Answer};
 use crate::data::lock;
 use crate::rt;
 use crate::ui::window::Window;
@@ -83,9 +84,11 @@ pub fn ask_current(win: &Window, title: &str, body: &str, then: impl FnOnce(Opti
             e.set_sensitive(false);
             g.set_sensitive(false);
             let (d, hint, then, count) = (d.clone(), hint.clone(), then.clone(), count.clone());
+            // (Before the check starts: a lock in between has to count.)
+            let at = lock::locks();
             // Checking is slow on purpose: off the main thread.
             rt::spawn_local(async move {
-                let (r, proof) = gtk::gio::spawn_blocking(move || lock::prove(&pin)).await.unwrap_or((lock::PinResult::Wrong, None));
+                let (r, proof) = gtk::gio::spawn_blocking(move || lock::prove(&pin, at)).await.unwrap_or((lock::PinResult::Wrong, None));
                 if proof.is_some() {
                     // (Left meanwhile: `then` was told so, and nothing happens any more.)
                     let f = then.borrow_mut().take();
@@ -278,6 +281,15 @@ pub fn answered(win: &Window) {
     }
 }
 
+/// After an unlock with the PIN: a release before this one didn't note which fingers may open the app.
+async fn note_fingers() {
+    if crate::data::prefs::load().app_lock_fingerprint && lock::known_fingers().is_empty() {
+        if let Some(f) = fprint::fingers().await {
+            lock::note_fingers(&f);
+        }
+    }
+}
+
 /// The lock screen over the whole window, until the PIN or a fingerprint unlocks it.
 pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     if lock::asking() {
@@ -290,8 +302,8 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     col.set_halign(gtk::Align::Center);
     col.append(&entry);
     let finger = gtk::Button::builder().icon_name("auth-fingerprint-symbolic").label(crate::i18n::t("Use fingerprint")).css_classes(["pill"]).build();
-    let fp = crate::data::prefs::load();
-    finger.set_visible(fp.app_lock_fingerprint);
+    let use_fp = lock::enabled() && !lock::known_fingers().is_empty();
+    finger.set_visible(use_fp);
     finger.set_halign(gtk::Align::Center);
     col.append(&finger);
     // What the sensor is waiting for, or why it didn't unlock.
@@ -311,6 +323,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             if lock::take_unsaved() {
                 w.toast(crate::i18n::t("Unlocked, but this couldn't be saved. Is this phone's storage full?"));
             }
+            crate::saved::later();
             then();
         }
     };
@@ -367,11 +380,15 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             e.set_text("");
             e.set_sensitive(false);
             let (unlock, w, sw, e) = (unlock.clone(), w.clone(), sw.clone(), e.clone());
+            let at = lock::locks();
             // Checking is slow on purpose: off the main thread.
             rt::spawn_local(async move {
-                let (r, proof) = gtk::gio::spawn_blocking(move || lock::prove(&pin)).await.unwrap_or((lock::PinResult::Wrong, None));
+                let (r, proof) = gtk::gio::spawn_blocking(move || lock::prove(&pin, at)).await.unwrap_or((lock::PinResult::Wrong, None));
                 match r {
-                    lock::PinResult::Ok => unlock(),
+                    lock::PinResult::Ok => {
+                        unlock();
+                        note_fingers().await;
+                    }
                     lock::PinResult::OkShort => {
                         unlock();
                         // A PIN from an older release that is shorter than six digits: a new one.
@@ -408,28 +425,47 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     if crate::data::reset::failed() {
         say(crate::i18n::t("Couldn't delete everything, so the app lock stays on. Try again."));
     }
-    let pin_field = entry.clone();
-    finger.connect_clicked(move |b| {
-        b.set_sensitive(false);
-        hint.set_label(crate::i18n::t("Touch the fingerprint sensor, or enter your PIN"));
-        hint.set_visible(true);
-        // The button that had the focus is off now: the PIN can be typed straight away.
-        pin_field.grab_focus();
-        let (unlock, b, hint, page) = (unlock.clone(), b.clone(), hint.clone(), page.downgrade());
-        rt::spawn_local(async move {
-            let ok = lock::verify_fingerprint().await;
-            b.set_sensitive(true);
-            // Unlocked with the PIN in the meantime: there is nothing left to open.
-            if page.upgrade().is_none_or(|p| p.parent().is_none()) {
-                return;
-            }
-            if ok {
-                unlock();
-            } else {
-                hint.set_label(crate::i18n::t("Fingerprint not recognised. Try again, or enter your PIN."));
-            }
+    if use_fp {
+        let (b, hint2) = (finger.downgrade(), hint.downgrade());
+        let (b2, page) = (finger.downgrade(), page.downgrade());
+        let ask = fprint::offer(&col, fprint::Page {
+            fingers: Box::new(|| Some(lock::known_fingers()).filter(|f| !f.is_empty() && lock::lockout_remaining() == 0)),
+            asking: Box::new(move |on| {
+                let (Some(b), Some(hint)) = (b.upgrade(), hint2.upgrade()) else { return };
+                // (The button that had the focus is off now: the PIN can be typed straight away.)
+                if on && b.has_focus() {
+                    b.child_focus(gtk::DirectionType::Up);
+                }
+                b.set_sensitive(!on);
+                let touch = crate::i18n::t("Touch the fingerprint sensor, or enter your PIN");
+                if on {
+                    hint.set_label(touch);
+                    hint.set_visible(true);
+                } else if hint.label() == touch {
+                    hint.set_visible(false);
+                }
+            }),
+            answer: Box::new(move |a| {
+                // Unlocked with the PIN in the meantime: there is nothing left to open.
+                if page.upgrade().is_none_or(|p| p.parent().is_none()) {
+                    return;
+                }
+                match a {
+                    Answer::Match => unlock(),
+                    Answer::Busy => {}
+                    Answer::Changed => {
+                        lock::no_fingerprint();
+                        if let Some(b) = b2.upgrade() {
+                            b.set_visible(false);
+                        }
+                        say(crate::i18n::t("A fingerprint was added or removed. Unlock with your PIN, then turn fingerprint unlock on again."));
+                    }
+                    _ => say(crate::i18n::t("Fingerprint not recognised. Try again, or enter your PIN.")),
+                }
+            }),
         });
-    });
+        finger.connect_clicked(move |_| ask());
+    }
     // Test instances only: IMMICHCTRL_PIN="1111,4826" types those PINs into the lock screen, one
     // every 3 seconds, as the keyboard's Enter does.
     if crate::test_mode() {
