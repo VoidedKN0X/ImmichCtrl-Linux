@@ -220,7 +220,14 @@ pub fn set_pin(pin: &str, proof: Option<Proof>) -> Change {
     if !allowed(enabled(), proof) {
         return Change::NotAllowed;
     }
-    if pin.len() < MIN_PIN || !pin.chars().all(|c| c.is_ascii_digit()) || !store(pin) {
+    if pin.len() < MIN_PIN || !pin.chars().all(|c| c.is_ascii_digit()) {
+        return Change::Failed;
+    }
+    // A new lock starts without the fingerprint, whatever was chosen before it.
+    if !enabled() && crate::data::prefs::load().app_lock_fingerprint {
+        fingerprint(false);
+    }
+    if !store(pin) {
         return Change::Failed;
     }
     // (The new PIN is in the keyring already: when the lock was on, it holds, saved here or not.)
@@ -238,6 +245,21 @@ pub fn turn_off(proof: Proof) -> Change {
         return Change::NotAllowed;
     }
     if clear_pin() { Change::Done } else { Change::Failed }
+}
+
+/// A finger may open the app from now on: only with the proof of the lock's PIN.
+pub fn allow_fingerprint(proof: Proof) -> Change {
+    if !enabled() || !allowed(true, Some(proof)) {
+        return Change::NotAllowed;
+    }
+    fingerprint(true);
+    Change::Done
+}
+
+fn fingerprint(on: bool) {
+    let mut p = crate::data::prefs::load();
+    p.app_lock_fingerprint = on;
+    crate::data::prefs::save(&p);
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -362,7 +384,7 @@ fn take_off(file: &LockFile<State>, kept: &impl Kept) -> bool {
 pub(super) fn clear_pin() -> bool {
     let off = take_off(&FILE, &Keyring);
     if off {
-        crate::data::prefs::save(&crate::data::prefs::load());
+        fingerprint(false);
     }
     off
 }
