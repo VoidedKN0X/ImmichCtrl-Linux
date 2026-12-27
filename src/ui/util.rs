@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -438,32 +438,54 @@ pub fn zoomable(pic: &gtk::Picture, zoom: &Rc<Cell<f64>>, pinched: impl Fn(f64) 
     scroller
 }
 
-/// No more small pictures than this are decoded at once.
-static SMALL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+thread_local! {
+    /// Small pictures that still have to be read, and how many are being read.
+    static WAITING: RefCell<Vec<(glib::WeakRef<gtk::Picture>, std::path::PathBuf)>> = const { RefCell::new(vec![]) };
+    static READING: Cell<usize> = const { Cell::new(0) };
+}
 
 /// The small picture of a photo that is a file on this phone; a plain picture icon when there is none.
 /// The widget's name says whose picture it waits for: one that was given to another photo, or to none, is left alone.
 pub fn phone_thumb(pic: &gtk::Picture, path: std::path::PathBuf) {
-    let name = path.display().to_string();
-    pic.set_widget_name(&name);
-    let w = pic.downgrade();
-    crate::rt::spawn_local(async move {
-        let still = || w.upgrade().filter(|p| p.widget_name() == name);
-        let Ok(place) = SMALL.acquire().await else { return };
-        if still().is_none() {
-            return;
-        }
-        let t = crate::rt::run(async move { tokio::task::spawn_blocking(move || small(&path)).await.ok().flatten() }).await;
-        drop(place);
-        let Some(p) = still() else { return };
-        match t {
-            Some(t) => {
-                p.set_content_fit(gtk::ContentFit::Cover);
-                p.set_paintable(Some(&t));
-            }
-            None => phone_icon(&p, "image-x-generic-symbolic"),
-        }
+    pic.set_widget_name(&path.display().to_string());
+    WAITING.with_borrow_mut(|w| {
+        w.retain(|(p, _)| p.upgrade().is_some_and(|p| p != *pic));
+        w.push((pic.downgrade(), path));
     });
+    // (Not before the rows have their places: only then it's known which ones are on the screen.)
+    glib::idle_add_local_once(next_thumbs);
+}
+
+/// Three at a time, and those on the screen first: a list has some 200 cells ready around it.
+fn next_thumbs() {
+    let on_screen = |p: &gtk::Picture| {
+        p.ancestor(gtk::ScrolledWindow::static_type()).is_some_and(|s| p.compute_bounds(&s).is_some_and(|b| b.y() < s.height() as f32 && b.y() + b.height() > 0.0))
+    };
+    let waits = |p: &gtk::Picture, path: &std::path::Path| p.widget_name() == path.display().to_string();
+    while READING.get() < 3 {
+        let next = WAITING.with_borrow_mut(|w| {
+            w.retain(|(p, path)| p.upgrade().is_some_and(|p| waits(&p, path)));
+            let i = w.iter().position(|(p, _)| p.upgrade().is_some_and(|p| on_screen(&p))).unwrap_or(0);
+            (!w.is_empty()).then(|| w.remove(i))
+        });
+        let Some((pic, path)) = next else { return };
+        READING.set(READING.get() + 1);
+        crate::rt::spawn_local(async move {
+            let of = path.clone();
+            let t = crate::rt::run(async move { tokio::task::spawn_blocking(move || small(&of)).await.ok().flatten() }).await;
+            READING.set(READING.get() - 1);
+            if let Some(p) = pic.upgrade().filter(|p| waits(p, &path)) {
+                match t {
+                    Some(t) => {
+                        p.set_content_fit(gtk::ContentFit::Cover);
+                        p.set_paintable(Some(&t));
+                    }
+                    None => phone_icon(&p, "image-x-generic-symbolic"),
+                }
+            }
+            next_thumbs();
+        });
+    }
 }
 
 /// Takes the picture away again; an answer that is still on its way is dropped.
