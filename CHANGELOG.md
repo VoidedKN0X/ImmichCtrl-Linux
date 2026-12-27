@@ -4,6 +4,35 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.27 (2026-12-27)
+
+large files go up in parts (Immich 4, from 32 MB on). After a lost connection, or when ImmichCtrl was closed, the next backup goes on where it stopped instead of starting over. A file counts as backed up only when the server says that it has it.
+
+- Share a person with other users of your server, who may view, edit, or edit and share; and stop it again (Immich 3.3 or newer, in the person's menu).
+- "Recognise faces together", on the People page: a group whose photos are looked through for the same faces. Invite others, join, decline or leave (Immich 3.2 or newer).
+- "Video quality" in Settings: videos play in the size you choose, 480p to 2160p, for a slow connection. Only shown when your server makes smaller sizes (Immich 4, real-time transcoding turned on there).
+- Changing the date of a photo: the calendar shows its days in your language and goes back by month or by year.
+
+Better:
+
+- Leaving Settings while it asked for your finger could still turn fingerprint unlock on. (1.0.26 has this fault. Seen on a PC with the phone's system and a stand-in fingerprint reader.)
+- A new API key that you copy leaves the clipboard after a minute, and clipboard managers are asked not to keep it.
+- Opening the same video twice quickly no longer damages the copy kept on the phone, and what a closed ImmichCtrl left half fetched is removed at the next start. (Found by reading the code.)
+- Buttons with long German and French texts wrap with very large text, and the sign-in page fits the screen again.
+- A screen reader says what the account button is, not only its letter.
+- French empty pages show an apostrophe again instead of a piece of code, and one item is called "1 item", not "1 items".
+- Photos that are only on this phone: GIF, WebP and HEIC open instead of an empty page, a photo that was taken sideways stands upright, and one that can't be shown says so.
+- The pages with this phone's own photos keep only the pictures near the screen in memory, and have no limit to how many they list. A build of 1.0.26 ran out of memory at 3 GB with 3000 made-up photos, on a PC with the phone's system, when ImmichCtrl was used without a server; this version used at most 546 MB.
+- A message about something that didn't work is shown on the open sheet. Before, it stood behind it: a like, a comment, a role or an edit that the server refused looked as if nothing had happened.
+- The photo editor starts from the edits a photo already has. Before, saving replaced them, going by the code: an earlier crop or turn was gone. A crop now counts from the original photo, also when it was taken upright. When a photo or its edits can't be loaded, nothing can be changed.
+- Backup says when photos are on the server but not in their album, and why. "Reorganise into albums" tries again.
+- Edit, Trim, Filters and Tags fit the screen with very large text.
+- A double tap zooms in on the place you tap, not on the top left corner. Photos in "On this device" can be zoomed too.
+- Opening a photo with ImmichCtrl while the app was closed shows the photo, not "Sign in to upload to Immich".
+- A picture that says it is larger than 110 megapixels isn't opened any more: the profile picture, the original while you zoom in, a photo that is only on this phone, and "Copy" for a picture. A small file can claim any size, and opening it could take all of the phone's memory, going by the code.
+
+Tried with a stand-in server, never with a real account. On a PC with the phone's system: servers 2.7.5, 3.4.3 and 4, every page in four languages, and very large text in German and French. On a Fairphone 6: a 90 MB upload in three parts, one that was closed halfway and went on, "Free up space", sharing and groups, the photo editor, the video sizes, 3000 photos to the end and back, zoom with a double tap, the app lock, and the update from 1.0.26 with a PIN. Not tried: zoom with two fingers, a real finger on the reader, and an upload in parts with the screen off.
+
 ## v1.0.26 (2026-12-26)
 
 New, as far as your server has it:

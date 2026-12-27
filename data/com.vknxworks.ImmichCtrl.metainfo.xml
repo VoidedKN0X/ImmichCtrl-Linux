@@ -86,9 +86,15 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.27" date="2026-12-27">
+      <description>
+        <p>Large files go up in parts (Immich 4, from 32 MB on). After a lost connection, or when ImmichCtrl was closed, the next backup goes on where it stopped instead of starting over. A file counts as backed up only when the server says that it has it.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.27</url>
+    </release>
     <release version="1.0.26" date="2026-12-26">
       <description>
-        <p>New, as far as your server has it:</p>
+        <p>, as far as your server has it:</p>
       </description>
       <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.26</url>
     </release>
