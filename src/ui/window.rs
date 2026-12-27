@@ -190,9 +190,8 @@ impl Window {
             // (A message that went on from a closed sheet may be older than the newest one: then without "Undo".)
             if let Some(w) = weak.upgrade().filter(|w| w.undo_run.get() == run) {
                 toast.set_timeout(8);
-                toast.set_button_label(Some(crate::i18n::t("Undo")));
                 let back = back.clone();
-                toast.connect_button_clicked(move |_| back());
+                crate::ui::toast_button::set(&toast, &t, crate::i18n::t("Undo"), move || back());
                 w.undo.set(Some(&toast));
             }
             toast
