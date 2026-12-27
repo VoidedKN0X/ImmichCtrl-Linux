@@ -127,6 +127,9 @@ fn main() -> gtk::glib::ExitCode {
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
+        // (Here and not in main: only the ImmichCtrl that runs, not one that hands its call on to it.)
+        data::kept::clear_unfinished();
+        data::thumbs::forget_private();
         // The phone locks its screen or goes to sleep: ImmichCtrl locks with it.
         data::guard::on_screen_lock(|| {
             if data::lock::enabled() {

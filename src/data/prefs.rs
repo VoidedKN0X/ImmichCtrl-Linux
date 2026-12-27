@@ -31,6 +31,8 @@ pub struct Prefs {
     pub load_original: bool,
     pub auto_play_videos: bool,
     pub loop_videos: bool,
+    /// The size of videos from the server: 2160 to 480, or 0 for the whole video.
+    pub video_size: u32,
     pub confirm_delete: bool,
     /// "ask", "full" or "smaller".
     pub share_size: String,
@@ -115,6 +117,7 @@ impl Default for Prefs {
             load_original: false,
             auto_play_videos: true,
             loop_videos: true,
+            video_size: 0,
             confirm_delete: true,
             share_size: "ask".into(),
             share_strip_location: true,

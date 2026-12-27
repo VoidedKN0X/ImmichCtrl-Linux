@@ -25,14 +25,16 @@ scroll, a month bubble while scrolling), pinch for 2 to 7 per row, "On this day"
 like stories, slideshows of any album, search or the timeline (timing, shuffle, loop), live
 updates from other devices, and this phone's photos that aren't backed up yet.
 
-**Viewer**: zoom (originals when zooming, if you like), videos, live photos, swipe; editing (crop,
+**Viewer**: zoom (originals when zooming, if you like), videos (smaller on request, when an
+Immich 4 server makes them), live photos, swipe; editing (crop,
 rotate, mirror; saved on the server and undoable); lossless video trimming saved to Immich or the
 phone; copy text from photos (OCR); faces, and changing who's who; stacks (browse, cover, unstack);
 change the date, time and location of one photo or many; details with a mini map and the owner;
 share at full size or smaller, without location, or as a link with expiry, password and download
 options; similar photos (with smart search on the server).
 
-**Library**: favourites, people (name, hide, merge, one or several), places, map with date and
+**Library**: favourites, people (name, hide, merge, one or several;
+share them from Immich 3.3 on, recognise faces together with others from 3.2 on), places, map with date and
 favourite filters, videos, recently added, archive, locked folder (PIN or fingerprint), shared
 links, partners, tags, folders, on this device, trash, duplicates, offline albums (their lists
 encrypted on the phone), and albums with search, six sort orders, grid or list, sharing with
@@ -44,7 +46,8 @@ undone.
 **Search**: smart search, file name, description and text in photos, with filters for people,
 place, camera, lens, tags, rating, dates, type, favourites, archived and not in any album.
 
-**Backup**: the folders you choose, no duplicates, 1 to 4 at once, Wi-Fi only, charging only,
+**Backup**: the folders you choose, no duplicates, files from 32 MB on in parts
+that go on where they stopped (Immich 4), 1 to 4 at once, Wi-Fi only, charging only,
 videos only on Wi-Fi, skip large videos, only since a date, album sync, edited photos on top of their
 first version (off until you turn it on), free up space (only files
 the server confirmed it has, outside its trash, and that haven't changed since), also with

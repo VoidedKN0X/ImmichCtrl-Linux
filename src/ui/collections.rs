@@ -112,6 +112,13 @@ pub fn people(win: &Window, client: Client) {
     for b in [&select, &stop, &merge, &hide] {
         header.pack_end(b);
     }
+    let together = client.at_least(3, 2);
+    let group = mk("system-users-symbolic", t("Recognise faces together"));
+    header.pack_end(&group);
+    {
+        let (w, c) = (win.clone(), client.clone());
+        group.connect_clicked(move |_| crate::ui::sharing::group(&w, c.clone()));
+    }
     let shown = gtk::ToggleButton::builder().label(t("Shown")).active(true).css_classes(["pill", "chip"]).build();
     let hidden = gtk::ToggleButton::builder().label(t("Hidden")).group(&shown).css_classes(["pill", "chip"]).build();
     let chips = adw::WrapBox::builder().child_spacing(8).line_spacing(8).margin_start(16).margin_end(16).margin_top(4).build();
@@ -133,12 +140,13 @@ pub fn people(win: &Window, client: Client) {
     let selecting = Rc::new(Cell::new(false));
     // The bar's texts and buttons for what is selected now.
     let bar: Rc<dyn Fn()> = Rc::new({
-        let (title, select, stop, merge, hide, hidden, hint, picked, selecting, all, chips, none) = (title.clone(), select.clone(), stop.clone(), merge.clone(), hide.clone(), hidden.clone(), hint.clone(), picked.clone(), selecting.clone(), all.clone(), chips.clone(), none.clone());
+        let (title, group, select, stop, merge, hide, hidden, hint, picked, selecting, all, chips, none) = (title.clone(), group.clone(), select.clone(), stop.clone(), merge.clone(), hide.clone(), hidden.clone(), hint.clone(), picked.clone(), selecting.clone(), all.clone(), chips.clone(), none.clone());
         move || {
             let (on, n, there) = (selecting.get(), picked.borrow().len(), hidden.is_active());
             title.set_title(&if on { f("{a0} selected", &[("a0", &n)]) } else { t("People").to_string() });
             let any = !all.borrow().is_empty();
             select.set_visible(!on && any && !read_only);
+            group.set_visible(!on && !read_only && together);
             for b in [&stop, &merge, &hide] {
                 b.set_visible(on);
             }
@@ -407,6 +415,7 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
                     photos.map(|n| plural("{a0} photo", "{a0} photos", n.max(0) as usize)),
                     p.birth_date.as_deref().and_then(|b| age(b, today)).map(|n| f("Age {a0}", &[("a0", &n)])),
                     p.is_hidden.then(|| t("Hidden").to_string()),
+                    crate::ui::sharing::said(&p),
                 ]
                 .into_iter()
                 .flatten()
@@ -481,6 +490,10 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
             {
                 let (w, c, load, p) = (win.clone(), client.clone(), load.clone(), p.clone());
                 v.push(item("merge-symbolic", t("Merge with another person"), move || merge_sheet(&w, &c, &p, load.clone())));
+            }
+            if client.at_least(3, 3) {
+                let (w, c, load, id) = (win.clone(), client.clone(), load.clone(), p.id.clone());
+                v.push(item("system-users-symbolic", t("Share this person"), move || crate::ui::sharing::person(&w, &c, &id, load.clone())));
             }
             sheet::actions(&win, if p.name.trim().is_empty() { t("Unnamed person") } else { &p.name }, v);
         });
@@ -1331,7 +1344,7 @@ pub fn offline(win: &Window, client: Client) {
         win.toast(crate::i18n::t("This phone's keyring isn't answering, so these albums can't be opened now. They're still there. Try again in a moment."));
     }
     for album in crate::data::offline::list(&client.owner) {
-        let row = adw::ActionRow::builder().title(glib::markup_escape_text(&album.name)).subtitle(crate::i18n::f("{a0} items", &[("a0", &album.files.len() as &dyn std::fmt::Display)])).activatable(true).build();
+        let row = adw::ActionRow::builder().title(glib::markup_escape_text(&album.name)).subtitle(crate::i18n::items(album.files.len())).activatable(true).build();
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(crate::i18n::t("Remove from this phone")).css_classes(["flat"]).build();
         row.add_suffix(&del);
         {

@@ -51,6 +51,7 @@ fn from(now: &Value, features: &Value, config: &Value) -> Settings {
             search: is(None, "search", true),
             duplicate_detection: is(all(now, &[ML, CLIP, "machineLearning/duplicateDetection/enabled"]), "duplicateDetection", false),
             ocr: is(all(now, &[ML, "machineLearning/ocr/enabled"]), "ocr", false),
+            realtime_transcoding: is(flag(now, "ffmpeg/realtime/enabled"), "realtimeTranscoding", false),
         },
         config: ServerConfig {
             trash_days: at(now, "trash/days").or_else(|| at(config, "trashDays")).and_then(Value::as_i64).unwrap_or(30),

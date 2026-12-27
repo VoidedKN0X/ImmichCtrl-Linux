@@ -16,6 +16,8 @@ pub struct ServerFeatures {
     pub search: bool,
     pub duplicate_detection: bool,
     pub ocr: bool,
+    /// It makes smaller videos while they are asked for.
+    pub realtime_transcoding: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -56,6 +58,8 @@ pub struct UserMe {
     pub profile_image_path: String,
     pub quota_size_in_bytes: Option<i64>,
     pub quota_usage_in_bytes: Option<i64>,
+    /// The group whose faces are recognised together. From Immich 3.2 on.
+    pub cluster_group_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -286,6 +290,28 @@ pub struct Person {
     /// yyyy-MM-dd.
     pub birth_date: Option<String>,
     pub updated_at: Option<String>,
+    /// Who gave you this person, and who has them from you. From Immich 3.3 on.
+    pub shared_by: Vec<PersonUser>,
+    pub shared_with: Vec<PersonUser>,
+}
+
+/// Someone who can see a person: `role` is read, write or admin.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PersonUser {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub role: String,
+}
+
+/// An invitation to a group whose faces are recognised together; `user_id` is who is asked.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroupRequest {
+    pub id: String,
+    pub cluster_group_id: String,
+    pub user_id: String,
 }
 
 /// One item's result in a request about many: the server says per item whether it did it.

@@ -69,6 +69,30 @@ pub fn open(owner: &str) {
     }
 }
 
+/// Where a file is written before it is whole: a name of its own for each writer, so two that fetch the same thing
+/// don't write into each other's.
+pub fn unfinished(path: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.part", N.fetch_add(1, Ordering::Relaxed)));
+    tmp.into()
+}
+
+/// At the start, before anything is fetched: what an ImmichCtrl that was ended in the middle left unfinished in its
+/// own folders (videos, offline albums).
+pub fn clear_unfinished() {
+    clear_unfinished_in(&cache_root(), &data_root());
+}
+
+fn clear_unfinished_in(cache: &Path, data: &Path) {
+    let inside = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path());
+    let videos = inside(cache.join("accounts")).map(|a| a.join("video"));
+    let albums = inside(data.join("accounts")).flat_map(|a| inside(a.join("offline")));
+    for f in videos.chain(albums).flat_map(inside).filter(|f| f.extension().is_some_and(|e| e == "part")) {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
 /// Writes `root/name` whole or not at all, if the account is still there. `root` is [cache] or [data].
 pub fn write(root: &Path, name: &str, bytes: &[u8]) -> bool {
     let _in = GATE.read().unwrap_or_else(|e| e.into_inner());
@@ -76,10 +100,7 @@ pub fn write(root: &Path, name: &str, bytes: &[u8]) -> bool {
         return false;
     }
     let path = root.join(name);
-    // (Two writers of the same picture each have their own unfinished file.)
-    static N: AtomicU64 = AtomicU64::new(0);
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.part", N.fetch_add(1, Ordering::Relaxed)));
+    let tmp = unfinished(&path);
     let done = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok();
     if !done {
         let _ = std::fs::remove_file(&tmp);
@@ -228,6 +249,20 @@ mod tests {
         std::fs::write(d.join("d/backup.json"), b"{}").unwrap();
         std::fs::write(d.join("d/lock.json"), b"{}").unwrap();
         (d.join("c"), d.join("d"))
+    }
+
+    #[test]
+    fn what_was_left_unfinished_goes_at_the_start() {
+        let (c, d) = dirs("part");
+        let (v, o) = (c.join("accounts/aa/video"), d.join("accounts/aa/offline/al1"));
+        std::fs::create_dir_all(&v).unwrap();
+        for f in [v.join("x.mp4"), v.join("x.mp4.part"), v.join("x-720.mp4.3.part"), o.join("a.jpg"), o.join("a.jpg.0.part")] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        clear_unfinished_in(&c, &d);
+        let left = |p: &Path| { let mut l: Vec<_> = std::fs::read_dir(p).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); l.sort(); l };
+        assert_eq!((left(&v), left(&o)), (vec!["x.mp4".to_string()], vec!["a.jpg".to_string(), "f".to_string()]));
+        let _ = std::fs::remove_dir_all(c.parent().unwrap());
     }
 
     #[test]

@@ -9,6 +9,8 @@ pub mod lock;
 pub mod lockstate;
 pub(crate) use crate::intact;
 pub mod offline;
+pub mod parts;
+pub mod stream;
 pub mod prefs;
 pub mod reset;
 pub mod save_as;

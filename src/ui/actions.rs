@@ -55,11 +55,13 @@ pub struct Server {
     /// It can look for photos by what is on them.
     pub smart: bool,
     pub passkeys: bool,
+    /// It makes smaller videos while they are asked for.
+    pub streams: bool,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        Self { config: ServerConfig::default(), trash: true, ocr: true, smart: false, passkeys: false }
+        Self { config: ServerConfig::default(), trash: true, ocr: true, smart: false, passkeys: false, streams: false }
     }
 }
 
@@ -82,7 +84,7 @@ pub fn learn_server(client: Client) {
             client.settings(true).await.map(|s| (client.at_least(4, 0), s))
         }).await else { return };
         let f = now.features;
-        SERVER.with(|s| s.replace(Server { config: now.config, trash: f.trash, ocr: f.ocr, smart: f.smart_search, passkeys: now.passkeys && four }));
+        SERVER.with(|s| s.replace(Server { config: now.config, trash: f.trash, ocr: f.ocr, smart: f.smart_search, passkeys: now.passkeys && four, streams: f.realtime_transcoding && four }));
     });
 }
 

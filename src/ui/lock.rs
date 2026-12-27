@@ -303,6 +303,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
     col.append(&entry);
     let finger = gtk::Button::builder().icon_name("auth-fingerprint-symbolic").label(crate::i18n::t("Use fingerprint")).css_classes(["pill"]).build();
     let use_fp = lock::enabled() && !lock::known_fingers().is_empty();
+    crate::ui::fit::button(&finger);
     finger.set_visible(use_fp);
     finger.set_halign(gtk::Align::Center);
     col.append(&finger);

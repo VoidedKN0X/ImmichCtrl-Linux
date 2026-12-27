@@ -39,7 +39,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     // Custom headers and a client certificate, sent with every request to this server.
     let conn_group = adw::PreferencesGroup::new();
     let expander = adw::ExpanderRow::builder().title(crate::i18n::t("Connection")).subtitle(crate::i18n::t("Headers for Cloudflare Access or an auth proxy, and a client certificate")).build();
-    let add_header = adw::ButtonRow::builder().title(crate::i18n::t("Add a header")).start_icon_name("list-add-symbolic").build();
+    let add_header = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Add a header")).start_icon_name("list-add-symbolic"));
     let cert_row = adw::ActionRow::builder().title(crate::i18n::t("Client certificate")).subtitle(crate::i18n::t("None")).activatable(true).build();
     cert_row.add_suffix(&gtk::Image::from_icon_name("document-open-symbolic"));
     expander.add_row(&add_header);
@@ -93,6 +93,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     let error = gtk::Label::builder().wrap(true).xalign(0.0).css_classes(["error"]).visible(false).build();
     let next = gtk::Button::builder().label(crate::i18n::t("Next")).css_classes(["suggested-action", "pill"]).build();
+    crate::ui::fit::button(&next);
     let spinner = adw::Spinner::builder().visible(false).build();
     let bg = adw::PreferencesGroup::new();
     let col = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -182,6 +183,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     // No server: the photos and videos on this phone, as a gallery. A server can be added later.
     let pg = adw::PreferencesGroup::new();
     let phone = gtk::Button::builder().label(crate::i18n::t("Use without a server")).css_classes(["pill"]).build();
+    crate::ui::fit::button(&phone);
     pg.add(&phone);
     page.add(&pg);
     {
@@ -206,6 +208,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, pa
     if f.oauth {
         let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Sign in through your server's own sign-in page.")).build();
         let b = gtk::Button::builder().label(crate::i18n::t("Sign in with OAuth")).css_classes(["suggested-action", "pill"]).build();
+        crate::ui::fit::button(&b);
         g.add(&b);
         page.add(&g);
         let (win, client) = (win.clone(), client.clone());
@@ -222,6 +225,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, pa
         page.add(&g);
         let bg = adw::PreferencesGroup::new();
         let b = gtk::Button::builder().label(crate::i18n::t("Sign in")).css_classes(["suggested-action", "pill"]).build();
+        crate::ui::fit::button(&b);
         bg.add(&b);
         page.add(&bg);
         let go = {
@@ -253,6 +257,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, pa
         Offer::Yes => {
             let g = adw::PreferencesGroup::new();
             let b = gtk::Button::builder().label(crate::i18n::t("Sign in with a passkey")).css_classes(["pill"]).build();
+            crate::ui::fit::button(&b);
             g.add(&b);
             page.add(&g);
             let (win, client) = (win.clone(), client.clone());

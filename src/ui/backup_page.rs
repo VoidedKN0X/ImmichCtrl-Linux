@@ -17,7 +17,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let bar = gtk::ProgressBar::builder().valign(gtk::Align::Center).width_request(80).build();
     state.add_suffix(&bar);
     status.add(&state);
-    let now = adw::ButtonRow::builder().title(crate::i18n::t("Back up now")).build();
+    let now = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Back up now")));
     status.add(&now);
     page.add(&status);
     let show = {
@@ -28,7 +28,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 return bar.set_visible(false);
             }
             if s.running {
-                state.set_subtitle(&gtk::glib::markup_escape_text(&if s.total == 0 { crate::i18n::t("Looking for new photos…").to_string() } else { crate::i18n::f("{a0} of {a1} · {a2}", &[("a0", &s.done as &dyn std::fmt::Display), ("a1", &s.total as &dyn std::fmt::Display), ("a2", &s.current as &dyn std::fmt::Display)]) }));
+                state.set_subtitle(&gtk::glib::markup_escape_text(&if s.total == 0 { crate::i18n::t("Looking for new photos…").to_string() } else { crate::i18n::f("{a0} of {a1} · {a2}", &[("a0", &s.done as &dyn std::fmt::Display), ("a1", &s.total as &dyn std::fmt::Display), ("a2", &s.current as &dyn std::fmt::Display)]).trim_end_matches([' ', '·']).to_string() }));
             } else {
                 state.set_subtitle(&gtk::glib::markup_escape_text(&s.text()));
             }

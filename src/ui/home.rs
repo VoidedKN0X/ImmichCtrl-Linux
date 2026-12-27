@@ -96,6 +96,8 @@ fn top_bar(ends: &gtk::Box) -> adw::HeaderBar {
 fn profile_button(win: &Window) -> gtk::Widget {
     let me = adw::Avatar::new(32, win.account().map(|a| a.name).as_deref(), true);
     let b = gtk::Button::builder().child(&me).css_classes(["profile-button"]).tooltip_text(crate::i18n::t("You")).valign(gtk::Align::Center).build();
+    // (Read as the initials inside it otherwise.)
+    b.update_property(&[gtk::accessible::Property::Label(crate::i18n::t("You"))]);
     let w = win.clone();
     b.connect_clicked(move |_| w.push(&you::page(&w)));
     let o = gtk::Overlay::new();
@@ -275,6 +277,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                         Some(("album", id)) => crate::ui::album::open(&w, c, id.into(), "Album".into()),
                         Some(("person", id)) => crate::ui::collections::person_page(&w, c, id.into(), String::new()),
                         Some(("viewer", ids)) => crate::ui::viewer::open(&w, c, ids.split(',').map(|i| crate::api::models::Asset::remote(i.into(), true)).collect(), 0, crate::ui::actions::Place::Photos),
+                        Some(("film", id)) => crate::ui::viewer::open(&w, c, vec![crate::api::models::Asset::remote(id.into(), false)], 0, crate::ui::actions::Place::Photos),
                         _ => {}
                     },
                 }

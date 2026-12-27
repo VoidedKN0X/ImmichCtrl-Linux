@@ -353,10 +353,8 @@ pub fn pick_person(win: &Window, client: Client, then: impl Fn(String) + 'static
 /// Change the date and time of one photo or many.
 pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: &str, done: impl Fn() + 'static) {
     let now = glib::DateTime::from_iso8601(current_iso, Some(&glib::TimeZone::utc())).ok().and_then(|d| d.to_local().ok()).unwrap_or_else(|| glib::DateTime::now_local().unwrap());
-    let cal = gtk::Calendar::new();
-    cal.set_year(now.year());
-    cal.set_month(now.month() - 1);
-    cal.set_day(now.day_of_month());
+    use crate::i18n::t;
+    let cal = super::month::Month::new(&now, crate::i18n::format_date, [t("Previous year"), t("Previous month"), t("Next month"), t("Next year")], t("Today"));
     let hour = gtk::SpinButton::with_range(0.0, 23.0, 1.0);
     hour.set_value(now.hour() as f64);
     let minute = gtk::SpinButton::with_range(0.0, 59.0, 1.0);
@@ -371,7 +369,7 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     col.set_margin_start(12);
     col.set_margin_end(12);
     col.set_margin_bottom(12);
-    col.append(&cal);
+    col.append(cal.widget());
     col.append(&time);
     col.append(&save);
     let d = dialog(win, crate::i18n::t("Date and time"), &col, 520);

@@ -270,3 +270,25 @@ pub fn browse(win: &crate::ui::window::Window, url: &str, failed: impl FnOnce() 
         }
     });
 }
+
+/// A row that is a button, with words that take more lines when they don't fit on one.
+pub fn button_row(b: adw::builders::ButtonRowBuilder) -> adw::ButtonRow {
+    fn wrap(w: &gtk::Widget) {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            l.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            l.set_wrap(true);
+            l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            l.set_justify(gtk::Justification::Center);
+            // (Without this words that fit on one line are broken too.)
+            l.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            wrap(&x);
+            c = x.next_sibling();
+        }
+    }
+    let row = b.build();
+    wrap(row.upcast_ref());
+    row
+}

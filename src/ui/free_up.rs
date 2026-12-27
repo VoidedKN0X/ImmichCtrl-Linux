@@ -39,7 +39,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 (None, Some(p)) if p.files.is_empty() => (t("Nothing to remove with these options.").to_string(), String::new()),
                 (None, Some(p)) => (
                     format!("{}  ·  {}", items(p.files.len()), util::bytes(p.bytes as i64)),
-                    f("{a0} photos and {a1} videos, all confirmed on the server just now.", &[("a0", &crate::i18n::count((p.files.len() - p.videos) as i64)), ("a1", &crate::i18n::count(p.videos as i64))]),
+                    f("{a0} and {a1}, all confirmed on the server just now.", &[("a0", &crate::i18n::plural("{a0} photo", "{a0} photos", p.files.len() - p.videos)), ("a1", &crate::i18n::plural("{a0} video", "{a0} videos", p.videos))]),
                 ),
             };
             head.set_label(&h);

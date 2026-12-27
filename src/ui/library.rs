@@ -330,7 +330,7 @@ fn pin_icon() -> gtk::Image {
 
 /// "12 items · Shared"
 fn count_line(a: &Album) -> String {
-    crate::i18n::f("{a0} items{a1}", &[("a0", &a.asset_count as &dyn std::fmt::Display), ("a1", &if a.shared { crate::i18n::t(" · Shared") } else { "" } as &dyn std::fmt::Display)])
+    format!("{}{}", crate::i18n::items(a.asset_count), if a.shared { crate::i18n::t(" · Shared") } else { "" })
 }
 
 fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {

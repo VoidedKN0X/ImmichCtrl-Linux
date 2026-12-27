@@ -629,13 +629,16 @@ impl State {
         ov.add_overlay(&spin);
         stack.add_named(&ov, Some("poster"));
         // GTK's player can't send the sign-in header, so the video is fetched first.
-        let path = thumbs::video_path(&self.client.owner, &a.id);
-        let (client, id, stack2, win) = (self.client.clone(), a.id.clone(), stack.clone(), self.win.clone());
+        let path = thumbs::video_path(&self.client.owner, &a.id, 0);
+        let size = if actions::server().streams { crate::data::prefs::load().video_size } else { 0 };
+        let small = (size > 0).then(|| (size, thumbs::video_path(&self.client.owner, &a.id, size)));
+        let (client, id, stack2, win, spin) = (self.client.clone(), a.id.clone(), stack.clone(), self.win.clone(), spin.clone());
         rt::spawn_local(async move {
-            let p = path.clone();
             let res = rt::run(async move {
+                let p = path;
+                // (The whole one is there already: that is the better one, and nothing to fetch.)
                 if tokio::fs::metadata(&p).await.is_ok() {
-                    return Ok(());
+                    return Ok(p);
                 }
                 if thumbs::is_private(&id) {
                     if let Some(d) = p.parent() {
@@ -644,11 +647,22 @@ impl State {
                 } else {
                     crate::data::kept::make(&crate::data::kept::cache(&client.owner), "video")?;
                 }
-                client.download(&format!("/assets/{id}/video/playback"), &p).await
+                if let Some((size, small)) = small {
+                    if tokio::fs::metadata(&small).await.is_ok() {
+                        return Ok(small);
+                    }
+                    match crate::data::stream::fetch(&client, &id, size, &small).await {
+                        Ok(()) => return Ok(small),
+                        // The server can't make a smaller one: the whole video, as ever.
+                        Err(e) if crate::data::stream::cannot(&e) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                client.download(&format!("/assets/{id}/video/playback"), &p).await.map(|_| p)
             })
             .await;
             match res {
-                Ok(()) => {
+                Ok(path) => {
                     let video = gtk::Video::for_filename(Some(&path));
                     let p = crate::data::prefs::load();
                     video.set_autoplay(p.auto_play_videos);
@@ -657,7 +671,11 @@ impl State {
                     stack2.add_named(&video, Some("video"));
                     stack2.set_visible_child_name("video");
                 }
-                Err(e) => win.toast(&util::humanize(&e)),
+                Err(e) => {
+                    // Nothing is on its way any more.
+                    spin.set_visible(false);
+                    win.toast(&util::humanize(&e));
+                }
             }
         });
         stack.upcast()

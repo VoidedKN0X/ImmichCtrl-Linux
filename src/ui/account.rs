@@ -38,7 +38,7 @@ fn confirm(win: &Window, title: &str, body: &str, yes: &str, then: impl Fn() + '
 pub fn accounts(win: &Window) {
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Servers and accounts")).build();
-    let add = adw::ButtonRow::builder().title(crate::i18n::t("Add an account")).start_icon_name("list-add-symbolic").build();
+    let add = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Add an account")).start_icon_name("list-add-symbolic"));
     page.add(&g);
     let ag = adw::PreferencesGroup::new();
     ag.add(&add);
@@ -72,7 +72,7 @@ pub fn devices(win: &Window, client: Client) {
     let g = adw::PreferencesGroup::builder().description(crate::i18n::t("Devices signed in to your Immich account with a password or OAuth. Apps that use an API key are under API keys.")).build();
     page.add(&g);
     let og = adw::PreferencesGroup::new();
-    let all = adw::ButtonRow::builder().title(crate::i18n::t("Sign out all other devices")).build();
+    let all = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Sign out all other devices")));
     all.add_css_class("destructive-action"); // (css_classes() would drop the row's own "button" class)
     og.add(&all);
     page.add(&og);
@@ -120,7 +120,7 @@ pub fn devices(win: &Window, client: Client) {
 pub fn passkeys(win: &Window, client: Client) {
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder().description(crate::i18n::t("These are the passkeys your server knows for your account. The passkeys themselves are kept by your phone or password manager; ImmichCtrl never sees them.")).build();
-    let make = adw::ButtonRow::builder().title(crate::i18n::t("Make a passkey")).start_icon_name("list-add-symbolic").build();
+    let make = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Make a passkey")).start_icon_name("list-add-symbolic"));
     let mg = adw::PreferencesGroup::builder().description(crate::i18n::t("On your server's own page, in your browser")).build();
     mg.add(&make);
     page.add(&g);

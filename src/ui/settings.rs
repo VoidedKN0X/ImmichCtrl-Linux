@@ -32,10 +32,10 @@ fn fingerprint_row(win: &Window, subtitle: &str) -> adw::SwitchRow {
             prefs::save(&p);
             return;
         }
-        let (w2, r) = (w.clone(), r.clone());
+        let (w2, r, page) = (w.clone(), r.clone(), w.nav().visible_page());
         lock::ask_current(&w, crate::i18n::t("Unlock with fingerprint"), crate::i18n::t("Enter your current PIN"), move |proof| match proof {
             // (Run in the same turn as the proof was looked at.)
-            Some(proof) => confirm_finger(&w2, &r, proof, crate::data::lock::locks()),
+            Some(proof) => confirm_finger(&w2, &r, proof, crate::data::lock::locks(), page),
             None => r.set_active(false),
         });
     });
@@ -44,8 +44,8 @@ fn fingerprint_row(win: &Window, subtitle: &str) -> adw::SwitchRow {
     row
 }
 
-/// `at`: how often the app had been locked when its PIN was asked.
-fn confirm_finger(w: &Window, r: &adw::SwitchRow, proof: crate::data::lock::Proof, at: u32) {
+/// `at`: how often the app had been locked when its PIN was asked. `page`: the one it was asked on; the question ends with it.
+fn confirm_finger(w: &Window, r: &adw::SwitchRow, proof: crate::data::lock::Proof, at: u32, page: Option<adw::NavigationPage>) {
     use crate::data::{fprint, lock};
     let d = adw::AlertDialog::new(Some(crate::i18n::t("Turn on fingerprint unlock")), Some(crate::i18n::t("Confirm your fingerprint")));
     d.add_responses(&[("cancel", crate::i18n::t("Cancel"))]);
@@ -61,7 +61,7 @@ fn confirm_finger(w: &Window, r: &adw::SwitchRow, proof: crate::data::lock::Proo
     let (d, r, w) = (d.downgrade(), r.clone(), w.clone());
     crate::rt::spawn_local(async move {
         let front = w.widget().clone();
-        let matched = fprint::ask(None, || asked.get() && lock::locks() == at && front.is_active()).await == fprint::Answer::Match;
+        let matched = fprint::ask(None, || asked.get() && lock::locks() == at && front.is_active() && w.nav().visible_page() == page).await == fprint::Answer::Match;
         let fingers = if matched { fprint::fingers().await } else { None };
         let still = asked.replace(false);
         if let Some(d) = d.upgrade() {
@@ -248,6 +248,9 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     switch(&g, crate::i18n::t("Load originals when zooming"), crate::i18n::t("Sharper zoomed-in photos, uses more data"), |p| p.load_original, |p, v| p.load_original = v);
     switch(&g, crate::i18n::t("Play videos automatically"), "", |p| p.auto_play_videos, |p, v| p.auto_play_videos = v);
     switch(&g, crate::i18n::t("Loop videos"), "", |p| p.loop_videos, |p, v| p.loop_videos = v);
+    let whole = crate::i18n::t("Whole video");
+    combo(&g, crate::i18n::t("Video quality"), &[("0", whole), ("2160", "2160p"), ("1440", "1440p"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")], |p| p.video_size.to_string(), |p, v| p.video_size = v.parse().unwrap_or(0))
+        .set_visible(crate::ui::actions::server().streams);
     page.add(&g);
 
     // On this phone.
@@ -273,7 +276,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     // Storage.
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Storage")).build();
     spin(&g, crate::i18n::t("Image cache (MB)"), crate::i18n::t("Thumbnails and previews kept on the phone"), 128.0, 8192.0, 128.0, |p| p.cache_mb, |p, v| p.cache_mb = v);
-    let clear = adw::ButtonRow::builder().title(crate::i18n::t("Clear the cache")).build();
+    let clear = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Clear the cache")));
     {
         let w = win.clone();
         clear.connect_activated(move |_| {
@@ -286,8 +289,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
 
     // Back up and restore settings.
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Back up and restore settings")).description(crate::i18n::t("Preferences only: never sign-in details, the app lock, read-only mode or whether automatic backup is on.")).build();
-    let export = adw::ButtonRow::builder().title(crate::i18n::t("Save settings to a file")).build();
-    let import = adw::ButtonRow::builder().title(crate::i18n::t("Restore settings from a file")).build();
+    let export = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Save settings to a file")));
+    let import = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Restore settings from a file")));
     {
         let w = win.clone();
         export.connect_activated(move |_| crate::ui::account::export_settings(&w));

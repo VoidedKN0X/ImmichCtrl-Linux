@@ -212,6 +212,39 @@ impl Client {
     pub async fn person_photos(&self, id: &str) -> Result<i64> {
         Ok(self.get::<Value>(&format!("/people/{id}/statistics"), &[]).await?["assets"].as_i64().unwrap_or(0))
     }
+    /// Lets a user see a person (or changes what they may do): `role` is read, write or admin.
+    pub async fn share_person(&self, person: &str, user: &str, role: &str) -> Result<()> {
+        self.send_unit(Method::PUT, "/people/users", Some(&json!({"personIds": [person], "role": role, "sharedWithIds": [user]}))).await
+    }
+    /// Takes it back. `by`: who gave it, when that wasn't you (you no longer want to see that person).
+    pub async fn unshare_person(&self, person: &str, user: &str, by: Option<&str>) -> Result<()> {
+        let mut one = json!({"personId": person, "sharedWithId": user});
+        if let Some(b) = by { one["sharedById"] = json!(b); }
+        self.send_unit(Method::DELETE, "/people/users", Some(&json!([one]))).await
+    }
+    pub async fn group_users(&self, group: &str) -> Result<Vec<User>> {
+        self.get(&format!("/cluster-groups/{group}/users"), &[]).await
+    }
+    /// Whom your group has asked, and who hasn't answered yet.
+    pub async fn group_asked(&self, group: &str) -> Result<Vec<GroupRequest>> {
+        self.get(&format!("/cluster-groups/{group}/requests"), &[]).await
+    }
+    pub async fn ask_into_group(&self, group: &str, user: &str) -> Result<()> {
+        self.send_unit(Method::PUT, &format!("/cluster-groups/{group}/requests"), Some(&json!({"userId": user}))).await
+    }
+    pub async fn leave_group(&self, group: &str) -> Result<()> {
+        self.send_unit(Method::POST, &format!("/cluster-groups/{group}/leave"), None).await
+    }
+    /// The groups that ask you.
+    pub async fn group_requests(&self) -> Result<Vec<GroupRequest>> {
+        self.get("/cluster-groups/requests", &[]).await
+    }
+    pub async fn join_group(&self, request: &str) -> Result<()> {
+        self.send_unit(Method::POST, &format!("/cluster-groups/requests/{request}/accept"), None).await
+    }
+    pub async fn drop_group_request(&self, request: &str) -> Result<()> {
+        self.send_unit(Method::DELETE, &format!("/cluster-groups/requests/{request}"), None).await
+    }
     pub async fn stack(&self, id: &str) -> Result<Stack> {
         self.get(&format!("/stacks/{id}"), &[]).await
     }

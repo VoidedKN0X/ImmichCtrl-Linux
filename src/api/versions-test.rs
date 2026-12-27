@@ -56,7 +56,7 @@ fn calls() -> BTreeSet<(String, String, String)> {
                 "UPDATE".into()
             } else if before.ends_with(".patch(") {
                 "PATCH".into()
-            } else if [".get(", ".said(", ".bytes(", ".download("].iter().any(|b| before.ends_with(b)) || (before.ends_with(">(") && before.rsplit(".get::").next().is_some_and(|b| b.len() < 60)) {
+            } else if [".get(", ".said(", ".bytes(", ".download(", " text(client,"].iter().any(|b| before.ends_with(b)) || (before.ends_with(">(") && before.rsplit(".get::").next().is_some_and(|b| b.len() < 60)) {
                 "GET".into()
             } else {
                 panic!("{file}: how is \"{text}\" asked for?");
@@ -68,7 +68,12 @@ fn calls() -> BTreeSet<(String, String, String)> {
 }
 
 /// Asked only of a server from Immich 4 on (each asks `at_least` first, or belongs to a page that did).
-const FROM_4: [&str; 7] = ["/config", "/public/config", "/auth/exchange", "/passkeys", "/passkeys/{id}", "/tags/assets/search", "/auth/passkey"];
+const FROM_4: [&str; 13] = ["/assets/{id}/video/stream/main.m3u8", "/assets/{id}/video/stream/{id}", "/assets/{id}/video/stream/{id}/{id}/playlist.m3u8", "/assets/{id}/video/stream/{id}/{id}/{id}", "/uploads", "/uploads/{id}", "/config", "/public/config", "/auth/exchange", "/passkeys", "/passkeys/{id}", "/tags/assets/search", "/auth/passkey"];
+
+/// The same from Immich 3 on (3.2 and 3.3).
+fn from_3(path: &str) -> bool {
+    path == "/albums/{id}/map-markers" || path == "/people/users" || path.starts_with("/cluster-groups/")
+}
 
 #[test]
 fn every_call_is_there_in_every_version() {
@@ -77,7 +82,7 @@ fn every_call_is_there_in_every_version() {
     assert_eq!(versions.keys().copied().collect::<Vec<_>>(), (2..=NEWEST_MAJOR).collect::<Vec<_>>());
     let mut missing = vec![];
     for (major, routes) in &versions {
-        for (method, path, file) in calls.iter().filter(|c| *major >= 4 || !FROM_4.contains(&c.1.as_str())).filter(|c| *major >= 3 || c.1 != "/albums/{id}/map-markers") {
+        for (method, path, file) in calls.iter().filter(|c| *major >= 4 || !FROM_4.contains(&c.1.as_str())).filter(|c| *major >= 3 || !from_3(&c.1)) {
             let method = if method == "UPDATE" { update_method(*major).to_string() } else { method.clone() };
             // (Tried only when the other one isn't there.)
             let instead = path == "/people/merge" && routes.contains("POST /people/{id}/merge") || path == "/people/{id}/merge" && routes.contains("POST /people/merge");

@@ -730,7 +730,7 @@ impl Inner {
                 p.set_description(Some(&glib::markup_escape_text(&util::humanize(e))));
             }
             None => {
-                p.set_title(&glib::markup_escape_text(&title));
+                p.set_title(&title);
                 p.set_description((!text.is_empty()).then(|| glib::markup_escape_text(&text)).as_deref());
             }
         }

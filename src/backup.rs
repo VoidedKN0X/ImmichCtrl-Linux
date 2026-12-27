@@ -534,7 +534,7 @@ fn sha1_file(p: &Path) -> Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-fn rfc3339(t: std::time::SystemTime) -> String {
+pub(crate) fn rfc3339(t: std::time::SystemTime) -> String {
     let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     glib::DateTime::from_unix_utc(secs).ok().and_then(|d| d.format_iso8601().ok()).map(|s| s.to_string()).unwrap_or_default()
 }
@@ -613,6 +613,7 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
         let start = Last { at: glib::real_time() / 1_000_000, total: todo.len() + for_wifi.len(), failed: left.clone(), for_wifi: for_wifi.clone(), folder: st.folder.clone(), why: cut_off(), told };
         tokio::task::spawn_blocking(move || save_last(&owner, &start)).await?;
     }
+    crate::data::parts::tidy(client, &[]).await;
     let device_id = format!("immichctrl-linux-{}", glib::host_name());
     let mut synced: HashMap<PathBuf, Vec<String>> = HashMap::new();
     for chunk in todo.chunks(50) {
@@ -639,6 +640,8 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
         // Only what the server really has (and not in its trash) counts as backed up: "Free up space"
         // goes by this list.
         let safe: HashMap<String, String> = check.results.iter().filter(|r| r.safely_on_server()).map(|r| (r.id.clone(), r.asset_id.clone().unwrap_or_default())).collect();
+        let there: Vec<String> = chunk.iter().zip(&sums).filter(|((f, ..), _)| safe.contains_key(&*f.to_string_lossy())).map(|(_, s)| s.clone()).collect();
+        crate::data::parts::tidy(client, &there).await;
         let mut noted: Vec<(String, Done)> = vec![];
         // What was edited since it was backed up: the file, its new photo and the one before.
         let mut edited: Vec<(PathBuf, String, String)> = vec![];
@@ -910,9 +913,13 @@ fn in_trash(n: usize) -> String {
 
 async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str) -> Result<Stored> {
     let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+    let when = rfc3339(modified);
+    let big = crate::data::parts::File { path: f, name: &name, size, when: &when, sum };
+    if let Some(v) = crate::data::parts::send(client, big, crate::data::parts::FROM).await? {
+        return stored(client, &v, sum, true).await;
+    }
     let file = tokio::fs::File::open(f).await?;
     let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::from(file), size).file_name(name.clone());
-    let when = rfc3339(modified);
     let form = reqwest::multipart::Form::new()
         .text("deviceAssetId", format!("{name}-{size}"))
         .text("deviceId", device_id.to_string())
@@ -923,15 +930,27 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
     let resp = client.change(client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form)).await?;
     // (With the server's own words: a full quota, say.)
     let resp = Client::check(resp).await?;
-    // An answer that can't be read, or that names no photo, is not "backed up".
-    let v: serde_json::Value = resp.json().await?;
+    stored(client, &resp.json().await?, sum, false).await
+}
+
+/// An answer that can't be read, or that names no photo, is not "backed up". `ask`: "made just now" isn't enough
+/// either (a file that went in parts), the server is asked for it by its checksum.
+async fn stored(client: &Client, v: &serde_json::Value, sum: &str, ask: bool) -> Result<Stored> {
     let id = v["id"].as_str().unwrap_or_default().to_string();
     if id.is_empty() {
         return Err(crate::api::Said::t("The server's answer wasn't understood. Check the server's address.").into());
     }
     let new = v["status"].as_str() == Some("created");
     // "I have this already" doesn't say where: it may be in the server's trash.
-    let safe = new || client.bulk_upload_check(&[("0".into(), sum.to_string())]).await?.results.iter().any(|r| r.safely_on_server());
+    let safe = if new && !ask {
+        true
+    } else {
+        let check = client.bulk_upload_check(&[("0".into(), sum.to_string())]).await?;
+        if ask && check.results.iter().any(|r| r.action == "accept") {
+            return Err(crate::api::Said::t("The server doesn't have this file after all. The next backup sends it again.").into());
+        }
+        check.results.iter().any(|r| r.safely_on_server())
+    };
     Ok(Stored { id, new, safe })
 }
 

@@ -254,7 +254,7 @@ pub static REFUSALS: std::sync::LazyLock<tokio::sync::watch::Sender<()>> = std::
 
 /// How long a question to the server may take (not a photo or an upload: those take as long as they take).
 /// Without it a server that takes the question and never answers kept a page waiting for ever.
-const ANSWER: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const ANSWER: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl Client {
     pub fn new(base: &str, auth: Option<(AuthType, String)>) -> Result<Self> {
@@ -297,7 +297,7 @@ impl Client {
 
     /// Every request goes through here. A sign-in the server refused isn't sent again by itself, and until the server
     /// has answered to it once, one request goes ahead of the others.
-    async fn sent(&self, r: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    pub(crate) async fn sent(&self, r: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let Some(m) = self.auth.as_ref().map(|(_, secret)| mark(&self.base, secret)) else { return Ok(r.send().await?) };
         let mut first = None;
         if !known().taken.contains(&m) {
@@ -370,7 +370,7 @@ impl Client {
     }
 
     /// For a photo or a video: a web page isn't one.
-    async fn check_file(resp: reqwest::Response) -> Result<reqwest::Response> {
+    pub(crate) async fn check_file(resp: reqwest::Response) -> Result<reqwest::Response> {
         let resp = Self::check(resp).await?;
         if kind(&resp).starts_with("text/html") { Err(not_understood()) } else { Ok(resp) }
     }
@@ -459,10 +459,7 @@ impl Client {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
         let resp = Self::check_file(self.sent(self.request(Method::GET, path)).await?).await?;
-        // The whole name plus ".part": two files that differ only in their extension don't share one.
-        let mut tmp = dest.as_os_str().to_owned();
-        tmp.push(".part");
-        let tmp = std::path::PathBuf::from(tmp);
+        let tmp = crate::data::kept::unfinished(dest);
         let written: Result<()> = async {
             let mut file = tokio::fs::File::create(&tmp).await?;
             let mut stream = resp.bytes_stream();
@@ -567,6 +564,20 @@ mod transfer_tests {
         std::fs::create_dir_all(&d).unwrap();
         assert!(f.client.download("/assets/a/original", &d.join("a.jpg")).await.is_err());
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn two_downloads_of_the_same_file_leave_it_whole() {
+        let body = "0123456789".repeat(400_000);
+        let b2 = body.clone();
+        let f = serve(move |_, _, _| Answer::Of("video/mp4", 200, b2.clone()));
+        let d = std::env::temp_dir().join(format!("immichctrl-dl2-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let to = d.join("a.mp4");
+        let (a, b) = tokio::join!(f.client.download("/assets/a/video/playback", &to), f.client.download("/assets/a/video/playback", &to));
+        assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+        assert!(std::fs::read_to_string(&to).unwrap() == body && std::fs::read_dir(&d).unwrap().count() == 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 

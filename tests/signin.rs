@@ -14,6 +14,14 @@ mod i18n {
         args.iter().fold(s.to_string(), |s, (k, v)| s.replace(&format!("{{{k}}}"), &v.to_string()))
     }
 }
+mod data {
+    pub mod kept {
+        pub fn unfinished(p: &std::path::Path) -> std::path::PathBuf {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            p.with_extension(format!("{}.part", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
+        }
+    }
+}
 mod ui {
     pub mod util {
         pub fn humanize(e: &anyhow::Error) -> String {

@@ -104,9 +104,10 @@ pub fn is_private(id: &str) -> bool {
 }
 
 /// Where a video is kept to play it: private ones in the memory-backed runtime folder only.
-pub fn video_path(owner: &str, id: &str) -> PathBuf {
+/// `size` 0: the whole video.
+pub fn video_path(owner: &str, id: &str, size: u32) -> PathBuf {
     let dir = if is_private(id) { glib::user_runtime_dir().join("immichctrl-locked") } else { kept::cache(owner).join("video") };
-    dir.join(format!("{id}.mp4"))
+    dir.join(if size == 0 { format!("{id}.mp4") } else { format!("{id}-{size}.mp4") })
 }
 
 /// Takes everything the app kept of these photos off the phone: pictures in memory, thumbnails,
@@ -121,6 +122,9 @@ pub fn forget(ids: &[String]) {
     for dir in kept::everywhere("video") {
         for id in ids {
             let _ = std::fs::remove_file(dir.join(format!("{id}.mp4")));
+            for size in super::stream::SIZES {
+                let _ = std::fs::remove_file(dir.join(format!("{id}-{size}.mp4")));
+            }
         }
     }
     crate::data::offline::drop_photos(ids);

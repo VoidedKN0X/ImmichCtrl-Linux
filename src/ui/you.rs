@@ -235,8 +235,8 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     page.add(&more);
 
     let out = adw::PreferencesGroup::new();
-    let quit = adw::ButtonRow::builder().title(crate::i18n::t("Quit ImmichCtrl")).action_name("app.quit").build();
-    let sign_out = adw::ButtonRow::builder().title(crate::i18n::t("Sign out")).build();
+    let quit = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Quit ImmichCtrl")).action_name("app.quit"));
+    let sign_out = crate::ui::util::button_row(adw::ButtonRow::builder().title(crate::i18n::t("Sign out")));
     sign_out.add_css_class("destructive-action"); // (css_classes() would drop the row's own "button" class)
     out.add(&quit);
     out.add(&sign_out);
