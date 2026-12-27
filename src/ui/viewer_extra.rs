@@ -67,13 +67,18 @@ pub fn play(win: &Window, client: Client, mut assets: Vec<Asset>, start: usize, 
     let show = {
         let (stack, client) = (stack.clone(), client.clone());
         move |a: &Asset| {
-            let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).build();
-            let w = pic.downgrade();
-            thumbs::load(&client, &a.id, thumbs::Size::Preview, move |t| {
-                if let (Some(p), Some(t)) = (w.upgrade(), t) {
-                    p.set_paintable(Some(&t));
-                }
-            });
+            let pic: gtk::Widget = if let Some(path) = &a.local {
+                util::phone_photo(std::path::Path::new(path), None)
+            } else {
+                let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).build();
+                let w = pic.downgrade();
+                thumbs::load(&client, &a.id, thumbs::Size::Preview, move |t| {
+                    if let (Some(p), Some(t)) = (w.upgrade(), t) {
+                        p.set_paintable(Some(&t));
+                    }
+                });
+                pic.upcast()
+            };
             let name = a.id.clone();
             if stack.child_by_name(&name).is_none() {
                 stack.add_named(&pic, Some(&name));
@@ -779,9 +784,9 @@ fn send(win: &Window, client: Client, assets: Vec<Asset>, small: bool, how: How)
                 let files: Vec<gio::File> = paths.iter().map(gio::File::for_path).collect();
                 let list = gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value());
                 let provider = match paths.as_slice() {
-                    [one] if crate::picsize::file_opens(one, crate::picsize::OWN) => match gdk::Texture::from_filename(one) {
-                        Ok(tex) => gdk::ContentProvider::new_union(&[list, gdk::ContentProvider::for_value(&tex.to_value())]),
-                        Err(_) => list,
+                    [one] => match util::file_picture(one.clone()).await {
+                        Some(tex) => gdk::ContentProvider::new_union(&[list, gdk::ContentProvider::for_value(&tex.to_value())]),
+                        None => list,
                     },
                     _ => list,
                 };

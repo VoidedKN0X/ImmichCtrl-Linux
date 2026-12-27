@@ -41,7 +41,7 @@ struct State {
     strip_scroll: gtk::ScrolledWindow,
     whose: gtk::Label,
     live: gtk::Button,
-    zoom: Cell<f64>,
+    zoom: Rc<Cell<f64>>,
     detail: RefCell<Option<AssetDto>>,
     stack: RefCell<Option<Stack>>,
 }
@@ -135,7 +135,7 @@ pub fn open_from(list: u64, win: &Window, client: Client, assets: Vec<Asset>, in
         strip_scroll,
         whose,
         live: live.clone(),
-        zoom: Cell::new(1.0),
+        zoom: Rc::new(Cell::new(1.0)),
         detail: RefCell::new(None),
         stack: RefCell::new(None),
     });
@@ -527,12 +527,11 @@ impl State {
     }
 
     fn photo(self: &Rc<Self>, a: &Asset) -> gtk::Widget {
-        let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).can_shrink(true).hexpand(true).vexpand(true).build();
         if let Some(path) = &a.local {
             // Only on this phone: straight from the file.
-            pic.set_file(Some(&gio::File::for_path(path)));
-            return gtk::ScrolledWindow::builder().child(&pic).hexpand(true).vexpand(true).build().upcast();
+            return util::phone_photo(std::path::Path::new(path), Some(&self.zoom));
         }
+        let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).can_shrink(true).hexpand(true).vexpand(true).build();
         // The small thumbnail first, then the full preview.
         {
             let p = pic.downgrade();
@@ -552,54 +551,24 @@ impl State {
                 }
             });
         }
-        let scroller = gtk::ScrolledWindow::builder().child(&pic).hexpand(true).vexpand(true).build();
-        let zoom = gtk::GestureZoom::new();
-        {
-            let (st, pic, sc) = (self.clone(), pic.clone(), scroller.clone());
-            let base = Rc::new(Cell::new(1.0));
-            let b2 = base.clone();
-            let st2 = st.clone();
-            zoom.connect_begin(move |_, _| b2.set(st2.zoom.get()));
-            let original_loaded = Rc::new(Cell::new(false));
-            zoom.connect_scale_changed(move |_, s| {
-                let z = (base.get() * s).clamp(1.0, 6.0);
-                st.zoom.set(z);
-                // Sharper zoomed-in photos: the original, when that's on.
-                if z > 1.5 && !original_loaded.replace(true) && crate::data::prefs::load().load_original {
-                    if let Some(a) = st.current() {
-                        let (c, p) = (st.client.clone(), pic.downgrade());
-                        rt::spawn_local(async move {
-                            let bytes = rt::run(async move { c.bytes(&format!("/assets/{}/original", a.id), &[]).await.ok() }).await;
-                            let Some(b) = bytes else { return };
-                            if let (Some(t), Some(p)) = (util::picture(b).await, p.upgrade()) {
-                                p.set_paintable(Some(&t));
-                            }
-                        });
-                    }
+        let (st, p) = (self.clone(), pic.downgrade());
+        let original_loaded = Cell::new(false);
+        let pinched = move |z: f64| {
+            // Sharper zoomed-in photos: the original, when that's on.
+            if z > 1.5 && !original_loaded.replace(true) && crate::data::prefs::load().load_original {
+                if let Some(a) = st.current() {
+                    let (c, p) = (st.client.clone(), p.clone());
+                    rt::spawn_local(async move {
+                        let bytes = rt::run(async move { c.bytes(&format!("/assets/{}/original", a.id), &[]).await.ok() }).await;
+                        let Some(b) = bytes else { return };
+                        if let (Some(t), Some(p)) = (util::picture(b).await, p.upgrade()) {
+                            p.set_paintable(Some(&t));
+                        }
+                    });
                 }
-                let (w, h) = (sc.width() as f64, sc.height() as f64);
-                pic.set_size_request((w * z) as i32, (h * z) as i32);
-            });
-        }
-        scroller.add_controller(zoom);
-        // Double-tap zooms in and out.
-        let dbl = gtk::GestureClick::new();
-        {
-            let (st, pic, sc) = (self.clone(), pic.clone(), scroller.clone());
-            dbl.connect_pressed(move |_, n, _, _| {
-                if n == 2 {
-                    let z = if st.zoom.get() > 1.05 { 1.0 } else { 2.5 };
-                    st.zoom.set(z);
-                    if z == 1.0 {
-                        pic.set_size_request(-1, -1);
-                    } else {
-                        pic.set_size_request((sc.width() as f64 * z) as i32, (sc.height() as f64 * z) as i32);
-                    }
-                }
-            });
-        }
-        scroller.add_controller(dbl);
-        scroller.upcast()
+            }
+        };
+        util::zoomable(&pic, &self.zoom, pinched).upcast()
     }
 
     fn video(self: &Rc<Self>, a: &Asset) -> gtk::Widget {

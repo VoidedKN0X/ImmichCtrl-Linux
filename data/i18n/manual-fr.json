@@ -53,6 +53,7 @@
 "Couldn't reach the server. Check the address and your connection.": "Impossible de joindre le serveur. Vérifiez l'adresse et votre connexion.",
 "Couldn't read that file": "Impossible de lire ce fichier",
 "Couldn't save the PIN. Is the keyring unlocked?": "Impossible d'enregistrer le code PIN. Le trousseau est-il déverrouillé ?",
+"Can't show this picture": "Impossible d'afficher cette image",
 "Couldn't show the screen lock prompt": "Impossible d'afficher le verrouillage d'écran",
 "Country": "Pays",
 "Cover": "Couverture",

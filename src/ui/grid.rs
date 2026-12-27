@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 
 use crate::api::calls::TimelineQuery;
 use crate::api::models::{Asset, TimeBucket};
@@ -1199,7 +1199,7 @@ impl Inner {
             for Cellule { pic, asset, .. } in &r.pics {
                 let Some(pic) = pic.upgrade() else { continue };
                 if !on {
-                    pic.set_paintable(gdk::Paintable::NONE);
+                    util::no_thumb(&pic);
                 } else if let Some(path) = &asset.local {
                     load_local_thumb(&pic, path.clone(), asset.is_image);
                 } else {
@@ -1296,30 +1296,11 @@ type Done = Box<dyn FnOnce(Option<anyhow::Error>)>;
 
 /// A small decoded copy of a photo on the phone (videos show their icon).
 pub fn load_local_thumb(pic: &gtk::Picture, path: String, is_image: bool) {
-    if !is_image {
-        if let Some(d) = gdk::Display::default() {
-            // (Whole and in the middle, not filling the cell like a photo.)
-            pic.set_content_fit(gtk::ContentFit::ScaleDown);
-            pic.set_paintable(Some(&gtk::IconTheme::for_display(&d).lookup_icon("video-x-generic-symbolic", &[], 64, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())));
-        }
-        return;
+    if is_image {
+        util::phone_thumb(pic, path.into());
+    } else {
+        util::phone_icon(pic, "video-x-generic-symbolic");
     }
-    let w = pic.downgrade();
-    rt::spawn_local(async move {
-        let px = rt::run(async move {
-            tokio::task::spawn_blocking(move || {
-                let img = image::open(&path).ok()?.thumbnail(256, 256).to_rgba8();
-                Some((img.width(), img.height(), img.into_raw()))
-            })
-            .await
-            .ok()
-            .flatten()
-        })
-        .await;
-        if let (Some((w0, h0, data)), Some(p)) = (px, w.upgrade()) {
-            p.set_paintable(Some(&gdk::MemoryTexture::new(w0 as i32, h0 as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(data), (w0 * 4) as usize)));
-        }
-    });
 }
 
 #[cfg(test)]

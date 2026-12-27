@@ -37,9 +37,13 @@ static OPEN: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// "Try again", or ImmichCtrl came back in front, while the keyring doesn't answer.
 static AGAIN: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// The first page is there.
+static BEGUN: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 thread_local! {
     static CURRENT: RefCell<Option<Window>> = const { RefCell::new(None) };
+    /// False while the saved sign-in is still being read.
+    static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Window {
@@ -231,6 +235,13 @@ impl Window {
             open.await;
         }
     }
+    /// Waits until it is known who is signed in.
+    pub async fn started(&self) {
+        let begun = BEGUN.notified();
+        if !STARTED.get() {
+            begun.await;
+        }
+    }
     pub fn open_now(&self) {
         OPEN.notify_waiters();
     }
@@ -241,6 +252,7 @@ impl Window {
     }
 
     pub fn start(&self) {
+        STARTED.set(false);
         self.only("ImmichCtrl", &util::loading_page(crate::i18n::t("Opening ImmichCtrl…")));
         let this = self.clone();
         rt::spawn_local(async move {
@@ -276,6 +288,8 @@ impl Window {
                     this.toast(&util::humanize(&e));
                 }
             }
+            STARTED.set(true);
+            BEGUN.notify_waiters();
         });
     }
 

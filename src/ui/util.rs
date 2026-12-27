@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::cell::Cell;
+use std::rc::Rc;
+
 use adw::prelude::*;
 use gtk::glib;
 
@@ -328,14 +331,176 @@ pub async fn picture(bytes: Vec<u8>) -> Option<gtk::gdk::Texture> {
     if !crate::picsize::opens(&bytes, crate::picsize::OWN) {
         return None;
     }
+    crate::rt::run(async move { tokio::task::spawn_blocking(move || decode(bytes)).await.ok().flatten() }).await
+}
+
+/// The same for a picture that is a file on this phone.
+pub async fn file_picture(path: std::path::PathBuf) -> Option<gtk::gdk::Texture> {
     crate::rt::run(async move {
-        tokio::task::spawn_blocking(move || {
-            let _turn = crate::picsize::turn_for(&bytes);
-            gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(bytes)).ok()
-        })
-        .await
-        .ok()
-        .flatten()
+        tokio::task::spawn_blocking(move || if crate::picsize::file_opens(&path, crate::picsize::OWN) { decode(std::fs::read(&path).ok()?) } else { None }).await.ok().flatten()
     })
     .await
+}
+
+/// Every kind of picture the phone can read, turned the way the photo says. Not on the main thread.
+fn decode(bytes: Vec<u8>) -> Option<gtk::gdk::Texture> {
+    let _turn = crate::picsize::turn_for(&bytes);
+    let from = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
+    texture(gtk::gdk_pixbuf::Pixbuf::from_stream(&from, gtk::gio::Cancellable::NONE).ok()?)
+}
+
+fn texture(p: gtk::gdk_pixbuf::Pixbuf) -> Option<gtk::gdk::Texture> {
+    let p = p.apply_embedded_orientation()?;
+    let format = if p.has_alpha() { gtk::gdk::MemoryFormat::R8g8b8a8 } else { gtk::gdk::MemoryFormat::R8g8b8 };
+    Some(gtk::gdk::MemoryTexture::new(p.width(), p.height(), format, &p.read_pixel_bytes(), p.rowstride() as usize).upcast())
+}
+
+/// A photo that is a file on this phone, whole: a spinner until it is read, a sentence when it can't be shown.
+/// With `zoom` it zooms like the viewer's photos.
+pub fn phone_photo(path: &std::path::Path, zoom: Option<&Rc<Cell<f64>>>) -> gtk::Widget {
+    let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+    let spin = adw::Spinner::builder().width_request(48).height_request(48).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    stack.add_child(&spin);
+    let (w, path, zoom) = (stack.downgrade(), path.to_path_buf(), zoom.cloned());
+    crate::rt::spawn_local(async move {
+        let t = file_picture(path).await;
+        let Some(stack) = w.upgrade() else { return };
+        let shown: gtk::Widget = if let Some(t) = t {
+            let pic = gtk::Picture::builder().paintable(&t).content_fit(gtk::ContentFit::Contain).can_shrink(true).hexpand(true).vexpand(true).build();
+            match zoom {
+                Some(z) => zoomable(&pic, &z, |_| {}).upcast(),
+                None => pic.upcast(),
+            }
+        } else {
+            gtk::Label::builder().label(crate::i18n::t("Can't show this picture")).wrap(true).justify(gtk::Justification::Center).css_classes(["viewer-badge"]).halign(gtk::Align::Center).valign(gtk::Align::Center).build().upcast()
+        };
+        stack.add_child(&shown);
+        stack.set_visible_child(&shown);
+    });
+    stack.upcast()
+}
+
+/// Pinch or double-tap to zoom `pic`, in the scroller this gives; `zoom` is how far, and `pinched` hears of each change by a pinch.
+pub fn zoomable(pic: &gtk::Picture, zoom: &Rc<Cell<f64>>, pinched: impl Fn(f64) + 'static) -> gtk::ScrolledWindow {
+    let scroller = gtk::ScrolledWindow::builder().child(pic).hexpand(true).vexpand(true).build();
+    // (Weak: the scroller holds the gestures.)
+    let size = {
+        let (pic, sc) = (pic.downgrade(), scroller.downgrade());
+        // `at`: what comes to the middle, as a part of the width and of the height; else what is there now stays there.
+        move |z: f64, at: Option<(f64, f64)>| {
+            if let (Some(pic), Some(sc)) = (pic.upgrade(), sc.upgrade()) {
+                // (Before the page is laid out again: a place that is set during or after that isn't shown.)
+                for (adj, at) in [(sc.hadjustment(), at.map(|a| a.0)), (sc.vadjustment(), at.map(|a| a.1))] {
+                    let page = adj.page_size();
+                    let part = at.unwrap_or((adj.value() + page / 2.0) / adj.upper().max(1.0));
+                    adj.set_upper(page * z);
+                    adj.set_value(part * page * z - page / 2.0);
+                }
+                pic.set_size_request((sc.width() as f64 * z) as i32, (sc.height() as f64 * z) as i32);
+            }
+        }
+    };
+    let pinch = gtk::GestureZoom::new();
+    let base = Rc::new(Cell::new(1.0));
+    {
+        let (base, zoom) = (base.clone(), zoom.clone());
+        pinch.connect_begin(move |_, _| base.set(zoom.get()));
+    }
+    {
+        let (zoom, size) = (zoom.clone(), size.clone());
+        pinch.connect_scale_changed(move |_, s| {
+            let z = (base.get() * s).clamp(1.0, 6.0);
+            zoom.set(z);
+            pinched(z);
+            size(z, None);
+        });
+    }
+    scroller.add_controller(pinch);
+    let dbl = gtk::GestureClick::new();
+    {
+        let (pic, zoom, sc) = (pic.downgrade(), zoom.clone(), scroller.downgrade());
+        dbl.connect_pressed(move |_, n, x, y| {
+            if n != 2 {
+                return;
+            }
+            if zoom.get() > 1.05 {
+                zoom.set(1.0);
+                if let Some(pic) = pic.upgrade() {
+                    pic.set_size_request(-1, -1);
+                }
+            } else {
+                zoom.set(2.5);
+                size(2.5, sc.upgrade().map(|sc| (x / sc.width().max(1) as f64, y / sc.height().max(1) as f64)));
+            }
+        });
+    }
+    scroller.add_controller(dbl);
+    scroller
+}
+
+/// No more small pictures than this are decoded at once.
+static SMALL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+/// The small picture of a photo that is a file on this phone; a plain picture icon when there is none.
+/// The widget's name says whose picture it waits for: one that was given to another photo, or to none, is left alone.
+pub fn phone_thumb(pic: &gtk::Picture, path: std::path::PathBuf) {
+    let name = path.display().to_string();
+    pic.set_widget_name(&name);
+    let w = pic.downgrade();
+    crate::rt::spawn_local(async move {
+        let still = || w.upgrade().filter(|p| p.widget_name() == name);
+        let Ok(place) = SMALL.acquire().await else { return };
+        if still().is_none() {
+            return;
+        }
+        let t = crate::rt::run(async move { tokio::task::spawn_blocking(move || small(&path)).await.ok().flatten() }).await;
+        drop(place);
+        let Some(p) = still() else { return };
+        match t {
+            Some(t) => {
+                p.set_content_fit(gtk::ContentFit::Cover);
+                p.set_paintable(Some(&t));
+            }
+            None => phone_icon(&p, "image-x-generic-symbolic"),
+        }
+    });
+}
+
+/// Takes the picture away again; an answer that is still on its way is dropped.
+pub fn no_thumb(pic: &gtk::Picture) {
+    pic.set_widget_name("");
+    pic.set_paintable(gtk::gdk::Paintable::NONE);
+}
+
+/// (Whole and in the middle, not filling the cell like a photo.)
+pub fn phone_icon(pic: &gtk::Picture, name: &str) {
+    if let Some(d) = gtk::gdk::Display::default() {
+        pic.set_content_fit(gtk::ContentFit::ScaleDown);
+        pic.set_paintable(Some(&gtk::IconTheme::for_display(&d).lookup_icon(name, &[], 64, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())));
+    }
+}
+
+fn small(path: &std::path::Path) -> Option<gtk::gdk::Texture> {
+    use image::ImageDecoder;
+    if !crate::picsize::file_opens(path, crate::picsize::SENT) {
+        return None;
+    }
+    // The usual kinds here, without a helper program for each one; the others as in [decode].
+    let quick = || {
+        let mut d = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+        let (w, h) = d.dimensions();
+        let _turn = crate::picsize::turn(w, h);
+        let way = d.orientation().ok()?;
+        let mut img = image::DynamicImage::from_decoder(d).ok()?.thumbnail(256, 256);
+        img.apply_orientation(way);
+        let img = img.to_rgba8();
+        let (w, h) = img.dimensions();
+        Some(gtk::gdk::MemoryTexture::new(w as i32, h as i32, gtk::gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(img.into_raw()), (w * 4) as usize).upcast())
+    };
+    quick().or_else(|| {
+        let bytes = std::fs::read(path).ok()?;
+        let _turn = crate::picsize::turn_for(&bytes);
+        let from = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
+        texture(gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(&from, 256, 256, true, gtk::gio::Cancellable::NONE).ok()?)
+    })
 }

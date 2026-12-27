@@ -176,10 +176,13 @@ fn main() -> gtk::glib::ExitCode {
                     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
                     api::models::Asset { id: format!("local:{}", p.display()), is_image: !["mp4", "mov", "webm", "mkv"].contains(&ext.as_str()), local: Some(p.display().to_string()), ..Default::default() }
                 }).collect();
-                match w.client() {
-                    Some(c) => ui::viewer::open(&w, c, assets, 0, ui::actions::Place::Photos),
-                    None => w.toast(crate::i18n::t("Sign in to upload to Immich")),
-                }
+                rt::spawn_local(async move {
+                    w.started().await;
+                    match w.client() {
+                        Some(c) => ui::viewer::open(&w, c, assets, 0, ui::actions::Place::Photos),
+                        None => w.toast(crate::i18n::t("Sign in to upload to Immich")),
+                    }
+                });
             }
         }
     });
