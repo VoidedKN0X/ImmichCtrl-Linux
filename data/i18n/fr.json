@@ -169,7 +169,7 @@
 "Connect without encryption?": "Se connecter sans chiffrement ?",
 "Connection": "Connexion",
 "Continue": "Continuer",
-"Copied": "Copié",
+"Copied. It leaves the clipboard after a minute.": "Copié. Le presse-papiers est vidé après une minute.",
 "Copied {a0}": "{a0} copié(s)",
 "Copy": "Copier",
 "Copy all": "Tout copier",

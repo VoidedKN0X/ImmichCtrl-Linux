@@ -337,8 +337,7 @@ pub fn api_keys(win: &Window, client: Client) {
                     let (s, w4) = (created.secret.clone(), w3.clone());
                     msg.connect_response(None, move |_, r| {
                         if r == "copy" {
-                            w4.widget().clipboard().set_text(&s);
-                            w4.toast(crate::i18n::t("Copied"));
+                            crate::ui::util::copy_secret(&w4, &s);
                         }
                     });
                     msg.present(Some(w3.widget()));

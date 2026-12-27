@@ -169,7 +169,7 @@
 "Connect without encryption?": "Ohne Verschlüsselung verbinden?",
 "Connection": "Verbindung",
 "Continue": "Weiter",
-"Copied": "Kopiert",
+"Copied. It leaves the clipboard after a minute.": "Kopiert. Nach einer Minute wird die Zwischenablage geleert.",
 "Copied {a0}": "{a0} kopiert",
 "Copy": "Kopieren",
 "Copy all": "Alles kopieren",

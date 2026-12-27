@@ -169,7 +169,7 @@
 "Connect without encryption?": "Verbinden zonder versleuteling?",
 "Connection": "Verbinding",
 "Continue": "Doorgaan",
-"Copied": "Gekopieerd",
+"Copied. It leaves the clipboard after a minute.": "Gekopieerd. Na een minuut verdwijnt het van het klembord.",
 "Copied {a0}": "{a0} gekopieerd",
 "Copy": "Kopiëren",
 "Copy all": "Alles kopiëren",
