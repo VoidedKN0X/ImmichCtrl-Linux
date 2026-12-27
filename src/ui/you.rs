@@ -300,9 +300,11 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             .await;
             let (me, v, stats, st, pic) = info;
             if let Some(bytes) = pic {
-                if let Ok(t) = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) {
-                    av2.set_custom_image(Some(&t));
-                }
+                rt::spawn_local(async move {
+                    if let Some(t) = util::picture(bytes).await {
+                        av2.set_custom_image(Some(&t));
+                    }
+                });
             }
             if let Some(me) = &me {
                 badge.set_visible(me.is_admin);
@@ -350,9 +352,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                 let Ok(f) = r else { return };
                 let Some(path) = f.path() else { return };
                 let Ok(bytes) = std::fs::read(&path) else { return w2.toast(crate::i18n::t("Couldn't read that picture")) };
-                if let Ok(t) = gdk::Texture::from_bytes(&glib::Bytes::from(&bytes)) {
-                    av.set_custom_image(Some(&t));
-                }
+                let shown = bytes.clone();
+                rt::spawn_local(async move {
+                    if let Some(t) = util::picture(shown).await {
+                        av.set_custom_image(Some(&t));
+                    }
+                });
                 let (c, w3) = (c.clone(), w2.clone());
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "picture.jpg".into());
                 rt::spawn_local(async move {

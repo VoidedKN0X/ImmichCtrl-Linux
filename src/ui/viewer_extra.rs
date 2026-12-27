@@ -779,7 +779,7 @@ fn send(win: &Window, client: Client, assets: Vec<Asset>, small: bool, how: How)
                 let files: Vec<gio::File> = paths.iter().map(gio::File::for_path).collect();
                 let list = gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value());
                 let provider = match paths.as_slice() {
-                    [one] => match gdk::Texture::from_filename(one) {
+                    [one] if crate::picsize::file_opens(one, crate::picsize::OWN) => match gdk::Texture::from_filename(one) {
                         Ok(tex) => gdk::ContentProvider::new_union(&[list, gdk::ContentProvider::for_value(&tex.to_value())]),
                         Err(_) => list,
                     },

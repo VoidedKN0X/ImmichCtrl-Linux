@@ -322,3 +322,20 @@ pub fn button_row(b: adw::builders::ButtonRowBuilder) -> adw::ButtonRow {
     wrap(row.upcast_ref());
     row
 }
+
+/// A whole picture (an original, a profile picture), decoded off the main thread; None when it is damaged or too large.
+pub async fn picture(bytes: Vec<u8>) -> Option<gtk::gdk::Texture> {
+    if !crate::picsize::opens(&bytes, crate::picsize::OWN) {
+        return None;
+    }
+    crate::rt::run(async move {
+        tokio::task::spawn_blocking(move || {
+            let _turn = crate::picsize::turn_for(&bytes);
+            gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(bytes)).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    })
+    .await
+}

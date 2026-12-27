@@ -570,10 +570,9 @@ impl State {
                         let (c, p) = (st.client.clone(), pic.downgrade());
                         rt::spawn_local(async move {
                             let bytes = rt::run(async move { c.bytes(&format!("/assets/{}/original", a.id), &[]).await.ok() }).await;
-                            if let (Some(b), Some(p)) = (bytes, p.upgrade()) {
-                                if let Ok(t) = gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)) {
-                                    p.set_paintable(Some(&t));
-                                }
+                            let Some(b) = bytes else { return };
+                            if let (Some(t), Some(p)) = (util::picture(b).await, p.upgrade()) {
+                                p.set_paintable(Some(&t));
                             }
                         });
                     }

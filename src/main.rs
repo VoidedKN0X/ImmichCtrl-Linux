@@ -23,6 +23,7 @@ mod backup;
 mod haptic;
 mod i18n;
 mod intact;
+mod picsize;
 mod data;
 #[allow(dead_code)] // shared with the other Ctrl apps
 mod rt;
