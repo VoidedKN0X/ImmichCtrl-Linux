@@ -348,5 +348,9 @@
 "ImmichCtrl was locked meanwhile, so nothing was changed. Try again.": "ImmichCtrl wurde inzwischen gesperrt, daher wurde nichts geändert. Versuche es erneut.",
 "Turn on fingerprint unlock": "Entsperren per Fingerabdruck aktivieren",
 "Confirm your fingerprint": "Bestätige deinen Fingerabdruck",
-"Couldn't set up fingerprint unlock": "Entsperren per Fingerabdruck konnte nicht eingerichtet werden"
+"Couldn't set up fingerprint unlock": "Entsperren per Fingerabdruck konnte nicht eingerichtet werden",
+"This photo couldn't be loaded, so nothing can be changed here now.": "Dieses Foto konnte nicht geladen werden, daher lässt sich hier gerade nichts ändern.",
+"The edits of this photo couldn't be read, so nothing can be changed here now.": "Die Änderungen dieses Fotos konnten nicht gelesen werden, daher lässt sich hier gerade nichts ändern.",
+"As it was": "Wie bisher",
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Gesichert, aber nicht alles ist im passenden Album: {e}\nTippe auf „In Alben einsortieren“, um es noch einmal zu versuchen."
 }

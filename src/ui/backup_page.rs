@@ -106,7 +106,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                     row.set_sensitive(true);
                 }
                 match r {
-                    Ok(()) => crate::ui::library::reload_albums(),
+                    Ok(()) => {
+                        backup::albums_filed();
+                        crate::ui::library::reload_albums();
+                    }
                     Err(e) => w.toast(&util::humanize(&e)),
                 }
             });

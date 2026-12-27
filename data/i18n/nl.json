@@ -1076,5 +1076,9 @@
 "{uploaded} photos and videos backed up to Immich": "{uploaded} foto's en video's geback-upt naar Immich",
 "· Flipped": "· Gespiegeld (verticaal)",
 "· Mirrored ": "· Gespiegeld ",
-"＋ New album": "＋ Nieuw album"
+"＋ New album": "＋ Nieuw album",
+"This photo couldn't be loaded, so nothing can be changed here now.": "Deze foto kon niet geladen worden, dus hier kan nu niets gewijzigd worden.",
+"The edits of this photo couldn't be read, so nothing can be changed here now.": "De bewerkingen van deze foto konden niet gelezen worden, dus hier kan nu niets gewijzigd worden.",
+"As it was": "Zoals het was",
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Geback-upt, maar niet alles staat in zijn album: {e}\nTik op ‘Opnieuw indelen in albums’ om het opnieuw te proberen."
 }

@@ -1076,5 +1076,9 @@
 "{uploaded} photos and videos backed up to Immich": "{uploaded} photos et vidéos sauvegardées sur Immich",
 "· Flipped": "· Retourné",
 "· Mirrored ": "· En miroir ",
-"＋ New album": "＋ Nouvel album"
+"＋ New album": "＋ Nouvel album",
+"This photo couldn't be loaded, so nothing can be changed here now.": "Cette photo n'a pas pu être chargée : rien ne peut être changé ici pour le moment.",
+"The edits of this photo couldn't be read, so nothing can be changed here now.": "Les modifications de cette photo n'ont pas pu être lues : rien ne peut être changé ici pour le moment.",
+"As it was": "Comme avant",
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Sauvegardé, mais tout n'est pas dans son album : {e}\nTouchez « Réorganiser en albums » pour réessayer."
 }

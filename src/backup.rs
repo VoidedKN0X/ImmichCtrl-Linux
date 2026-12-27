@@ -135,6 +135,8 @@ pub struct Status {
     pub for_wifi: usize,
     /// A folder that couldn't be opened, and why.
     pub folder: Option<String>,
+    /// Why photos that are backed up aren't in their albums (said until they were filed again).
+    pub albums: Option<String>,
     /// What the backup waits for (Wi-Fi, charging); what went wrong before stays said beside it.
     pub waiting: Option<String>,
     pub last_run: Option<String>,
@@ -159,6 +161,8 @@ struct Last {
     folder: Option<String>,
     /// Why the last one of the files isn't there, or what else went wrong.
     why: Option<String>,
+    /// Why photos aren't in their albums.
+    albums: Option<String>,
     /// The problems the notification told already.
     told: usize,
 }
@@ -225,7 +229,7 @@ fn known(owner: &str) -> Status {
         let count = |s: &std::collections::BTreeSet<String>| s.iter().filter(|f| still_missing(f, &db)).count();
         (failed, for_wifi) = (count(&l.failed), count(&l.for_wifi));
     }
-    Status { total: l.total, failed, for_wifi, folder: l.folder, error: l.why.filter(|_| had == 0 || failed > 0), last_run: (l.at > 0).then(|| when(l.at)).flatten(), owner: owner.into(), ..Default::default() }
+    Status { total: l.total, failed, for_wifi, folder: l.folder, albums: l.albums, error: l.why.filter(|_| had == 0 || failed > 0), last_run: (l.at > 0).then(|| when(l.at)).flatten(), owner: owner.into(), ..Default::default() }
 }
 
 /// What the Photos tab says of the backup.
@@ -285,6 +289,9 @@ impl Status {
         }
         for e in self.folder.iter().chain(&self.error) {
             t = crate::i18n::f("{t}\nProblem: {e}", &[("t", &t as &dyn std::fmt::Display), ("e", &e as &dyn std::fmt::Display)]);
+        }
+        if let Some(e) = &self.albums {
+            t = format!("{t}\n{}", crate::i18n::f("Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.", &[("e", e)]));
         }
         if let Some(w) = &self.waiting {
             t = format!("{t}\n{w}");
@@ -395,6 +402,11 @@ fn publish(s: Status) {
     for f in all {
         f(&s);
     }
+}
+
+/// "Reorganise into albums" went through: what the last backup said of the albums is over.
+pub fn albums_filed() {
+    publish(Status { albums: None, ..status() });
 }
 
 /// Starts the 15-minute schedule (once per run of the app).
@@ -545,14 +557,15 @@ async fn run(client: Client, p: prefs::Prefs, tx: async_channel::Sender<Status>)
     let owner = client.owner.to_string();
     let mut st = Status { running: true, owner: owner.clone(), ..Default::default() };
     // (Until the files are looked through, what was missing is missing still.)
-    let Last { failed: mut left, mut for_wifi, told, .. } = load_last(&owner);
+    let Last { failed: mut left, mut for_wifi, told, albums, .. } = load_last(&owner);
+    st.albums = albums.filter(|_| p.album_sync);
     let ended = go(&client, &p, &tx, &mut st, &mut left, &mut for_wifi).await;
     // (As on Android: a backup that found no server is tried again without a word outside the app.)
     let tell = ended.is_ok() && !left.is_empty() && left.len() != told;
     if let Err(e) = ended {
         st.error = Some(crate::ui::util::humanize(&e));
     }
-    let last = Last { at: glib::real_time() / 1_000_000, total: st.total.max(left.len()) + for_wifi.len(), for_wifi, folder: st.folder.clone(), why: st.error.clone(), told: if tell || left.is_empty() { left.len() } else { told }, failed: left };
+    let last = Last { at: glib::real_time() / 1_000_000, total: st.total.max(left.len()) + for_wifi.len(), for_wifi, folder: st.folder.clone(), why: st.error.clone(), albums: st.albums.clone(), told: if tell || left.is_empty() { left.len() } else { told }, failed: left };
     let _ = tokio::task::spawn_blocking(move || save_last(&owner, &last)).await;
     (st.uploaded, tell)
 }
@@ -610,7 +623,7 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
     filled?;
     if !todo.is_empty() {
         let (owner, told) = (client.owner.to_string(), load_last(&client.owner).told);
-        let start = Last { at: glib::real_time() / 1_000_000, total: todo.len() + for_wifi.len(), failed: left.clone(), for_wifi: for_wifi.clone(), folder: st.folder.clone(), why: cut_off(), told };
+        let start = Last { at: glib::real_time() / 1_000_000, total: todo.len() + for_wifi.len(), failed: left.clone(), for_wifi: for_wifi.clone(), folder: st.folder.clone(), why: cut_off(), albums: st.albums.clone(), told };
         tokio::task::spawn_blocking(move || save_last(&owner, &start)).await?;
     }
     crate::data::parts::tidy(client, &[]).await;
@@ -708,9 +721,12 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
         }
     }
     // Album sync: each phone folder becomes an Immich album of the same name.
-    // A bonus: the photos themselves are already uploaded, so a failure here isn't one of the backup.
+    // A bonus: the photos themselves are already uploaded, so a failure here isn't one of the backup,
+    // but it is said.
     if p.album_sync && !synced.is_empty() {
-        let _ = file_into_albums(client, synced).await;
+        if let Err(e) = file_into_albums(client, synced).await {
+            st.albums = Some(crate::ui::util::humanize(&e));
+        }
     }
     Ok(())
 }
@@ -739,6 +755,7 @@ async fn file_into_albums(client: &Client, by_folder: HashMap<PathBuf, Vec<Strin
             by_name.entry(name).or_default().extend(ids.into_iter().filter(|i| !i.is_empty()));
         }
     }
+    let mut not_added = 0;
     for (name, ids) in by_name {
         if ids.is_empty() {
             continue;
@@ -748,9 +765,12 @@ async fn file_into_albums(client: &Client, by_folder: HashMap<PathBuf, Vec<Strin
             None => client.create_album(&name, &[]).await?.id,
         };
         for part in ids.chunks(500) {
-            client.add_to_album(&album, part).await?;
+            // The backup's list also has photos that were deleted on the server since, or moved to the locked
+            // folder: Immich answers "no_permission" for those (addAssets in its asset.util.ts).
+            not_added += client.add_to_album(&album, part).await?.iter().filter(|r| !r.success && !matches!(r.error.as_deref(), Some("duplicate" | "no_permission" | "not_found"))).count();
         }
     }
+    anyhow::ensure!(not_added == 0, crate::api::Said(crate::ui::actions::not_added(not_added)));
     Ok(())
 }
 
@@ -765,7 +785,16 @@ pub async fn reorganise(client: &Client) -> Result<()> {
             by.entry(folder.to_path_buf()).or_default().push(d.id);
         }
     }
-    file_into_albums(client, by).await
+    file_into_albums(client, by).await?;
+    let owner = client.owner.to_string();
+    tokio::task::spawn_blocking(move || {
+        let l = load_last(&owner);
+        if l.albums.is_some() {
+            save_last(&owner, &Last { albums: None, ..l });
+        }
+    })
+    .await?;
+    Ok(())
 }
 
 /// "Check everything again": forgets what was backed up from this phone. The next backup compares every
@@ -1714,6 +1743,66 @@ mod tests {
         change(&mut c, &mut p);
         let (tx, _rx) = async_channel::unbounded();
         (run(c, p, tx).await, known(owner))
+    }
+
+    #[tokio::test]
+    async fn a_photo_the_server_no_longer_has_isnt_missing_in_its_album() {
+        use crate::api::fake::{serve, Answer};
+        let _turn = crate::data::kept::TURN.lock().await;
+        let owner = kept::mark("run-reorganise");
+        let d = std::env::temp_dir().join(format!("immichctrl-reorganise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for (left, over) in [("", true), ("duplicate", true), ("unknown", false)] {
+            kept::forget(&owner);
+            kept::open(&owner);
+            let row = move |id: &str, e: &str| if e.is_empty() { format!(r#"{{"id":"{id}","success":true}}"#) } else { format!(r#"{{"id":"{id}","success":false,"error":"{e}"}}"#) };
+            let mut c = serve(move |method, path, _| match path {
+                _ if path.ends_with("/users/me") => Answer::Json(200, r#"{"id":"me"}"#.into()),
+                _ if path.ends_with("/al/assets") => Answer::Json(200, format!("[{},{}]", row("good", left), row("gone", "no_permission"))),
+                _ if path.contains("/albums") && method == "POST" => Answer::Json(201, r#"{"id":"al"}"#.into()),
+                _ => Answer::Json(200, "[]".into()),
+            })
+            .client;
+            c.owner = owner.as_str().into();
+            change_db(&owner, |db| {
+                for id in ["good", "gone"] {
+                    let f = d.join(format!("{id}.jpg"));
+                    std::fs::write(&f, id).unwrap();
+                    db.files.insert(f.display().to_string(), Done { size: 4, mtime: 1, checksum: id.into(), id: id.into() });
+                }
+            });
+            save_last(&owner, &Last { at: 1, albums: Some("x".into()), ..Default::default() });
+            let r = reorganise(&c).await;
+            assert_eq!((r.is_ok(), known(&owner).albums.is_none()), (over, over), "{left} {r:?}");
+        }
+        kept::forget(&owner);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Safe on the server but not in their album: said beside the backup, not as a photo that is missing.
+    #[tokio::test]
+    async fn photos_that_didnt_get_into_their_album_are_said() {
+        let _turn = crate::data::kept::TURN.lock().await;
+        let owner = kept::mark("run-albums");
+        let d = std::env::temp_dir().join(format!("immichctrl-run-albums-{}", std::process::id()));
+        kept::forget(&owner);
+        kept::open(&owner);
+        // (The stand-in has no albums, so this step fails.)
+        let (r, st) = run_with(&owner, &d, &["a"], |_, p| p.album_sync = true).await;
+        assert_eq!((r, st.failed, st.error.is_none(), st.part()), ((1, false), 0, true, 1.0));
+        assert!(st.albums.is_some() && st.text().contains("Reorganise into albums") && st.badge(true).0 == Badge::On);
+        // Still said by a check with nothing to do, and gone once album sync is off.
+        let mut p = prefs::Prefs { backup_folders: vec![d.display().to_string()], album_sync: true, backup_since: String::new(), ..Default::default() };
+        let mut c = run_server(&d).client;
+        c.owner = owner.as_str().into();
+        run(c.clone(), p.clone(), async_channel::unbounded().0).await;
+        assert!(known(&owner).albums.is_some());
+        p.album_sync = false;
+        run(c, p, async_channel::unbounded().0).await;
+        assert!(known(&owner).albums.is_none());
+        kept::forget(&owner);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

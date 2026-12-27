@@ -1076,5 +1076,9 @@
 "{uploaded} photos and videos backed up to Immich": "{uploaded} Fotos und Videos in Immich gesichert",
 "· Flipped": "· Gekippt",
 "· Mirrored ": "· Gespiegelt ",
-"＋ New album": "＋ Neues Album"
+"＋ New album": "＋ Neues Album",
+"This photo couldn't be loaded, so nothing can be changed here now.": "Dieses Foto konnte nicht geladen werden, daher lässt sich hier gerade nichts ändern.",
+"The edits of this photo couldn't be read, so nothing can be changed here now.": "Die Änderungen dieses Fotos konnten nicht gelesen werden, daher lässt sich hier gerade nichts ändern.",
+"As it was": "Wie bisher",
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Gesichert, aber nicht alles ist im passenden Album: {e}\nTippe auf „In Alben einsortieren“, um es noch einmal zu versuchen."
 }

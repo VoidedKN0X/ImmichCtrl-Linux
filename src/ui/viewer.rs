@@ -422,18 +422,9 @@ impl State {
     }
 
     fn edit(self: &Rc<Self>, a: Asset) {
-        let (w, h) = self
-            .detail
-            .borrow()
-            .as_ref()
-            .map(|d| {
-                let e = d.exif_info.clone().unwrap_or_default();
-                (e.exif_image_width.map(|x| x as f64).or(d.width).unwrap_or(0.0), e.exif_image_height.map(|x| x as f64).or(d.height).unwrap_or(0.0))
-            })
-            .unwrap_or_default();
         let id = a.id.clone();
         let again = self.again();
-        viewer_extra::editor(&self.win, self.client.clone(), a, w, h, move || {
+        viewer_extra::editor(&self.win, self.client.clone(), a, move || {
             thumbs::forget(std::slice::from_ref(&id));
             again();
             grid::refresh_all();

@@ -177,6 +177,7 @@ pub struct Exif {
     pub exposure_time: Option<String>,
     pub exif_image_width: Option<i64>,
     pub exif_image_height: Option<i64>,
+    pub orientation: Option<String>,
     pub file_size_in_byte: Option<i64>,
     pub date_time_original: Option<String>,
     pub latitude: Option<f64>,
@@ -461,9 +462,9 @@ pub struct Edit {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct Edits {
-    pub asset_id: String,
+    /// (An answer without them isn't "no edits".)
     pub edits: Vec<Edit>,
 }
 

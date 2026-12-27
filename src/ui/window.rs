@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -30,6 +30,8 @@ struct Inner {
     /// The number of the one the browser came back with.
     passkey_back: std::cell::Cell<u32>,
     undo: gtk::glib::WeakRef<adw::Toast>,
+    /// Goes up with every message that has "Undo", and when none may be used any more.
+    undo_run: Cell<u32>,
 }
 
 /// The lock page is gone.
@@ -127,7 +129,7 @@ impl Window {
                 crate::data::away::here();
             }
         });
-        let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None), passkey: RefCell::new(None), passkey_run: Default::default(), passkey_back: Default::default(), undo: Default::default() }));
+        let this = Self(Rc::new(Inner { app: app.clone(), win, nav, toasts, over, account: RefCell::new(None), oauth: RefCell::new(None), passkey: RefCell::new(None), passkey_run: Default::default(), passkey_back: Default::default(), undo: Default::default(), undo_run: Default::default() }));
         CURRENT.with(|c| c.replace(Some(this.clone())));
         crate::saved::on_failure(|| {
             let Some(w) = Window::current().filter(|w| w.widget().is_visible() && !crate::ui::cover::shown(w.widget()) && !crate::data::lock::needs_unlock()) else { return false };
@@ -172,35 +174,36 @@ impl Window {
             self.0.toasts.remove_css_class("above-bar");
         }
     }
+    /// A message on the open sheet, or on the page.
     pub fn toast(&self, t: &str) {
-        self.show_toast(t);
+        self.lift_toasts();
+        let t = t.to_string();
+        crate::ui::says::say(&self.0.win, &self.0.toasts, move || message(&t));
     }
     /// A message with "Undo", for eight seconds; only the newest one can be used.
     pub fn toast_undo(&self, t: &str, back: impl Fn() + 'static) {
         self.no_undo();
-        let toast = self.show_toast(t);
-        toast.set_timeout(8);
-        toast.set_button_label(Some(crate::i18n::t("Undo")));
-        toast.connect_button_clicked(move |_| back());
-        self.0.undo.set(Some(&toast));
+        self.lift_toasts();
+        let (t, back, run, weak) = (t.to_string(), Rc::new(back), self.0.undo_run.get(), Rc::downgrade(&self.0));
+        crate::ui::says::say(&self.0.win, &self.0.toasts, move || {
+            let toast = message(&t);
+            // (A message that went on from a closed sheet may be older than the newest one: then without "Undo".)
+            if let Some(w) = weak.upgrade().filter(|w| w.undo_run.get() == run) {
+                toast.set_timeout(8);
+                toast.set_button_label(Some(crate::i18n::t("Undo")));
+                let back = back.clone();
+                toast.connect_button_clicked(move |_| back());
+                w.undo.set(Some(&toast));
+            }
+            toast
+        });
     }
     pub fn no_undo(&self) {
+        self.0.undo_run.set(self.0.undo_run.get() + 1);
         if let Some(t) = self.0.undo.upgrade() {
             t.dismiss();
         }
         self.0.undo.set(None);
-    }
-    fn show_toast(&self, t: &str) -> adw::Toast {
-        self.lift_toasts();
-        // A long text wraps instead of being cut off at the edge of the message.
-        let toast = adw::Toast::new("");
-        // Fewer characters a line when the text is large, or the message is measured wider than the
-        // screen, too low for its lines, and the first and last line are cut off.
-        let chars = (30.0 * 98304.0 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) as f64) as i32;
-        let label = gtk::Label::builder().label(t).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(chars).justify(gtk::Justification::Center).build();
-        toast.set_custom_title(Some(&label));
-        self.0.toasts.add_toast(toast.clone());
-        toast
     }
     pub fn account(&self) -> Option<Account> {
         self.0.account.borrow().clone()
@@ -426,4 +429,15 @@ impl Window {
         };
         signin::finish_oauth(self, client, url, state, verifier, conn);
     }
+}
+
+/// A long text wraps instead of being cut off at the edge of the message.
+fn message(t: &str) -> adw::Toast {
+    let toast = adw::Toast::new("");
+    // Fewer characters a line when the text is large, or the message is measured wider than the
+    // screen, too low for its lines, and the first and last line are cut off.
+    let chars = (30.0 * 98304.0 / gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()).max(98304) as f64) as i32;
+    let label = gtk::Label::builder().label(t).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(chars).justify(gtk::Justification::Center).build();
+    toast.set_custom_title(Some(&label));
+    toast
 }

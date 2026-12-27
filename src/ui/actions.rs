@@ -494,7 +494,7 @@ fn refused(r: &[crate::api::models::BulkIdResult]) -> usize {
     r.iter().filter(|r| !r.success && r.error.as_deref() != Some("duplicate")).count()
 }
 
-fn not_added(n: usize) -> String {
+pub(crate) fn not_added(n: usize) -> String {
     f("{a0} couldn't be added to the album", &[("a0", &items(n))])
 }
 

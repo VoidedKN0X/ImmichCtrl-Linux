@@ -348,5 +348,9 @@
 "ImmichCtrl was locked meanwhile, so nothing was changed. Try again.": "ImmichCtrl werd intussen vergrendeld, dus er is niets gewijzigd. Probeer het opnieuw.",
 "Turn on fingerprint unlock": "Ontgrendelen met vingerafdruk aanzetten",
 "Confirm your fingerprint": "Bevestig je vingerafdruk",
-"Couldn't set up fingerprint unlock": "Ontgrendelen met vingerafdruk kon niet worden ingesteld"
+"Couldn't set up fingerprint unlock": "Ontgrendelen met vingerafdruk kon niet worden ingesteld",
+"This photo couldn't be loaded, so nothing can be changed here now.": "Deze foto kon niet geladen worden, dus hier kan nu niets gewijzigd worden.",
+"The edits of this photo couldn't be read, so nothing can be changed here now.": "De bewerkingen van deze foto konden niet gelezen worden, dus hier kan nu niets gewijzigd worden.",
+"As it was": "Zoals het was",
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Geback-upt, maar niet alles staat in zijn album: {e}\nTik op ‘Opnieuw indelen in albums’ om het opnieuw te proberen."
 }

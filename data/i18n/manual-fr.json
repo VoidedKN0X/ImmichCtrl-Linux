@@ -348,5 +348,9 @@
 "ImmichCtrl was locked meanwhile, so nothing was changed. Try again.": "ImmichCtrl a été verrouillé entre-temps, rien n'a donc été modifié. Réessayez.",
 "Turn on fingerprint unlock": "Activer le déverrouillage par empreinte",
 "Confirm your fingerprint": "Confirmez votre empreinte",
-"Couldn't set up fingerprint unlock": "Impossible de configurer le déverrouillage par empreinte"
+"Couldn't set up fingerprint unlock": "Impossible de configurer le déverrouillage par empreinte",
+"This photo couldn't be loaded, so nothing can be changed here now.": "Cette photo n'a pas pu être chargée : rien ne peut être changé ici pour le moment.",
+"The edits of this photo couldn't be read, so nothing can be changed here now.": "Les modifications de cette photo n'ont pas pu être lues : rien ne peut être changé ici pour le moment.",
+"As it was": "Comme avant",
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Sauvegardé, mais tout n'est pas dans son album : {e}\nTouchez « Réorganiser en albums » pour réessayer."
 }

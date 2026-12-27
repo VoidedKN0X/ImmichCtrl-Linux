@@ -22,6 +22,7 @@ fn dialog(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i32)
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(child));
     let d = adw::Dialog::builder().title(title).content_height(height).child(&tv).build();
+    crate::ui::says::says(&d);
     d.present(Some(win.widget()));
     d
 }
@@ -455,101 +456,186 @@ pub fn change_location(win: &Window, client: Client, ids: Vec<String>, done: imp
 
 // ---------- Editing: crop, rotate, mirror (saved on the server, undoable) ----------
 
-/// Width : height of the crops, in the list's order.
+/// Width : height of the crops as you see them, in the list's order.
 const RATIOS: [Option<f64>; 6] = [None, Some(1.0), Some(4.0 / 3.0), Some(3.0 / 4.0), Some(16.0 / 9.0), Some(9.0 / 16.0)];
+/// The same crop after a quarter turn (4:3 is 3:4 then).
+const TURNED: [u32; 6] = [0, 1, 3, 2, 5, 4];
 
-/// The biggest piece of `w` x `h` with this ratio.
-fn crop_size(w: f64, h: f64, ratio: f64) -> (f64, f64) {
-    if w / h > ratio { (h * ratio, h) } else { (w, w / ratio) }
+/// The edits of a photo as Immich applies them: crop, then mirror, then rotate.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Look {
+    /// x, y, width and height in the original's pixels.
+    crop: Option<[f64; 4]>,
+    flip_x: bool,
+    flip_y: bool,
+    turn: i32,
 }
 
-/// The photo cropped, mirrored and turned, in the server's order.
-fn edited_look(p: &gdk::Texture, ratio: Option<f64>, flip_x: bool, flip_y: bool, turn: i32) -> Option<gdk::Paintable> {
-    let (w, h) = (p.width() as f64, p.height() as f64);
-    let (cw, ch) = ratio.map_or((w, h), |r| crop_size(w, h, r));
-    let (ow, oh) = if turn % 180 == 0 { (cw, ch) } else { (ch, cw) };
-    let s = gtk::Snapshot::new();
-    s.translate(&gtk::graphene::Point::new(ow as f32 / 2.0, oh as f32 / 2.0));
-    s.rotate(turn as f32);
-    s.scale(if flip_x { -1.0 } else { 1.0 }, if flip_y { -1.0 } else { 1.0 });
-    s.push_clip(&gtk::graphene::Rect::new(-cw as f32 / 2.0, -ch as f32 / 2.0, cw as f32, ch as f32));
-    s.append_texture(p, &gtk::graphene::Rect::new(-w as f32 / 2.0, -h as f32 / 2.0, w as f32, h as f32));
-    s.pop();
-    s.to_paintable(Some(&gtk::graphene::Size::new(ow as f32, oh as f32)))
+impl Look {
+    /// What the photo already has; None when there is something in it that this editor doesn't know.
+    fn read(edits: &[Edit], (w, h): (f64, f64)) -> Option<Look> {
+        let mut l = Look::default();
+        for (i, e) in edits.iter().enumerate() {
+            let num = |k: &str| e.parameters.get(k).and_then(|v| v.as_f64());
+            match e.action.as_str() {
+                "crop" if i == 0 => {
+                    let c = [num("x")?, num("y")?, num("width")?, num("height")?];
+                    if c[0] < 0.0 || c[1] < 0.0 || c[2] < 1.0 || c[3] < 1.0 || c[0] + c[2] > w + 2.0 || c[1] + c[3] > h + 2.0 {
+                        return None;
+                    }
+                    l.crop = Some(c);
+                }
+                "mirror" => {
+                    let across = match e.parameters.get("axis")?.as_str()? {
+                        "horizontal" => true,
+                        "vertical" => false,
+                        _ => return None,
+                    };
+                    l.mirror(across);
+                }
+                "rotate" => {
+                    let a = num("angle")?;
+                    if a % 90.0 != 0.0 {
+                        return None;
+                    }
+                    l.turn = (l.turn + a as i32).rem_euclid(360);
+                }
+                _ => return None,
+            }
+        }
+        Some(l)
+    }
+
+    /// Mirrored as you see it: on a photo on its side that is the original's other axis.
+    fn mirror(&mut self, across: bool) {
+        if across == (self.turn % 180 == 0) { self.flip_x = !self.flip_x } else { self.flip_y = !self.flip_y }
+    }
+
+    /// The biggest piece in the middle with this ratio, as you see it (None: the whole photo).
+    fn centred(&self, ratio: Option<f64>, (w, h): (f64, f64)) -> Option<[f64; 4]> {
+        let r = ratio.map(|r| if self.turn % 180 == 0 { r } else { 1.0 / r })?;
+        let (cw, ch) = if w / h > r { (h * r, h) } else { (w, w / r) };
+        let c = [(w - cw) / 2.0, (h - ch) / 2.0, cw, ch].map(f64::round);
+        (c[2] < w * 0.998 || c[3] < h * 0.998).then_some(c)
+    }
+
+    fn edits(&self) -> Vec<Edit> {
+        let edit = |action: &str, parameters| Edit { action: action.into(), parameters };
+        let mut v = vec![];
+        if let Some([x, y, w, h]) = self.crop.map(|c| c.map(|n| n.round() as i64)) {
+            v.push(edit("crop", json!({"x": x, "y": y, "width": w, "height": h})));
+        }
+        if self.flip_x {
+            v.push(edit("mirror", json!({"axis": "horizontal"})));
+        }
+        if self.flip_y {
+            v.push(edit("mirror", json!({"axis": "vertical"})));
+        }
+        if self.turn != 0 {
+            v.push(edit("rotate", json!({"angle": self.turn})));
+        }
+        v
+    }
+
+    /// The original `p` of `w` x `h` with these edits.
+    fn show(&self, p: &gdk::Texture, (w, h): (f64, f64)) -> Option<gdk::Paintable> {
+        let (pw, ph) = (p.width() as f64, p.height() as f64);
+        let [x, y, cw, ch] = self.crop.map_or([0.0, 0.0, pw, ph], |[x, y, cw, ch]| [x * pw / w, y * ph / h, cw * pw / w, ch * ph / h]);
+        let (ow, oh) = if self.turn % 180 == 0 { (cw, ch) } else { (ch, cw) };
+        let s = gtk::Snapshot::new();
+        s.translate(&gtk::graphene::Point::new(ow as f32 / 2.0, oh as f32 / 2.0));
+        s.rotate(self.turn as f32);
+        s.scale(if self.flip_x { -1.0 } else { 1.0 }, if self.flip_y { -1.0 } else { 1.0 });
+        s.push_clip(&gtk::graphene::Rect::new(-cw as f32 / 2.0, -ch as f32 / 2.0, cw as f32, ch as f32));
+        s.append_texture(p, &gtk::graphene::Rect::new((-cw / 2.0 - x) as f32, (-ch / 2.0 - y) as f32, pw as f32, ph as f32));
+        s.pop();
+        s.to_paintable(Some(&gtk::graphene::Size::new(ow as f32, oh as f32)))
+    }
 }
 
-pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f64, done: impl Fn() + 'static) {
+/// The original's size, which crops go by: the camera's, turned like the photo is shown. (The photo's
+/// own size is that of the edited one, so it only counts while there are no edits.)
+fn original_size(a: &crate::api::models::AssetDto, edited: bool) -> Option<(f64, f64)> {
+    let e = a.exif_info.clone().unwrap_or_default();
+    let ok = |s: &(f64, f64)| s.0 > 0.0 && s.1 > 0.0;
+    let own = || a.width.zip(a.height).filter(|_| !edited);
+    match e.exif_image_width.zip(e.exif_image_height).map(|(w, h)| (w as f64, h as f64)).filter(ok) {
+        Some((w, h)) if e.orientation.and_then(|o| o.trim().parse::<i32>().ok()).is_some_and(|o| (5..=8).contains(&o)) => Some((h, w)),
+        Some(s) => Some(s),
+        None => own().filter(ok),
+    }
+}
+
+pub fn editor(win: &Window, client: Client, asset: Asset, done: impl Fn() + 'static) {
     let done = Rc::new(done);
-    let rotation = Rc::new(Cell::new(0i32));
-    let flip_x = Rc::new(Cell::new(false));
-    let flip_y = Rc::new(Cell::new(false));
-    let crop = Rc::new(Cell::new(0usize));
+    let look = Rc::new(Cell::new(Look::default()));
+    let size = Rc::new(Cell::new((0.0, 0.0)));
+    // A crop that isn't in the list (made elsewhere): it stays, and can be chosen again.
+    let own: Rc<Cell<Option<[f64; 4]>>> = Default::default();
     let photo: Rc<RefCell<Option<gdk::Texture>>> = Default::default();
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).vexpand(true).build();
-    {
-        let (p, photo) = (pic.downgrade(), photo.clone());
-        thumbs::load(&client, &asset.id, thumbs::Size::Preview, move |t| {
-            if let (Some(p), Some(t)) = (p.upgrade(), t) {
-                p.set_paintable(Some(&t));
-                photo.replace(Some(t));
-            }
-        });
-    }
-    let status = gtk::Label::builder().css_classes(["dim-label"]).build();
+    let status = gtk::Label::builder().label(t("Loading…")).wrap(true).justify(gtk::Justification::Center).css_classes(["dim-label"]).build();
+    let names = gtk::StringList::new(&[t("Original"), t("Square"), "4:3", "3:4", "16:9", "9:16"]);
+    let ratios = gtk::DropDown::builder().model(&names).build();
     let update = {
-        let (status, rotation, flip_x, flip_y, crop, pic, photo) = (status.clone(), rotation.clone(), flip_x.clone(), flip_y.clone(), crop.clone(), pic.clone(), photo.clone());
+        let (status, look, size, ratios, names, pic, photo) = (status.clone(), look.clone(), size.clone(), ratios.clone(), names.clone(), pic.clone(), photo.clone());
         move || {
-            status.set_label(&crate::i18n::f("Crop: {a0} · Rotation: {a1}° {a2}{a3}", &[("a0", &[t("Original"), t("Square"), "4:3", "3:4", "16:9", "9:16"][crop.get()] as &dyn std::fmt::Display), ("a1", &rotation.get() as &dyn std::fmt::Display), ("a2", &if flip_x.get() { crate::i18n::t("· Mirrored ") } else { "" } as &dyn std::fmt::Display), ("a3", &if flip_y.get() { crate::i18n::t("· Flipped") } else { "" } as &dyn std::fmt::Display)]));
+            let l = look.get();
+            let (across, over) = if l.turn % 180 == 0 { (l.flip_x, l.flip_y) } else { (l.flip_y, l.flip_x) };
+            status.set_label(&crate::i18n::f("Crop: {a0} · Rotation: {a1}° {a2}{a3}", &[("a0", &names.string(ratios.selected()).unwrap_or_default() as &dyn std::fmt::Display), ("a1", &l.turn as &dyn std::fmt::Display), ("a2", &if across { t("· Mirrored ") } else { "" } as &dyn std::fmt::Display), ("a3", &if over { t("· Flipped") } else { "" } as &dyn std::fmt::Display)]));
             // The photo as it will be.
-            if let Some(p) = photo.borrow().as_ref().and_then(|p| edited_look(p, RATIOS[crop.get()], flip_x.get(), flip_y.get(), rotation.get())) {
+            if let Some(p) = photo.borrow().as_ref().and_then(|p| l.show(p, size.get())) {
                 pic.set_paintable(Some(&p));
             }
         }
     };
-    update();
     let rotate = gtk::Button::builder().icon_name("object-rotate-right-symbolic").tooltip_text(crate::i18n::t("Rotate")).build();
     let mirror = gtk::Button::builder().icon_name("object-flip-horizontal-symbolic").tooltip_text(crate::i18n::t("Mirror")).build();
     let flip = gtk::Button::builder().icon_name("object-flip-vertical-symbolic").tooltip_text(crate::i18n::t("Flip")).build();
-    let ratios = gtk::DropDown::from_strings(&[crate::i18n::t("Original"), crate::i18n::t("Square"), "4:3", "3:4", "16:9", "9:16"]);
-    let tools = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    tools.set_halign(gtk::Align::Center);
+    let tools = adw::WrapBox::builder().child_spacing(8).line_spacing(8).align(0.5).margin_start(12).margin_end(12).sensitive(false).build();
     for b in [&rotate, &mirror, &flip] {
         tools.append(b);
     }
     tools.append(&ratios);
     {
-        let (r, u) = (rotation.clone(), update.clone());
+        let (look, u, ratios) = (look.clone(), update.clone(), ratios.clone());
         rotate.connect_clicked(move |_| {
-            r.set((r.get() + 90) % 360);
+            let mut l = look.get();
+            l.turn = (l.turn + 90) % 360;
+            look.set(l);
+            // (The same piece of the photo has another name now.)
+            match TURNED.get(ratios.selected() as usize) {
+                Some(n) if *n != ratios.selected() => ratios.set_selected(*n),
+                _ => u(),
+            }
+        });
+    }
+    for (b, across) in [(&mirror, true), (&flip, false)] {
+        let (look, u) = (look.clone(), update.clone());
+        b.connect_clicked(move |_| {
+            let mut l = look.get();
+            l.mirror(across);
+            look.set(l);
             u();
         });
     }
     {
-        let (f, u) = (flip_x.clone(), update.clone());
-        mirror.connect_clicked(move |_| {
-            f.set(!f.get());
-            u();
-        });
-    }
-    {
-        let (f, u) = (flip_y.clone(), update.clone());
-        flip.connect_clicked(move |_| {
-            f.set(!f.get());
-            u();
-        });
-    }
-    {
-        let (c, u) = (crop.clone(), update.clone());
+        let (look, size, own, u) = (look.clone(), size.clone(), own.clone(), update.clone());
         ratios.connect_selected_notify(move |d| {
-            c.set(d.selected() as usize);
+            let mut l = look.get();
+            l.crop = match RATIOS.get(d.selected() as usize) {
+                Some(r) => l.centred(*r, size.get()),
+                None => own.get(),
+            };
+            look.set(l);
             u();
         });
     }
-    let save = gtk::Button::builder().label(crate::i18n::t("Save")).css_classes(["suggested-action", "pill"]).build();
+    let save = gtk::Button::builder().label(crate::i18n::t("Save")).css_classes(["suggested-action", "pill"]).sensitive(false).build();
     let undo = gtk::Button::builder().label(crate::i18n::t("Undo all edits")).css_classes(["pill"]).build();
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    buttons.set_halign(gtk::Align::Center);
-    buttons.set_margin_bottom(12);
+    // (With large text each on its own line, or the sheet is wider than the screen.)
+    crate::ui::fit::button(&undo);
+    let buttons = adw::WrapBox::builder().child_spacing(12).line_spacing(8).align(0.5).margin_start(12).margin_end(12).margin_bottom(12).build();
     buttons.append(&undo);
     buttons.append(&save);
     let col = gtk::Box::new(gtk::Orientation::Vertical, 10);
@@ -569,27 +655,65 @@ pub fn editor(win: &Window, client: Client, asset: Asset, width: f64, height: f6
             });
         });
     }
+    // It starts from the edits the photo already has, as on Android: saving replaces them all.
+    {
+        let (w, c, id) = (win.clone(), client.clone(), asset.id.clone());
+        let (look, size, own, save, tools) = (look.clone(), size.clone(), own.clone(), save.clone(), tools.clone());
+        rt::spawn_local(async move {
+            let got = rt::run(async move {
+                let (a, e) = futures_util::try_join!(c.asset(&id), c.edits(&id))?;
+                // The photo without its edits.
+                let p = c.bytes(&format!("/assets/{id}/thumbnail"), &[("size", "preview"), ("edited", "false")]).await;
+                anyhow::Ok((a, e.edits, p))
+            })
+            .await;
+            let (a, edits, bytes) = match got {
+                Ok(g) => g,
+                Err(e) => {
+                    w.toast(&util::humanize(&e));
+                    return status.set_label(t("The edits of this photo couldn't be read, so nothing can be changed here now."));
+                }
+            };
+            let s = original_size(&a, !edits.is_empty());
+            let Some(l) = Look::read(&edits, s.unwrap_or_default()) else {
+                return status.set_label(t("The edits of this photo couldn't be read, so nothing can be changed here now."));
+            };
+            let p = match bytes {
+                Ok(b) => util::picture(b).await,
+                Err(e) => {
+                    w.toast(&util::humanize(&e));
+                    None
+                }
+            };
+            if p.is_none() {
+                return status.set_label(t("This photo couldn't be loaded, so nothing can be changed here now."));
+            }
+            photo.replace(p);
+            size.set(s.unwrap_or_default());
+            look.set(l);
+            // (Without the original's size nothing can be cropped.)
+            ratios.set_sensitive(s.is_some());
+            if let Some(c) = l.crop {
+                let near = |r: &Option<f64>| l.centred(*r, size.get()).is_some_and(|n| n.iter().zip(c).all(|(a, b)| (a - b).abs() <= 2.0));
+                let i = RATIOS.iter().position(near).unwrap_or_else(|| {
+                    names.append(t("As it was"));
+                    own.set(Some(c));
+                    RATIOS.len()
+                });
+                ratios.set_selected(i as u32);
+                look.set(l);
+            }
+            update();
+            tools.set_sensitive(true);
+            save.set_sensitive(true);
+        });
+    }
     let (w, c, id) = (win.clone(), client, asset.id.clone());
     save.connect_clicked(move |_| {
-        // Crop (centred, in the original's pixels), then mirror, then rotate: Immich's order.
-        let mut edits = vec![];
-        let ratio = RATIOS[crop.get()];
-        if let (Some(r), true) = (ratio, width > 0.0 && height > 0.0) {
-            let (cw, ch) = crop_size(width, height, r);
-            edits.push(Edit { action: "crop".into(), parameters: json!({"x": ((width - cw) / 2.0).round() as i64, "y": ((height - ch) / 2.0).round() as i64, "width": cw.round() as i64, "height": ch.round() as i64}) });
-        }
-        if flip_x.get() {
-            edits.push(Edit { action: "mirror".into(), parameters: json!({"axis": "horizontal"}) });
-        }
-        if flip_y.get() {
-            edits.push(Edit { action: "mirror".into(), parameters: json!({"axis": "vertical"}) });
-        }
-        if rotation.get() != 0 {
-            edits.push(Edit { action: "rotate".into(), parameters: json!({"angle": rotation.get()}) });
-        }
-        let (c, id, d, done, w2) = (c.clone(), id.clone(), d.clone(), done.clone(), w.clone());
-        run(&w, async move { c.set_edits(&id, &edits).await }, move |_| {
-            w2.toast(crate::i18n::t("Saved. The original is kept; undo any time."));
+        let edits = look.get().edits();
+        let (c, id, d, done, w2, none) = (c.clone(), id.clone(), d.clone(), done.clone(), w.clone(), edits.is_empty());
+        run(&w, async move { if none { c.revert_edits(&id).await } else { c.set_edits(&id, &edits).await } }, move |_| {
+            w2.toast(if none { t("Back to the original") } else { t("Saved. The original is kept; undo any time.") });
             d.close();
             done();
         });
@@ -606,6 +730,8 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
     end.set_draw_value(true);
     let save_server = gtk::Button::builder().label(crate::i18n::t("Save as new video in Immich")).css_classes(["suggested-action", "pill"]).build();
     let save_phone = gtk::Button::builder().label(crate::i18n::t("Save on this phone")).css_classes(["pill"]).build();
+    crate::ui::fit::button(&save_server);
+    crate::ui::fit::button(&save_phone);
     let col = gtk::Box::new(gtk::Orientation::Vertical, 10);
     col.set_margin_start(12);
     col.set_margin_end(12);
@@ -1007,6 +1133,52 @@ fn remux_trim(src: &std::path::Path, out: &std::path::Path, start: f64, end: f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_editor_starts_from_the_edits_a_photo_has() {
+        let e = |v: serde_json::Value| -> Vec<Edit> { serde_json::from_value(v).unwrap() };
+        let size = (4000.0, 3000.0);
+        // Nothing there, and what the editor makes comes back the same.
+        assert_eq!(Look::read(&[], size), Some(Look::default()));
+        assert!(Look::default().edits().is_empty());
+        let crop = json!({"action": "crop", "parameters": {"x": 100, "y": 50, "width": 1200, "height": 777}});
+        let all = e(json!([crop, {"action": "mirror", "parameters": {"axis": "horizontal"}}, {"action": "rotate", "parameters": {"angle": 90}}]));
+        let mut l = Look::read(&all, size).unwrap();
+        assert_eq!(l, Look { crop: Some([100.0, 50.0, 1200.0, 777.0]), flip_x: true, flip_y: false, turn: 90 });
+        assert_eq!(serde_json::to_value(l.edits()).unwrap(), serde_json::to_value(&all).unwrap());
+        // A second edit keeps the first ones.
+        l.turn = 180;
+        assert_eq!(l.edits()[0].parameters, crop["parameters"]);
+        // Mirrored on its side: the original's other axis, also when it stands after the turn.
+        let side = Look::read(&e(json!([{"action": "rotate", "parameters": {"angle": 90}}, {"action": "mirror", "parameters": {"axis": "horizontal"}}])), size).unwrap();
+        assert_eq!((side.flip_x, side.flip_y), (false, true));
+        // 4:3 on a photo on its side.
+        assert_eq!(side.centred(Some(4.0 / 3.0), size), Some([875.0, 0.0, 2250.0, 3000.0]));
+        assert_eq!(Look::default().centred(Some(4.0 / 3.0), size), None);
+        // What it doesn't know isn't taken for "no edits".
+        for v in [
+            json!([{"action": "filter", "parameters": {}}]),
+            json!([{"action": "rotate", "parameters": {"angle": 45}}]),
+            json!([{"action": "rotate", "parameters": {}}]),
+            json!([{"action": "mirror", "parameters": {"axis": "both"}}]),
+            json!([{"action": "crop", "parameters": {"x": 1, "y": 1, "width": 10}}]),
+            json!([{"action": "crop", "parameters": {"x": 3000, "y": 0, "width": 1200, "height": 10}}]),
+            json!([{"action": "mirror", "parameters": {"axis": "vertical"}}, crop]),
+        ] {
+            assert_eq!(Look::read(&e(v.clone()), size), None, "{v}");
+        }
+        assert_eq!(Look::read(&e(json!([crop])), (0.0, 0.0)), None);
+        assert!(serde_json::from_value::<crate::api::models::Edits>(json!({"assetId": "a"})).is_err());
+    }
+
+    #[test]
+    fn a_crop_goes_by_the_original() {
+        let a = |v: serde_json::Value, edited| original_size(&serde_json::from_value(v).unwrap(), edited);
+        let exif = json!({"id": "a", "width": 10, "height": 20, "exifInfo": {"exifImageWidth": 4000, "exifImageHeight": 3000, "orientation": "6"}});
+        assert_eq!(a(exif, true), Some((3000.0, 4000.0)));
+        let own = json!({"id": "a", "width": 10, "height": 20});
+        assert_eq!((a(own.clone(), false), a(own, true)), (Some((10.0, 20.0)), None));
+    }
 
     #[test]
     fn a_link_keeps_its_date_unless_another_is_chosen() {

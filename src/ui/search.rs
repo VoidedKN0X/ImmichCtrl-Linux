@@ -259,8 +259,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
     }
     page.add(&when);
     let bg = adw::PreferencesGroup::new();
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    row.set_halign(gtk::Align::Center);
+    let row = adw::WrapBox::builder().child_spacing(12).line_spacing(8).align(0.5).build();
     let clear = gtk::Button::builder().label(crate::i18n::t("Clear")).css_classes(["pill"]).build();
     let apply = gtk::Button::builder().label(crate::i18n::t("Apply")).css_classes(["suggested-action", "pill"]).build();
     row.append(&clear);
@@ -271,6 +270,7 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(&page));
     let d = adw::Dialog::builder().title(crate::i18n::t("Filters")).content_height(640).child(&tv).build();
+    crate::ui::says::says(&d);
     d.present(Some(win.widget()));
     {
         let (w, c, f, pr_outer) = (win.clone(), client.clone(), f.clone(), people_row.clone());

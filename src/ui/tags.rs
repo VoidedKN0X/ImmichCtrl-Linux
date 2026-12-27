@@ -90,6 +90,8 @@ pub fn edit(win: &Window, client: &Client, assets: &[Asset], done: impl Fn() + '
     let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let add = gtk::ToggleButton::builder().label(t("Add tags")).active(true).hexpand(true).build();
     let take = gtk::ToggleButton::builder().label(t("Remove tags")).group(&add).hexpand(true).build();
+    crate::ui::fit::button(add.upcast_ref());
+    crate::ui::fit::button(take.upcast_ref());
     let which = gtk::Box::builder().css_classes(["linked"]).margin_start(12).margin_end(12).margin_bottom(12).build();
     which.append(&add);
     which.append(&take);
@@ -160,6 +162,7 @@ impl Sheet {
         self.note.set_visible(false);
         let removing = self.removing.get();
         self.go.set_label(t(if removing { "Remove tags" } else { "Add tags" }));
+        crate::ui::fit::button(&self.go);
         self.go.set_sensitive(!self.ticked.borrow().is_empty());
         let say = |text: &str| {
             self.note.set_label(text);

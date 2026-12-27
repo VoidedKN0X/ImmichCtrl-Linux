@@ -54,6 +54,7 @@ pub fn open(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i3
             });
         }
     }
+    crate::ui::says::says(&d);
     // The sheet itself has the focus, not its first text field: that would bring up the keyboard over it.
     tv.set_focusable(true);
     d.set_focus(Some(&tv));

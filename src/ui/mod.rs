@@ -21,6 +21,7 @@ pub mod month;
 pub mod photos;
 #[allow(dead_code)] // shared, identical in every Ctrl app
 pub mod pull;
+pub mod says;
 pub mod search;
 pub mod settings;
 pub mod sheet;

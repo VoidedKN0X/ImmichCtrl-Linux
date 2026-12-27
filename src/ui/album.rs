@@ -466,6 +466,7 @@ impl Page {
         tv.set_content(Some(&scroll));
         tv.add_bottom_bar(&bar);
         let d = adw::Dialog::builder().title(t("Activity")).content_height(560).child(&tv).build();
+        crate::ui::says::says(&d);
         let my_like: Rc<RefCell<Option<String>>> = Default::default();
         let load: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Default::default();
         let fill: Rc<dyn Fn()> = Rc::new({
