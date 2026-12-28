@@ -408,7 +408,7 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
             run(&win, async move { Ok((c.person(&id).await?, c.person_photos(&id).await.ok())) }, move |(p, photos)| {
                 let blank = p.name.trim().is_empty();
                 title.set_title(if blank { t("Unnamed person") } else { &p.name });
-                big.set_label(if blank { t("Add a name") } else { &p.name });
+                big.set_label(if !blank { &p.name } else if read_only { t("Unnamed person") } else { t("Add a name") });
                 av.set_text(Some(&p.name));
                 let today = glib::DateTime::now_local().map(|d| (d.year(), d.month(), d.day_of_month())).unwrap_or((2000, 1, 1));
                 let bits: Vec<String> = [

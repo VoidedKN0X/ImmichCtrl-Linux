@@ -94,18 +94,50 @@ fn top_bar(ends: &gtk::Box) -> adw::HeaderBar {
 /// The 44 square profile button (CtrlAvatarButton): your picture or initials, a thin edge and a small
 /// accent square in the corner while signed in.
 fn profile_button(win: &Window) -> gtk::Widget {
+    let name = crate::i18n::t(if crate::data::prefs::load().read_only { "Leave read-only mode?" } else { "You" });
     let me = adw::Avatar::new(32, win.account().map(|a| a.name).as_deref(), true);
-    let b = gtk::Button::builder().child(&me).css_classes(["profile-button"]).tooltip_text(crate::i18n::t("You")).valign(gtk::Align::Center).build();
+    let b = gtk::Button::builder().child(&me).css_classes(["profile-button"]).tooltip_text(name).valign(gtk::Align::Center).build();
     // (Read as the initials inside it otherwise.)
-    b.update_property(&[gtk::accessible::Property::Label(crate::i18n::t("You"))]);
+    b.update_property(&[gtk::accessible::Property::Label(name)]);
     let w = win.clone();
-    b.connect_clicked(move |_| w.push(&you::page(&w)));
+    b.connect_clicked(move |_| {
+        // Everything that changes the account or the settings is behind this button (as on Android).
+        if crate::data::prefs::load().read_only {
+            leave_read_only(&w);
+        } else {
+            w.push(&you::page(&w));
+        }
+    });
     let o = gtk::Overlay::new();
     o.set_child(Some(&b));
     let badge = gtk::Box::builder().css_classes(["profile-badge"]).halign(gtk::Align::End).valign(gtk::Align::End).can_target(false).build();
     o.add_overlay(&badge);
     o.set_valign(gtk::Align::Center);
     o.upcast()
+}
+
+/// Read-only mode ends after a question, and with the app lock on after the PIN.
+fn leave_read_only(win: &Window) {
+    let (title, body) = (crate::i18n::t("Leave read-only mode?"), crate::i18n::t("Everything can be changed and deleted again."));
+    let w = win.clone();
+    let end = move || {
+        let mut p = crate::data::prefs::load();
+        p.read_only = false;
+        crate::data::prefs::save(&p);
+        // (Not saved is said by saved.rs; then the mode stays.)
+        if !crate::data::prefs::load().read_only {
+            w.home_again();
+        }
+    };
+    if crate::data::lock::enabled() {
+        crate::ui::lock::ask_current(win, title, body, move |proof| {
+            if proof.is_some() {
+                end();
+            }
+        });
+    } else {
+        crate::ui::sheet::confirm(win, title, body, crate::i18n::t("Turn off"), false, end);
+    }
 }
 
 /// The Photos tab's backup button: cloud off, on, uploading, or something isn't backed up; opens Backup.

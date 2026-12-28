@@ -66,14 +66,14 @@ fn data_key() -> Option<[u8; 32]> {
         use crate::data::guard::{keyring, Secret};
         let id = crate::app_id();
         // (No answer is never "there is none": a new key in its place would shut every album.)
-        if let Some(k) = keyring(id, "data-key", Secret::Get).await? {
+        if let Some(k) = keyring(id, "data-key", Secret::GetKey).await? {
             return <[u8; 32]>::try_from(k).map_err(|_| ());
         }
         let mut k = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut k);
         keyring(id, "data-key", Secret::PutNew { label, value: k.to_vec() }).await?;
         // Only one that reads back is used.
-        match keyring(id, "data-key", Secret::Get).await? {
+        match keyring(id, "data-key", Secret::GetKey).await? {
             Some(b) if b == k => Ok(k),
             _ => Err(()),
         }

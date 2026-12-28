@@ -279,7 +279,9 @@ impl Page {
             move || run(&p)
         };
         let mut v = vec![];
-        if crate::data::offline::list(&self.client.owner).iter().any(|o| o.id == self.id) {
+        if ro {
+            // (Nothing changes, on the phone neither.)
+        } else if crate::data::offline::list(&self.client.owner).iter().any(|o| o.id == self.id) {
             v.push(item("folder-download-symbolic", t("Remove offline copy"), act(|p| {
                 crate::data::offline::remove(&p.client.owner, &p.id);
                 p.win.toast(t("Removed from this phone"));
@@ -460,11 +462,15 @@ impl Page {
         let scroll = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
         let header = adw::HeaderBar::new();
         let like = gtk::Button::builder().icon_name("heart-outline-symbolic").tooltip_text(t("Like")).css_classes(["flat", "circular"]).sensitive(false).build();
-        header.pack_start(&like);
+        let ro = crate::data::prefs::load().read_only;
         let tv = adw::ToolbarView::new();
         tv.add_top_bar(&header);
         tv.set_content(Some(&scroll));
-        tv.add_bottom_bar(&bar);
+        // Read-only mode: to be read, nothing else.
+        if !ro {
+            header.pack_start(&like);
+            tv.add_bottom_bar(&bar);
+        }
         let d = adw::Dialog::builder().title(t("Activity")).content_height(560).child(&tv).build();
         crate::ui::says::says(&d);
         let my_like: Rc<RefCell<Option<String>>> = Default::default();
@@ -490,7 +496,7 @@ impl Page {
                         let text = if !liked { a.comment.clone().unwrap_or_default() } else if a.asset_id.is_none() { t("Liked the album").into() } else { t("Liked a photo").into() };
                         let r = adw::ActionRow::builder().title(glib::markup_escape_text(&text)).title_lines(0).subtitle(glib::markup_escape_text(&format!("{}  ·  {}", a.user.name, day(Some(&a.created_at))))).build();
                         r.add_prefix(&adw::Avatar::new(32, Some(&a.user.name), true));
-                        if a.user.id == me {
+                        if a.user.id == me && !ro {
                             // Your own: hold it to delete it (or the bin, which says so).
                             let ask = {
                                 let (win, client, load, id) = (win.clone(), client.clone(), load.clone(), a.id.clone());

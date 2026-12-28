@@ -21,7 +21,7 @@ fn is_video(p: &std::path::Path) -> bool {
 pub fn folder_page(win: &Window, client: Client, files: Vec<PathBuf>) {
     let grid = photo_grid(win, files, Some(crate::backup::backed_up_paths(&client.owner)));
     let header = crate::ui::util::back_bar();
-    let upload = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text(crate::i18n::t("Back up what isn't yet")).build();
+    let upload = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text(crate::i18n::t("Back up what isn't yet")).visible(!crate::data::prefs::load().read_only).build();
     header.pack_end(&upload);
     {
         let w = win.clone();

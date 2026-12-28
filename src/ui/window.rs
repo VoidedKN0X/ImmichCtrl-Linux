@@ -344,6 +344,13 @@ impl Window {
         self.tell_unreadable(self.client().map(|c| c.owner).as_deref());
     }
 
+    /// The main page built again, with or without its tabs (read-only mode went on or off).
+    pub fn home_again(&self) {
+        if self.client().is_some() {
+            self.0.nav.replace(&[home::page(self)]);
+        }
+    }
+
     /// Says once what of the app's own files couldn't be read. (Behind the lock it waits like any dialog.)
     fn tell_unreadable(&self, owner: Option<&str>) {
         let mut what = vec![];

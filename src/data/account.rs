@@ -244,7 +244,7 @@ mod tests {
             return Err(());
         }
         match what {
-            Secret::Get => return Ok(r.0.get(kind).cloned()),
+            Secret::Get | Secret::GetKey => return Ok(r.0.get(kind).cloned()),
             Secret::Put { value, .. } => drop(r.0.insert(kind.into(), value)),
             Secret::PutNew { value, .. } => drop(r.0.entry(kind.into()).or_insert(value)),
             Secret::Delete => drop(r.0.remove(kind)),

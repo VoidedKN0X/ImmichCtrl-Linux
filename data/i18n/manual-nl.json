@@ -109,6 +109,7 @@
 "ImmichCtrl offline albums": "ImmichCtrl offline albums",
 "In Downloads": "In Downloads",
 "In your timeline": "In je tijdlijn",
+"It isn't clear whether the new PIN was saved. Enter it again. Until that works, either PIN may open the app.": "Het is niet duidelijk of de nieuwe pincode bewaard is. Voer ze opnieuw in. Tot dat lukt, kan elk van beide pincodes de app openen.",
 "Keep at least one": "Houd er minstens één",
 "Keep backing up with the window closed, and start at login": "Blijf back-uppen met het venster dicht, en start bij het aanmelden",
 "Keep offline": "Offline bewaren",
@@ -352,5 +353,8 @@
 "This photo couldn't be loaded, so nothing can be changed here now.": "Deze foto kon niet geladen worden, dus hier kan nu niets gewijzigd worden.",
 "The edits of this photo couldn't be read, so nothing can be changed here now.": "De bewerkingen van deze foto konden niet gelezen worden, dus hier kan nu niets gewijzigd worden.",
 "As it was": "Zoals het was",
-"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Geback-upt, maar niet alles staat in zijn album: {e}\nTik op ‘Opnieuw indelen in albums’ om het opnieuw te proberen."
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Geback-upt, maar niet alles staat in zijn album: {e}\nTik op ‘Opnieuw indelen in albums’ om het opnieuw te proberen.",
+"Leave read-only mode?": "Alleen-lezenmodus verlaten?",
+"Everything can be changed and deleted again.": "Alles kan weer worden gewijzigd en verwijderd.",
+"Turn off": "Uitzetten"
 }

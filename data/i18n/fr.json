@@ -343,6 +343,7 @@
 "Invite someone": "Inviter quelqu'un",
 "It isn't backed up, so it's gone for good once the phone empties its trash.": "Elle n'est pas sauvegardée : elle sera donc perdue définitivement quand le téléphone videra sa corbeille.",
 "It isn't clear whether the app lock is on, because its file couldn't be read. This phone's keyring knows, and ImmichCtrl goes on by itself as soon as it answers.": "Impossible de savoir si le verrouillage de l'appli est activé, car son fichier n'a pas pu être lu. Le trousseau de ce téléphone le sait, et ImmichCtrl continue tout seul dès qu'il répond.",
+"It isn't clear whether the new PIN was saved. Enter it again. Until that works, either PIN may open the app.": "Il n’est pas certain que le nouveau code PIN soit enregistré. Saisissez-le à nouveau. En attendant, l’un ou l’autre code peut ouvrir l’app.",
 "It'll be removed from the server for good. This can't be undone.": "Elle sera supprimée définitivement du serveur. Cette action est irréversible.",
 "Items here are deleted for good after {a0} days.": "Les éléments ici sont supprimés définitivement après {a0} jours.",
 "Join": "Rejoindre",
@@ -1080,5 +1081,8 @@
 "This photo couldn't be loaded, so nothing can be changed here now.": "Cette photo n'a pas pu être chargée : rien ne peut être changé ici pour le moment.",
 "The edits of this photo couldn't be read, so nothing can be changed here now.": "Les modifications de cette photo n'ont pas pu être lues : rien ne peut être changé ici pour le moment.",
 "As it was": "Comme avant",
-"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Sauvegardé, mais tout n'est pas dans son album : {e}\nTouchez « Réorganiser en albums » pour réessayer."
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Sauvegardé, mais tout n'est pas dans son album : {e}\nTouchez « Réorganiser en albums » pour réessayer.",
+"Leave read-only mode?": "Quitter le mode lecture seule ?",
+"Everything can be changed and deleted again.": "Tout peut de nouveau être modifié et supprimé.",
+"Turn off": "Désactiver"
 }

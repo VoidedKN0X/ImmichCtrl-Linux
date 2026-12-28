@@ -109,6 +109,7 @@
 "ImmichCtrl offline albums": "ImmichCtrl-Offline-Alben",
 "In Downloads": "In Downloads",
 "In your timeline": "In deiner Zeitleiste",
+"It isn't clear whether the new PIN was saved. Enter it again. Until that works, either PIN may open the app.": "Es ist nicht klar, ob die neue PIN gespeichert wurde. Gib sie noch einmal ein. Bis das klappt, kann jede der beiden PINs die App öffnen.",
 "Keep at least one": "Behalte mindestens eins",
 "Keep backing up with the window closed, and start at login": "Bei geschlossenem Fenster weiter sichern und bei der Anmeldung starten",
 "Keep offline": "Offline behalten",
@@ -352,5 +353,8 @@
 "This photo couldn't be loaded, so nothing can be changed here now.": "Dieses Foto konnte nicht geladen werden, daher lässt sich hier gerade nichts ändern.",
 "The edits of this photo couldn't be read, so nothing can be changed here now.": "Die Änderungen dieses Fotos konnten nicht gelesen werden, daher lässt sich hier gerade nichts ändern.",
 "As it was": "Wie bisher",
-"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Gesichert, aber nicht alles ist im passenden Album: {e}\nTippe auf „In Alben einsortieren“, um es noch einmal zu versuchen."
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Gesichert, aber nicht alles ist im passenden Album: {e}\nTippe auf „In Alben einsortieren“, um es noch einmal zu versuchen.",
+"Leave read-only mode?": "Nur-Lesen-Modus verlassen?",
+"Everything can be changed and deleted again.": "Alles kann wieder geändert und gelöscht werden.",
+"Turn off": "Ausschalten"
 }

@@ -343,6 +343,7 @@
 "Invite someone": "Iemand uitnodigen",
 "It isn't backed up, so it's gone for good once the phone empties its trash.": "Het is niet geback-upt, dus het is definitief weg zodra de telefoon zijn prullenbak leegmaakt.",
 "It isn't clear whether the app lock is on, because its file couldn't be read. This phone's keyring knows, and ImmichCtrl goes on by itself as soon as it answers.": "Het is niet duidelijk of de app-vergrendeling aanstaat, omdat het bestand ervan niet gelezen kon worden. De sleutelbos van deze telefoon weet het, en ImmichCtrl gaat vanzelf verder zodra die antwoordt.",
+"It isn't clear whether the new PIN was saved. Enter it again. Until that works, either PIN may open the app.": "Het is niet duidelijk of de nieuwe pincode bewaard is. Voer ze opnieuw in. Tot dat lukt, kan elk van beide pincodes de app openen.",
 "It'll be removed from the server for good. This can't be undone.": "Het wordt definitief van de server verwijderd. Dit kan niet ongedaan worden gemaakt.",
 "Items here are deleted for good after {a0} days.": "Items hier worden na {a0} dagen definitief verwijderd.",
 "Join": "Meedoen",
@@ -1080,5 +1081,8 @@
 "This photo couldn't be loaded, so nothing can be changed here now.": "Deze foto kon niet geladen worden, dus hier kan nu niets gewijzigd worden.",
 "The edits of this photo couldn't be read, so nothing can be changed here now.": "De bewerkingen van deze foto konden niet gelezen worden, dus hier kan nu niets gewijzigd worden.",
 "As it was": "Zoals het was",
-"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Geback-upt, maar niet alles staat in zijn album: {e}\nTik op ‘Opnieuw indelen in albums’ om het opnieuw te proberen."
+"Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Geback-upt, maar niet alles staat in zijn album: {e}\nTik op ‘Opnieuw indelen in albums’ om het opnieuw te proberen.",
+"Leave read-only mode?": "Alleen-lezenmodus verlaten?",
+"Everything can be changed and deleted again.": "Alles kan weer worden gewijzigd en verwijderd.",
+"Turn off": "Uitzetten"
 }

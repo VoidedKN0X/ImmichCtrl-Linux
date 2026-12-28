@@ -160,6 +160,8 @@ pub fn choose_pin(win: &Window, proof: Option<lock::Proof>, done: impl Fn(bool) 
                     let ok = gtk::gio::spawn_blocking(move || lock::set_pin(&pin, proof)).await.unwrap_or(lock::Change::Failed);
                     w3.toast(match ok {
                         lock::Change::Done => crate::i18n::t("App PIN set"),
+                        lock::Change::Unclear => crate::i18n::t("It isn't clear whether the new PIN was saved. Enter it again. Until that works, either PIN may open the app."),
+                        lock::Change::Failed if crate::data::guard::full() => crate::i18n::t("This couldn't be saved. Is this phone's storage full?"),
                         lock::Change::Failed => crate::i18n::t("Couldn't save the PIN. Is the keyring unlocked?"),
                         lock::Change::NotAllowed => crate::i18n::t("ImmichCtrl was locked meanwhile, so nothing was changed. Try again."),
                     });

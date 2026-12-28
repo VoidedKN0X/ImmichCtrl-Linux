@@ -22,7 +22,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
-use crate::data::guard;
+use crate::data::guard::{self, Saved};
 use crate::data::intact::Start;
 use crate::data::lockstate::{Counter, LockFile, Record};
 
@@ -175,12 +175,13 @@ pub fn reconcile() {
     crate::data::prefs::repair();
 }
 
-fn store(pin: &str) -> bool {
-    let Ok(Some(pepper)) = guard::pepper(crate::app_id(), true) else { return false };
+fn store(pin: &str) -> Saved {
+    let Ok(Some(pepper)) = guard::pepper(crate::app_id(), true) else { return Saved::No };
     let mut salt = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt);
     let value = format!("v2:{}:{}", hex::encode(salt), hash(&salt, pin, &pepper));
-    block(guard::keyring(crate::app_id(), PIN, guard::Secret::Put { label: crate::i18n::t("ImmichCtrl app PIN").into(), value: value.into_bytes() })).is_ok()
+    guard::ask_again();
+    block(guard::keyring_save(crate::app_id(), PIN, None, crate::i18n::t("ImmichCtrl app PIN"), value.into_bytes(), std::time::Duration::from_secs(15)))
 }
 
 /// How often the app was locked: what was proved before doesn't count after it.
@@ -214,6 +215,8 @@ pub enum Change {
     Done,
     /// The keyring didn't answer, or it couldn't be saved. The lock is as it was.
     Failed,
+    /// The keyring didn't say what came of the new PIN: the old one or the new one may hold.
+    Unclear,
     /// There is a lock, and its PIN wasn't entered since the app was last locked.
     NotAllowed,
 }
@@ -235,8 +238,10 @@ pub fn set_pin(pin: &str, proof: Option<Proof>) -> Change {
     if !enabled() && crate::data::prefs::load().app_lock_fingerprint {
         fingerprint(false);
     }
-    if !store(pin) {
-        return Change::Failed;
+    match store(pin) {
+        Saved::Yes => {}
+        Saved::Unclear if enabled() => return Change::Unclear,
+        _ => return Change::Failed,
     }
     // (The new PIN is in the keyring already: when the lock was on, it holds, saved here or not.)
     let on = FILE.by_pin(|_| {}) || enabled();
