@@ -526,3 +526,21 @@ fn small(path: &std::path::Path) -> Option<gtk::gdk::Texture> {
         texture(gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(&from, 256, 256, true, gtk::gio::Cancellable::NONE).ok()?)
     })
 }
+
+/// A text view knows how tall its text is only once it has its width, and what it stands in doesn't ask again: after the
+/// screen was turned, the last lines of a text were gone or had a gap below them. So it asks when its width changes.
+pub fn follows_width(view: &gtk::TextView) {
+    use gtk::prelude::*;
+    let Some(a) = view.hadjustment() else { return };
+    let (width, view) = (std::cell::Cell::new(0.0), view.downgrade());
+    a.connect_page_size_notify(move |a| {
+        let before = width.replace(a.page_size());
+        if let (Some(v), true) = (view.upgrade(), before > 0.0 && before != a.page_size()) {
+            // (After this layout.)
+            v.add_tick_callback(|v, _| {
+                v.queue_resize();
+                gtk::glib::ControlFlow::Break
+            });
+        }
+    });
+}
