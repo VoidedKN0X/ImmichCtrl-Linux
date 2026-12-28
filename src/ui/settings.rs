@@ -48,6 +48,7 @@ fn fingerprint_row(win: &Window, subtitle: &str) -> adw::SwitchRow {
 fn confirm_finger(w: &Window, r: &adw::SwitchRow, proof: crate::data::lock::Proof, at: u32, page: Option<adw::NavigationPage>) {
     use crate::data::{fprint, lock};
     let d = adw::AlertDialog::new(Some(crate::i18n::t("Turn on fingerprint unlock")), Some(crate::i18n::t("Confirm your fingerprint")));
+    d.connect_map(|d| crate::ui::sheet::whole_buttons(d.upcast_ref()));
     d.add_responses(&[("cancel", crate::i18n::t("Cancel"))]);
     let asked = std::rc::Rc::new(std::cell::Cell::new(true));
     let (a, r2) = (asked.clone(), r.clone());
