@@ -24,6 +24,7 @@ fn run<T: Send + 'static>(win: &Window, fut: impl std::future::Future<Output = a
 
 fn confirm(win: &Window, title: &str, body: &str, yes: &str, then: impl Fn() + 'static) {
     let d = adw::AlertDialog::new(Some(title), Some(body));
+    d.connect_map(|d| crate::ui::sheet::whole_buttons(d.upcast_ref()));
     d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", yes)]);
     d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
     d.connect_response(None, move |_, r| {
@@ -333,6 +334,7 @@ pub fn api_keys(win: &Window, client: Client) {
                         f();
                     }
                     let msg = adw::AlertDialog::new(Some(crate::i18n::t("Your new API key")), Some(&crate::i18n::f("{a0}\n\nCopy it now. Immich shows it only this once, and ImmichCtrl doesn't keep it.", &[("a0", &created.secret as &dyn std::fmt::Display)])));
+                    msg.connect_map(|d| crate::ui::sheet::whole_buttons(d.upcast_ref()));
                     msg.add_responses(&[("close", crate::i18n::t("Close")), ("copy", crate::i18n::t("Copy key"))]);
                     let (s, w4) = (created.secret.clone(), w3.clone());
                     msg.connect_response(None, move |_, r| {

@@ -473,6 +473,7 @@ fn ask_folder_pin(win: &Window, client: Client, then: Rc<dyn Fn()>, new: bool, s
     }
     d.set_extra_child(Some(&entry));
     d.set_focus(Some(&entry));
+    d.connect_map(|d| crate::ui::sheet::whole_buttons(d.upcast_ref()));
     d.add_responses(&[("cancel", t("Cancel")), ("ok", if new { t("Set PIN") } else { t("Unlock") })]);
     d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("ok"));

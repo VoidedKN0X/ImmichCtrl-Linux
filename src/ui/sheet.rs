@@ -99,9 +99,33 @@ pub fn actions(win: &Window, title: &str, items: Vec<Item>) -> adw::Dialog {
     d
 }
 
+/// The buttons of a question show their whole text, on two lines when it's long in large text.
+pub fn whole_buttons(w: &gtk::Widget) {
+    if let Some(l) = w.downcast_ref::<gtk::Button>().and_then(|b| b.child()).and_downcast::<gtk::Label>() {
+        l.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        l.set_wrap(true);
+        l.set_justify(gtk::Justification::Center);
+        // (The dialog counts with one line: the room for a second one is asked for when its width is known.)
+        l.add_tick_callback(|l, _| {
+            if l.width() == 0 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            l.set_height_request(l.measure(gtk::Orientation::Vertical, l.width()).1);
+            gtk::glib::ControlFlow::Break
+        });
+        return;
+    }
+    let mut c = w.first_child();
+    while let Some(ch) = c {
+        whole_buttons(&ch);
+        c = ch.next_sibling();
+    }
+}
+
 /// Asks before something happens. `danger`: the button is red.
 pub fn confirm(win: &Window, title: &str, body: &str, ok: &str, danger: bool, then: impl Fn() + 'static) {
     let d = adw::AlertDialog::new(Some(title), Some(body));
+    d.connect_map(|d| whole_buttons(d.upcast_ref()));
     d.add_responses(&[("cancel", t("Cancel")), ("ok", ok)]);
     d.set_response_appearance("ok", if danger { adw::ResponseAppearance::Destructive } else { adw::ResponseAppearance::Suggested });
     d.set_default_response(Some("cancel"));

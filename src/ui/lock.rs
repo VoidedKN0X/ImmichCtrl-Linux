@@ -148,6 +148,7 @@ pub fn choose_pin(win: &Window, proof: Option<lock::Proof>, done: impl Fn(bool) 
         let d2 = adw::AlertDialog::new(Some(crate::i18n::t("Enter it again")), None);
         d2.set_extra_child(Some(&again));
         d2.set_focus(Some(&again));
+        d2.connect_map(|d| crate::ui::sheet::whole_buttons(d.upcast_ref()));
         d2.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Set PIN"))]);
         d2.set_default_response(Some("ok"));
         let (w2, done, proof) = (w.clone(), done.clone(), proof.clone());
@@ -180,6 +181,7 @@ pub fn choose_pin(win: &Window, proof: Option<lock::Proof>, done: impl Fn(bool) 
 /// A question with one destructive answer.
 fn ask(win: &Window, title: &str, body: &str, yes: &str, then: impl Fn() + 'static) {
     let d = adw::AlertDialog::new(Some(title), Some(body));
+    d.connect_map(|d| crate::ui::sheet::whole_buttons(d.upcast_ref()));
     d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", yes)]);
     d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
     d.set_default_response(Some("cancel"));

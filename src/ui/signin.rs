@@ -137,6 +137,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
                                 Some(crate::i18n::t("Connect without encryption?")),
                                 Some(&crate::i18n::f("A secure (HTTPS) connection didn't work ({a0}).\n\nOver http, your password and photos travel unencrypted. Only do this on your own network.", &[("a0", &fb.reason as &dyn std::fmt::Display)])),
                             );
+                            d.connect_map(|d| crate::ui::sheet::whole_buttons(d.upcast_ref()));
                             d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("http", crate::i18n::t("Use http"))]);
                             d.set_response_appearance("http", adw::ResponseAppearance::Destructive);
                             let (addr, error2) = (fb.http_address.clone(), error.clone());
