@@ -13,6 +13,8 @@ pub mod grid;
 pub mod home;
 pub mod library;
 pub mod cover;
+pub mod calm;
+pub mod room;
 pub mod covered;
 pub mod quiet;
 pub mod lock;

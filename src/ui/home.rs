@@ -191,6 +191,8 @@ fn refused_banner(win: &Window) -> adw::Banner {
 
 pub fn page(win: &Window) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
+    // (Each tab as high as it needs to be, not as the highest of them: with the keyboard open there is little height.)
+    stack.set_vhomogeneous(false);
     let titles = [crate::i18n::t("Photos"), crate::i18n::t("Search"), crate::i18n::t("Library")];
     // Each tab's header has its title before the tab is built (the Photos tab swaps it for a
     // selection count and back).
@@ -243,6 +245,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stack));
     overlay.add_overlay(&bar);
+    crate::ui::room::bar(win.widget(), &bar);
     // IMMICHCTRL_TEST_FRAMES=12 (test instances): after 12 s, scrolls the timeline for 4 s and prints
     // the frame times (with or without blur: CTRL_BLUR=0).
     #[cfg(feature = "testhooks")]
