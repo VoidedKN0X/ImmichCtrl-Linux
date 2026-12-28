@@ -4,6 +4,12 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.28 (2026-12-28)
+
+The message with "Undo", after you archive photos or move them to the trash, shows its text and its button whole. The button goes under the text when both don't fit beside each other: with longer messages, in Dutch and German, and with large text. Before, it could be shortened to "Rückgä…". With large text, questions such as "Move to the trash?" show their buttons whole too, on two lines when needed.
+
+Tried with a stand-in server, never with a real one: on a PC with the phone's system and on a Fairphone 6, also the update from 1.0.27 with an app PIN.
+
 ## v1.0.27 (2026-12-27)
 
 large files go up in parts (Immich 4, from 32 MB on). After a lost connection, or when ImmichCtrl was closed, the next backup goes on where it stopped instead of starting over. A file counts as backed up only when the server says that it has it.
