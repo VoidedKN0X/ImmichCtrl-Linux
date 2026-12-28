@@ -77,7 +77,12 @@ pub fn view(win: &Window, header: &adw::HeaderBar) -> gtk::Widget {
             mem_scroll.set_visible(show_memories);
         }
     });
-    root.upcast()
+    // Held sideways there is no room for both the head and photos: then only the photos.
+    let low = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxHeight, 420.0, adw::LengthUnit::Px));
+    low.add_setter(&fold, "visible", Some(&false.to_value()));
+    let page = adw::BreakpointBin::builder().child(&root).width_request(200).height_request(150).build();
+    page.add_breakpoint(low);
+    page.upcast()
 }
 
 /// "3 years ago" over a memory's first photo; a tap plays it.
