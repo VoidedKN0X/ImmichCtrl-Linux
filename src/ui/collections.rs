@@ -387,7 +387,7 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
     let av = adw::Avatar::new(72, Some(&shown), true);
     viewer_extra::load_person_avatar(&client, &id, &av);
     let big = gtk::Label::builder().label(&shown).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["title-2"]).build();
-    let named = gtk::Button::builder().child(&big).css_classes(["flat", "bare"]).sensitive(!read_only).build();
+    let named = gtk::Button::builder().child(&big).css_classes(["flat", "bare"]).can_target(!read_only).focusable(!read_only).build();
     let facts = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
     texts.append(&named);
