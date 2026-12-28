@@ -4,6 +4,16 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.29 (2026-12-28)
+
+The PIN of the app lock and your sign-ins are kept more carefully. When the phone's storage is full or its keyring doesn't take something new, ImmichCtrl says so and what was there keeps working. They also stay when the phone's keyring service, gnome-keyring, is replaced by its successor oo7. A rare case in which the app wouldn't have opened is gone; it was found by reading the code and never seen in ImmichCtrl.
+
+Read-only mode now covers more: comments, likes and offline copies of an album, and the You page with its settings, are closed too. Leaving the mode asks first, and asks for the PIN when the app lock is on.
+
+Held sideways, the Photos page shows photos instead of only its heading and memories. A long description of a photo keeps its last lines when you turn the phone. With large text, long answers and lines are shown whole.
+
+Found by testing on a PC with the phone's system, and checked there against a stand-in server: a full storage, the change of keyring service, "Forgot PIN?", an offline album after the update and after the change of keyring service, read-only mode, 100 starts in a row, and all pages at twice the text size, upright and sideways. Checked on a Fairphone 6 with a stand-in server: the update from 1.0.28 with an app PIN and a stand-in for the fingerprint reader, a wrong PIN, changing the PIN, and deleting a photo and undoing it. Not tried: a real finger.
+
 ## v1.0.28 (2026-12-28)
 
 The message with "Undo", after you archive photos or move them to the trash, shows its text and its button whole. The button goes under the text when both don't fit beside each other: with longer messages, in Dutch and German, and with large text. Before, it could be shortened to "Rückgä…". With large text, questions such as "Move to the trash?" show their buttons whole too, on two lines when needed.
