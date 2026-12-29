@@ -396,6 +396,14 @@ impl Grid {
         LIVE.with(|l| l.borrow_mut().push(Rc::downgrade(&inner)));
 
         let factory = gtk::SignalListItemFactory::new();
+        // (Else a press takes the focus and brings a row that is half in sight wholly into it, and that move ends the long press:
+        // letting go then opens the photo.)
+        factory.connect_setup(|_, li| {
+            if let Some(li) = li.downcast_ref::<gtk::ListItem>() {
+                li.set_selectable(false);
+                li.set_activatable(false);
+            }
+        });
         {
             let inner = inner.clone();
             factory.connect_bind(move |_, li| {

@@ -209,9 +209,12 @@ pub fn people(win: &Window, client: Client) {
                         toggle();
                     });
                     btn.add_controller(press);
+                    // (Else a press brings a face that is half in sight wholly into it, and that move ends the long press.)
+                    btn.set_focus_on_click(false);
                 }
                 let (win, client, selecting) = (win.clone(), client.clone(), selecting.clone());
-                btn.connect_clicked(move |_| {
+                btn.connect_clicked(move |b| {
+                    b.grab_focus();
                     if selecting.get() {
                         return toggle();
                     }
