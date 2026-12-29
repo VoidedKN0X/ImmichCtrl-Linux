@@ -1166,20 +1166,23 @@ pub fn duplicates(win: &Window, client: Client) {
     {
         let d = d.clone();
         all.connect_clicked(move |_| {
-            let open = d.open.borrow().clone();
-            let bin = going(&open);
-            if d.asked_for_good(&open, bin) {
-                return;
-            }
-            let d2 = d.clone();
-            sheet::confirm(
-                &d.win,
-                &f("Resolve all {a0}?", &[("a0", &plural("{a0} group", "{a0} groups", open.len()))]),
-                &f("Keeps the selected copy in each group and moves {a0} to the trash.", &[("a0", &plural("{a0} other", "{a0} others", bin))]),
-                t("Resolve all"),
-                true,
-                move || d2.resolve(open.clone()),
-            );
+            let d = d.clone();
+            crate::ui::actions::with_trash_known(&d.win.clone(), &d.client.clone(), move || {
+                let open = d.open.borrow().clone();
+                let bin = going(&open);
+                if open.is_empty() || d.asked_for_good(&open, bin) {
+                    return;
+                }
+                let d2 = d.clone();
+                sheet::confirm(
+                    &d.win,
+                    &f("Resolve all {a0}?", &[("a0", &plural("{a0} group", "{a0} groups", open.len()))]),
+                    &f("Keeps the selected copy in each group and moves {a0} to the trash.", &[("a0", &plural("{a0} other", "{a0} others", bin))]),
+                    t("Resolve all"),
+                    true,
+                    move || d2.resolve(open.clone()),
+                );
+            });
         });
     }
     win.push(&page);
@@ -1281,10 +1284,13 @@ impl Dups {
             let (this, d) = (self.clone(), Rc::downgrade(d));
             resolve.connect_clicked(move |_| {
                 if let Some(d) = d.upgrade() {
-                    let group = vec![d];
-                    if !this.asked_for_good(&group, going(&group)) {
-                        this.resolve(group);
-                    }
+                    let this = this.clone();
+                    crate::ui::actions::with_trash_known(&this.win.clone(), &this.client.clone(), move || {
+                        let group = vec![d];
+                        if !this.asked_for_good(&group, going(&group)) {
+                            this.resolve(group);
+                        }
+                    });
                 }
             });
         }

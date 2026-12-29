@@ -78,13 +78,44 @@ pub fn server() -> Server {
 pub fn learn_server(client: Client) {
     SERVER.with(|s| s.take());
     rt::spawn_local(async move {
-        // (Its version is kept by the client.)
-        let Ok((four, now)) = rt::run(async move {
-            let _ = client.version().await;
-            client.settings(true).await.map(|s| (client.at_least(4, 0), s))
-        }).await else { return };
-        let f = now.features;
-        SERVER.with(|s| s.replace(Server { config: now.config, trash: f.trash, ocr: f.ocr, smart: f.smart_search, passkeys: now.passkeys && four, streams: f.realtime_transcoding && four }));
+        let _ = heard(client, 120).await;
+    });
+}
+
+async fn heard(client: Client, secs: u64) -> anyhow::Result<()> {
+    // (Its version is kept by the client.)
+    let ask = async move {
+        let _ = client.version().await;
+        client.settings(true).await.map(|s| (client.at_least(4, 0), s))
+    };
+    let (four, now) = rt::run(async move { tokio::time::timeout(std::time::Duration::from_secs(secs), ask).await.unwrap_or_else(|_| Err(anyhow::anyhow!("timed out"))) }).await?;
+    let f = now.features;
+    SERVER.with(|s| s.replace(Server { config: now.config, trash: f.trash, ocr: f.ocr, smart: f.smart_search, passkeys: now.passkeys && four, streams: f.realtime_transcoding && four }));
+    Ok(())
+}
+
+/// Before a question about deleting: the server's trash may have been switched off since it was last asked, and then what
+/// the question calls the trash is for good. So it is asked again first. Without an answer nothing is asked or deleted.
+pub fn with_trash_known(win: &Window, client: &Client, then: impl FnOnce() + 'static) {
+    thread_local!(static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if BUSY.replace(true) {
+        return;
+    }
+    let (at, page, w, c) = (crate::data::lock::locks(), win.nav().visible_page(), win.clone(), client.clone());
+    // (No taps in this short while: a swipe to another photo, and the question would be about the one before.)
+    w.nav().set_can_target(false);
+    rt::spawn_local(async move {
+        let r = heard(c, 10).await;
+        w.nav().set_can_target(true);
+        BUSY.set(false);
+        // (Locked or gone to another page meanwhile: the question no longer belongs there.)
+        if crate::data::lock::locks() != at || w.nav().visible_page() != page {
+            return;
+        }
+        match r {
+            Ok(()) => then(),
+            Err(e) => w.toast(&util::humanize(&e)),
+        }
     });
 }
 
@@ -302,6 +333,14 @@ pub fn for_good_words(n: usize) -> (String, String) {
 /// Moves to the trash, or deletes for good: asks first, and says what goes where. `then` runs once it is
 /// decided (not when cancelled).
 pub fn ask_trash(win: &Window, client: &Client, assets: Vec<Asset>, for_good: bool, then: impl Fn() + 'static) {
+    if for_good || assets.iter().all(|a| !a.is_remote()) {
+        return ask_now(win, client, assets, for_good, then);
+    }
+    let (w, c) = (win.clone(), client.clone());
+    with_trash_known(win, client, move || ask_now(&w, &c, assets, false, then));
+}
+
+fn ask_now(win: &Window, client: &Client, assets: Vec<Asset>, for_good: bool, then: impl Fn() + 'static) {
     let local = assets.iter().filter(|a| !a.is_remote()).count();
     let only_phone = local == assets.len();
     let s = server();
