@@ -152,7 +152,19 @@ pub fn open_from(list: u64, win: &Window, client: Client, assets: Vec<Asset>, in
             st.step(vx < 0.0);
         });
     }
-    overlay.add_controller(swipe);
+    // To the right the page's own "back" swipe would take the finger. (On the first photo it may; from the edge always.)
+    let drag = gtk::GestureDrag::new();
+    {
+        let st = Rc::downgrade(&st);
+        drag.connect_drag_update(move |g, dx, dy| {
+            if st.upgrade().is_some_and(|st| st.zoom.get() <= 1.05 && st.index.get() > 0) {
+                crate::ui::aside::right(g, dx, dy);
+            }
+        });
+    }
+    overlay.add_controller(swipe.clone());
+    overlay.add_controller(drag.clone());
+    drag.group_with(&swipe);
     let keys = gtk::EventControllerKey::new();
     {
         let st = st.clone();

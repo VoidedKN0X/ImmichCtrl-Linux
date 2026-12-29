@@ -110,6 +110,16 @@ fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
     };
     show(start);
     let swipe = gtk::GestureSwipe::new();
+    // To the right the page's own "back" swipe would take the finger. (On the first photo it may; from the edge always.)
+    let drag = gtk::GestureDrag::new();
+    {
+        let (index, zoom) = (index.clone(), zoom.clone());
+        drag.connect_drag_update(move |g, dx, dy| {
+            if zoom.get() <= 1.05 && index.get() > 0 {
+                crate::ui::aside::right(g, dx, dy);
+            }
+        });
+    }
     {
         let (index, files) = (index.clone(), files.clone());
         swipe.connect_swipe(move |_, vx, vy| {
@@ -126,7 +136,9 @@ fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
             }
         });
     }
-    stack.add_controller(swipe);
+    stack.add_controller(swipe.clone());
+    stack.add_controller(drag.clone());
+    drag.group_with(&swipe);
     win.push(&util::toolbar_page(crate::i18n::t("Photo"), &crate::ui::util::back_bar(), &stack));
 }
 

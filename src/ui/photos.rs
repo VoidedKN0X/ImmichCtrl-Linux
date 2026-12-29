@@ -113,7 +113,15 @@ pub fn memory_card(win: &Window, client: &Client, m: Memory) -> gtk::Overlay {
     // Easter egg: an "on this day" memory from exactly one year ago gets confetti.
     let one_year = m.kind == "on_this_day" && year == Some(this_year - 1);
     let kept = Rc::new(std::cell::Cell::new(m.is_saved));
-    click.connect_released(move |_, _, _, _| {
+    // Only a tap: a finger that moves up or down from here (nothing scrolls under it) doesn't play the memory.
+    let at = Rc::new(std::cell::Cell::new((0.0, 0.0)));
+    let a = at.clone();
+    click.connect_pressed(move |_, _, x, y| a.set((x, y)));
+    click.connect_released(move |_, _, x, y| {
+        let (x0, y0) = at.get();
+        if (x - x0).hypot(y - y0) > 12.0 {
+            return;
+        }
         let keep = (!crate::data::prefs::load().read_only).then(|| keep_button(&win, &c, m.id.clone(), kept.clone()).upcast());
         crate::ui::viewer_extra::play(&win, c.clone(), m.assets.iter().map(|a| a.to_asset()).collect(), 0, keep);
         if one_year {
