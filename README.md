@@ -5,7 +5,7 @@
 A native GTK4/libadwaita version of [ImmichCtrl](https://github.com/VoidedKN0X/ImmichCtrl),
 the app for self-hosted [Immich](https://immich.app/) photo servers, for Linux phones
 (postmarketOS/Alpine, Phosh). Written in Rust against Immich's REST API, with the
-Ctrl Tonal look of the Android app (0.20). No Android runtime, no emulation.
+Ctrl Tonal look of the Android app. No Android runtime, no emulation.
 Made for Immich 2.x, 3.x and 4.x.
 
 ## Screenshots
