@@ -4,6 +4,16 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.33 (2026-12-29)
+
+Moving the map of your photos to the right with one finger moves the map, also with a quick drag. Before, a quick drag could close the page. From the left edge of the screen the swipe still goes back.
+
+People, Places, Tags, Duplicates, Shared links and Partners say why they are empty when the server can't be reached. Before, there was a short message and then an empty page.
+
+A sign-in page that something in front of your server shows, such as a proxy, is no longer reported as "Your sign-in has expired".
+
+Checked on a PC with the phone's system, a made-up server and a stand-in for the touch screen: moving and zooming the map, swiping back from the edge, the six pages without a server and with the server back, zooming photos in and out with two fingers, also photos that are only on the phone, typing in low windows at normal and twice the text size, and 100 starts in a row. Checked on a Fairphone 6, also with a made-up server: the update from 1.0.32 with an app PIN, a wrong PIN, moving the map, and Tags without a server. Not tried: a real finger.
+
 ## v1.0.32 (2026-12-29)
 
 Swiping to the right in a photo shows the previous photo, also with a quick swipe and for photos that are only on the phone. Before, a quick swipe closed the photo. On the first photo, and from the edge of the screen, the swipe still goes back.
