@@ -4,6 +4,12 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.31 (2026-12-29)
+
+Holding a photo that is only half in sight, in the lowest or the top row, selects it. Before, the list moved a little and letting go opened the photo, or nothing happened. This goes for Photos, albums and every other page with photos from the server. The same for a face in People.
+
+Checked on a PC with the phone's system and a made-up Immich server: holding and tapping half-hidden photos in Photos and in an album, at normal and twice the text size, selecting more photos with taps, moving a selection to the trash (exactly those photos went), going back to the same place, all pages upright, on their side and in low windows, and 100 starts in a row. Checked on a Fairphone 6, also with a made-up server: the update from 1.0.30 with an app PIN, changing the PIN, and holding half-hidden photos. Not tried: a real Immich server, a real finger on the fingerprint reader, and turning the phone itself.
+
 ## v1.0.30 (2026-12-29)
 
 Resolving duplicates now asks first when the trash of your server is off, because the copies are then deleted for good, and the question gives the right number of photos. Before each question about deleting, ImmichCtrl asks your server whether its trash is on, so the question is also right when the trash was switched off while the app was open. Without an answer it says so and deletes nothing.

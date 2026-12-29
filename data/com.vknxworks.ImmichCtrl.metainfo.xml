@@ -86,6 +86,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.31" date="2026-12-29">
+      <description>
+        <p>Holding a photo that is only half in sight, in the lowest or the top row, selects it. Before, the list moved a little and letting go opened the photo, or nothing happened. This goes for Photos, albums and every other page with photos from the server. The same for a face in People.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.31</url>
+    </release>
     <release version="1.0.30" date="2026-12-29">
       <description>
         <p>Resolving duplicates now asks first when the trash of your server is off, because the copies are then deleted for good, and the question gives the right number of photos. Before each question about deleting, ImmichCtrl asks your server whether its trash is on, so the question is also right when the trash was switched off while the app was open. Without an answer it says so and deletes nothing.</p>
