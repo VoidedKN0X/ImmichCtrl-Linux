@@ -21,6 +21,8 @@ pub mod covered;
 pub mod quiet;
 pub mod lock;
 pub mod local;
+#[cfg(feature = "maps")]
+pub mod mapdrag;
 pub mod month;
 pub mod photos;
 #[allow(dead_code)] // shared, identical in every Ctrl app

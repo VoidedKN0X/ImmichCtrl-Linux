@@ -40,6 +40,8 @@ pub fn humanize(err: &anyhow::Error) -> String {
     }
     if let Some(api) = err.downcast_ref::<crate::api::ApiError>() {
         return match api.status.as_u16() {
+            // (From something in between, such as a proxy's own sign-in: not about the account here.)
+            401 | 403 if !api.told => crate::i18n::t("The server's answer wasn't understood. Check the server's address.").into(),
             401 => crate::i18n::t("Your sign-in has expired or is wrong. Sign in again.").into(),
             403 => crate::i18n::t("You don't have permission to do that.").into(),
             404 => crate::i18n::t("Not found on the server.").into(),

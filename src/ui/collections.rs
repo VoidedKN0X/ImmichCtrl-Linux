@@ -226,14 +226,19 @@ pub fn people(win: &Window, client: Client) {
         }
     });
     let load: Rc<dyn Fn()> = Rc::new({
-        let (win, client, all, fill, refresh) = (win.clone(), client.clone(), all.clone(), fill.clone(), refresh.clone());
+        let (win, client, all, fill, refresh, none) = (win.clone(), client.clone(), all.clone(), fill.clone(), refresh.clone(), none.clone());
         move || {
-            let (win, c, all, fill, refresh) = (win.clone(), client.clone(), all.clone(), fill.clone(), refresh.clone());
+            let (win, c, all, fill, refresh, none) = (win.clone(), client.clone(), all.clone(), fill.clone(), refresh.clone(), none.clone());
             rt::spawn_local(async move {
                 match rt::run(async move { c.all_people(true).await }).await {
                     Ok(p) => {
+                        status(&none, "system-users-symbolic", t("No people yet"), t("Immich finds faces once facial recognition has run on your photos."));
                         all.replace(p);
                         fill();
+                    }
+                    Err(e) if all.borrow().is_empty() => {
+                        status(&none, FAILED, t("Couldn't load this"), &util::humanize(&e));
+                        none.set_visible(true);
                     }
                     Err(e) => win.toast(&util::humanize(&e)),
                 }
@@ -530,7 +535,14 @@ pub fn places(win: &Window, client: Client) {
     g.add(&flow);
     page.add(&g);
     let (w, c) = (win.clone(), client.clone());
-    run(win, async move { client.get::<Vec<serde_json::Value>>("/search/explore", &[]).await }, move |explore| {
+    rt::spawn_local(async move {
+        let explore = match rt::run(async move { client.get::<Vec<serde_json::Value>>("/search/explore", &[]).await }).await {
+            Ok(l) => l,
+            Err(e) => {
+                page.remove(&g);
+                return page.add(&empty_group(FAILED, t("Couldn't load this"), &util::humanize(&e)));
+            }
+        };
         let cities = explore.iter().find(|e| e["fieldName"] == "exifInfo.city").and_then(|e| e["items"].as_array().cloned()).unwrap_or_default();
         if cities.is_empty() {
             g.set_description(Some(crate::i18n::t("Nothing here")));
@@ -562,6 +574,7 @@ pub fn map(win: &Window, client: Client, album: Option<(String, String)>) {
         let Some(source) = registry.by_id(shumate::MAP_SOURCE_OSM_MAPNIK) else { return };
         let map = shumate::SimpleMap::new();
         map.set_map_source(Some(&source));
+        crate::ui::mapdrag::keep(&map);
         // (On a narrow screen it lies over the map's licence line.)
         if let Some(s) = map.scale() {
             s.set_visible(false);
@@ -673,6 +686,25 @@ fn empty_group(icon: &str, title: &str, text: &str) -> adw::PreferencesGroup {
     g
 }
 
+const FAILED: &str = "dialog-warning-symbolic";
+
+/// The list couldn't be asked for: a short message, and as long as nothing was shown the page says it itself.
+fn not_loaded(win: &Window, page: &adw::PreferencesPage, group: &RefCell<Option<adw::PreferencesGroup>>, e: &anyhow::Error) {
+    if group.borrow().is_some() {
+        return win.toast(&util::humanize(e));
+    }
+    let g = empty_group(FAILED, t("Couldn't load this"), &util::humanize(e));
+    page.add(&g);
+    group.replace(Some(g));
+}
+
+/// What a page without a list says: that there is nothing, or why it couldn't be asked for.
+fn status(p: &adw::StatusPage, icon: &str, title: &str, text: &str) {
+    p.set_icon_name(Some(icon));
+    p.set_title(title);
+    p.set_description(Some(&glib::markup_escape_text(text)));
+}
+
 pub fn short_date(iso: &str) -> String {
     glib::DateTime::from_iso8601(iso, Some(&glib::TimeZone::utc())).ok().and_then(|d| d.to_local().ok()).map(|d| crate::i18n::format_date(&d, "%e %b %Y").trim().to_string()).unwrap_or_default()
 }
@@ -708,7 +740,7 @@ pub fn shared_links(win: &Window, client: Client) {
                 refresh.end();
                 let links = match r {
                     Ok(l) => l,
-                    Err(e) => return win.toast(&util::humanize(&e)),
+                    Err(e) => return not_loaded(&win, &page, &group, &e),
                 };
                 if let Some(g) = group.take() {
                     page.remove(&g);
@@ -807,6 +839,11 @@ pub fn partners(win: &Window, client: Client) {
                 refresh.end();
                 let (theirs, ours) = match r {
                     Ok(x) => x,
+                    Err(e) if groups.borrow().is_empty() => {
+                        let g = empty_group(FAILED, t("Couldn't load this"), &util::humanize(&e));
+                        page.add(&g);
+                        return groups.borrow_mut().push(g);
+                    }
                     Err(e) => return win.toast(&util::humanize(&e)),
                 };
                 let again: Rc<dyn Fn()> = Rc::new(move || {
@@ -947,7 +984,7 @@ pub fn tags(win: &Window, client: Client) {
                 refresh.end();
                 let mut list = match r {
                     Ok(l) => l,
-                    Err(e) => return win.toast(&util::humanize(&e)),
+                    Err(e) => return not_loaded(&win, &page, &group, &e),
                 };
                 list.sort_by_key(|t| t.value.to_lowercase());
                 if let Some(g) = group.take() {
@@ -1214,7 +1251,12 @@ impl Dups {
                         })
                         .collect();
                     this.open.replace(open);
+                    status(&this.none, "edit-copy-symbolic", t("No duplicates"), t("Immich looks for duplicates when its \"Duplicate detection\" job runs (needs smart search)."));
                     this.count();
+                }
+                Err(e) if this.open.borrow().is_empty() => {
+                    status(&this.none, FAILED, t("Couldn't load this"), &util::humanize(&e));
+                    this.none.set_visible(true);
                 }
                 Err(e) => this.win.toast(&util::humanize(&e)),
             }
