@@ -86,6 +86,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.32" date="2026-12-29">
+      <description>
+        <p>Swiping to the right in a photo shows the previous photo, also with a quick swipe and for photos that are only on the phone. Before, a quick swipe closed the photo. On the first photo, and from the edge of the screen, the swipe still goes back.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.32</url>
+    </release>
     <release version="1.0.31" date="2026-12-29">
       <description>
         <p>Holding a photo that is only half in sight, in the lowest or the top row, selects it. Before, the list moved a little and letting go opened the photo, or nothing happened. This goes for Photos, albums and every other page with photos from the server. The same for a face in People.</p>

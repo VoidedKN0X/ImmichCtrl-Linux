@@ -4,6 +4,14 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.32 (2026-12-29)
+
+Swiping to the right in a photo shows the previous photo, also with a quick swipe and for photos that are only on the phone. Before, a quick swipe closed the photo. On the first photo, and from the edge of the screen, the swipe still goes back.
+
+A memory on the Photos page plays only when you tap it. Before, a finger that moved up or down over it played it too.
+
+Checked on a PC with the phone's system, a made-up server and a stand-in for the touch screen: next, previous, the first and the last photo, a video, zooming with two fingers and with a double tap, moving a zoomed photo, holding a photo, pulling down to refresh, photos that are only on the phone, typing in low windows at normal and twice the text size, and 100 starts in a row. Checked on a Fairphone 6, also with a made-up server: the update from 1.0.31 with an app PIN, a wrong PIN, the next and the previous photo, a zoomed photo and a memory. Not tried: a real finger.
+
 ## v1.0.31 (2026-12-29)
 
 Holding a photo that is only half in sight, in the lowest or the top row, selects it. Before, the list moved a little and letting go opened the photo, or nothing happened. This goes for Photos, albums and every other page with photos from the server. The same for a face in People.
