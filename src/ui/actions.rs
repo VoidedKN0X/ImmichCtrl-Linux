@@ -232,13 +232,12 @@ pub fn set_visibility(win: &Window, client: &Client, assets: &[Asset], visibilit
     );
 }
 
-/// Photos on the server go to Immich's trash (or are deleted for good); photos only on this phone always go to
-/// the phone's trash.
-fn trash(win: &Window, client: &Client, assets: &[Asset], for_good: bool) {
+/// Photos on the server go to Immich's trash, or with `force` they are deleted for good; photos only on this phone always
+/// go to the phone's trash. What the question said is what happens: it isn't looked at again here whether the server has a trash.
+fn trash(win: &Window, client: &Client, assets: &[Asset], force: bool) {
     let local = phone_files(assets);
     let ids = if local.len() == assets.len() { vec![] } else { own(win, assets) };
     let (c, w, ids2) = (client.clone(), win.clone(), ids.clone());
-    let force = for_good || !server().trash;
     let undo = undo(win, client);
     let locals: Vec<(String, PathBuf)> = assets.iter().filter_map(|a| Some((a.id.clone(), PathBuf::from(a.local.as_ref()?)))).collect();
     rt::spawn_local(async move {
@@ -291,6 +290,15 @@ fn trash(win: &Window, client: &Client, assets: &[Asset], for_good: bool) {
     });
 }
 
+/// What a question says before `n` photos are removed from the server for good.
+pub fn for_good_words(n: usize) -> (String, String) {
+    if n == 1 {
+        (t("Delete permanently?").to_string(), t("It'll be removed from the server for good. This can't be undone.").to_string())
+    } else {
+        (f("Delete {a0} permanently?", &[("a0", &items(n))]), t("They'll be removed from the server for good. This can't be undone.").to_string())
+    }
+}
+
 /// Moves to the trash, or deletes for good: asks first, and says what goes where. `then` runs once it is
 /// decided (not when cancelled).
 pub fn ask_trash(win: &Window, client: &Client, assets: Vec<Asset>, for_good: bool, then: impl Fn() + 'static) {
@@ -301,7 +309,7 @@ pub fn ask_trash(win: &Window, client: &Client, assets: Vec<Asset>, for_good: bo
     let go = {
         let (w, c, assets) = (win.clone(), client.clone(), assets.clone());
         move || {
-            trash(&w, &c, &assets, for_good);
+            trash(&w, &c, &assets, gone);
             then();
         }
     };
@@ -311,11 +319,8 @@ pub fn ask_trash(win: &Window, client: &Client, assets: Vec<Asset>, for_good: bo
     let n = items(assets.len());
     let one = assets.len() == 1;
     let (title, body, ok) = if gone {
-        (
-            if one { t("Delete permanently?").to_string() } else { f("Delete {a0} permanently?", &[("a0", &n)]) },
-            t(if one { "It'll be removed from the server for good. This can't be undone." } else { "They'll be removed from the server for good. This can't be undone." }).to_string(),
-            t("Delete"),
-        )
+        let (title, body) = for_good_words(assets.len());
+        (title, body, t("Delete"))
     } else if only_phone {
         (
             if one { t("Delete from this phone?").to_string() } else { f("Delete {a0} from this phone?", &[("a0", &n)]) },

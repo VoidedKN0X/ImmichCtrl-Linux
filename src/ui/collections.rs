@@ -1119,6 +1119,16 @@ struct Dup {
     widget: gtk::Box,
 }
 
+/// What would be asked of the server for these groups as they are marked now.
+fn chosen(groups: &[Rc<Dup>]) -> Vec<(String, Vec<String>, Vec<String>)> {
+    plan(&groups.iter().map(|g| (g.group.clone(), g.keep.borrow().clone())).collect::<Vec<_>>())
+}
+
+/// How many photos would go. (A group with nothing kept isn't sent.)
+fn going(groups: &[Rc<Dup>]) -> usize {
+    chosen(groups).iter().map(|g| g.2.len()).sum()
+}
+
 struct Dups {
     win: Window,
     client: Client,
@@ -1157,7 +1167,10 @@ pub fn duplicates(win: &Window, client: Client) {
         let d = d.clone();
         all.connect_clicked(move |_| {
             let open = d.open.borrow().clone();
-            let bin: usize = open.iter().map(|g| g.group.assets.len() - g.keep.borrow().len()).sum();
+            let bin = going(&open);
+            if d.asked_for_good(&open, bin) {
+                return;
+            }
             let d2 = d.clone();
             sheet::confirm(
                 &d.win,
@@ -1268,7 +1281,10 @@ impl Dups {
             let (this, d) = (self.clone(), Rc::downgrade(d));
             resolve.connect_clicked(move |_| {
                 if let Some(d) = d.upgrade() {
-                    this.resolve(vec![d]);
+                    let group = vec![d];
+                    if !this.asked_for_good(&group, going(&group)) {
+                        this.resolve(group);
+                    }
                 }
             });
         }
@@ -1302,12 +1318,23 @@ impl Dups {
         self.count();
     }
 
+    /// Whether the question was put that `bin` photos go for good: a server whose trash is off keeps nothing of them.
+    fn asked_for_good(self: &Rc<Self>, groups: &[Rc<Dup>], bin: usize) -> bool {
+        if bin == 0 || crate::ui::actions::server().trash {
+            return false;
+        }
+        let (title, body) = crate::ui::actions::for_good_words(bin);
+        let (this, groups) = (self.clone(), groups.to_vec());
+        sheet::confirm(&self.win, &title, &body, t("Delete"), true, move || this.resolve(groups.clone()));
+        true
+    }
+
     fn resolve(self: &Rc<Self>, groups: Vec<Rc<Dup>>) {
         let ready: Vec<Rc<Dup>> = groups.into_iter().filter(|g| !g.keep.borrow().is_empty()).collect();
         if ready.is_empty() {
             return;
         }
-        let asked = plan(&ready.iter().map(|g| (g.group.clone(), g.keep.borrow().clone())).collect::<Vec<_>>());
+        let asked = chosen(&ready);
         self.set_open(&ready, false);
         let (this, c) = (self.clone(), self.client.clone());
         rt::spawn_local(async move {

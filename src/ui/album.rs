@@ -470,6 +470,8 @@ impl Page {
         if !ro {
             header.pack_start(&like);
             tv.add_bottom_bar(&bar);
+            // The phone on its side with the keyboard open: the field needs the header's room.
+            crate::ui::room::only_with(self.win.widget(), &header);
         }
         let d = adw::Dialog::builder().title(t("Activity")).content_height(560).child(&tv).build();
         crate::ui::says::says(&d);

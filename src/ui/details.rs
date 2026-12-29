@@ -269,6 +269,7 @@ fn description(win: &Window, client: &Client, col: &gtk::Box, id: &str, said: &s
     o.add_overlay(&hint);
     col.append(&o);
     crate::ui::util::follows_width(&view);
+    crate::ui::util::follows_cursor(&view);
     let save = gtk::Button::builder().label(t("Save")).css_classes(["pill", "suggested-action"]).halign(gtk::Align::End).margin_end(16).visible(false).build();
     col.append(&save);
     let now = Rc::new(RefCell::new(said.to_string()));

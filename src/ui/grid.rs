@@ -425,6 +425,18 @@ impl Grid {
             scrolled.vadjustment().connect_value_changed(soon.clone());
             scrolled.vadjustment().connect_changed(soon);
         }
+        // The phone is turned: the rows get the height that goes with the new width. (Not while they are being laid out.)
+        {
+            let weak = Rc::downgrade(&inner);
+            scrolled.hadjustment().connect_page_size_notify(move |_| {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(i) = weak.upgrade() {
+                        i.fit_rows();
+                    }
+                });
+            });
+        }
 
         // The month bubble while scrolling (fast scroll).
         let bubble = gtk::Label::builder().css_classes(["scroll-bubble"]).halign(gtk::Align::End).valign(gtk::Align::Start).visible(false).build();
@@ -1126,6 +1138,29 @@ impl Inner {
         }
     }
 
+    /// How high a row of square photos is on this width.
+    fn row_height(&self) -> i32 {
+        let win = self.win.widget();
+        let width = match self.viewport.upgrade().map_or(0, |v| v.width()) {
+            0 => win.width().max(win.default_width()),
+            w => w,
+        };
+        let cols = self.columns.get() as i32;
+        ((width.max(320) - 2 * (cols - 1)) / cols).max(40)
+    }
+
+    fn fit_rows(&self) {
+        let (high, list) = (self.row_height(), self.viewport.upgrade().and_then(|v| v.child()));
+        let mut item = list.and_then(|l| l.first_child());
+        while let Some(i) = item {
+            // (A heading is a label, a row of photos a box.)
+            if let Some(line) = i.first_child().and_downcast::<gtk::Box>() {
+                line.set_height_request(high);
+            }
+            item = i.next_sibling();
+        }
+    }
+
     fn build_row(self: &Rc<Self>, row: &Row) -> gtk::Widget {
         match row {
             Row::Header { label, day, .. } => gtk::Label::builder().label(label).xalign(0.0).css_classes(if *day { ["grid-day"] } else { ["grid-header"] }).build().upcast(),
@@ -1133,9 +1168,7 @@ impl Inner {
                 let line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
                 line.set_homogeneous(true);
                 line.set_margin_bottom(2);
-                let cols = self.columns.get() as i32;
-                let width = self.win.widget().width().max(self.win.widget().default_width()).max(320);
-                line.set_size_request(-1, ((width - 2 * (cols - 1)) / cols).max(40));
+                line.set_height_request(self.row_height());
                 let (assets, stale) = self.buckets.borrow().get(*bucket).map(|b| (b.assets.as_ref().map(|a| a.iter().skip(*start).take(*len).cloned().collect::<Vec<_>>()), b.stale)).unwrap_or_default();
                 if assets.is_none() || stale {
                     self.load_bucket(*bucket);
