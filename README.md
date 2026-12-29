@@ -118,8 +118,8 @@ the release notes, and check where it was built with the [GitHub CLI](https://cl
 
 ## Privacy
 
-ImmichCtrl talks only to your own Immich server (and OpenStreetMap's tile servers when you open the
-map). Its sign-in is kept in the phone's keyring; it has no analytics and writes no log files.
+ImmichCtrl talks only to your own Immich server (and OpenStreetMap's tile servers
+once you turn maps on: when you open the map, or a photo's details with **Map in photo details** on). Its sign-in is kept in the phone's keyring; it has no analytics and writes no log files.
 Developers: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 License: GPL-3.0-only, like ImmichCtrl.
