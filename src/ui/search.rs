@@ -112,6 +112,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     let summary = gtk::Label::builder().xalign(0.0).css_classes(["dim-label", "caption"]).margin_start(12).visible(false).build();
     root.append(&top);
     root.append(&mode);
+    crate::ui::room::only_with(win.widget(), &mode);
     root.append(&summary);
     let results = gtk::Box::new(gtk::Orientation::Vertical, 0);
     results.set_vexpand(true);
