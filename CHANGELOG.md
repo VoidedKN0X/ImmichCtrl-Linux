@@ -4,6 +4,14 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.30 (2026-12-29)
+
+Resolving duplicates now asks first when the trash of your server is off, because the copies are then deleted for good, and the question gives the right number of photos. Before each question about deleting, ImmichCtrl asks your server whether its trash is on, so the question is also right when the trash was switched off while the app was open. Without an answer it says so and deletes nothing.
+
+**Better:** Typing with the phone on its side: when the keyboard leaves only a low strip of the window, the search, a comment and the other fields stay in sight with the cursor; the tab bar and the search's filters step aside meanwhile. The description of a photo follows the line you type. When you turn the phone, the rows of photos follow the width of the window. With large text, buttons and short messages are shown whole.
+
+Found by testing on a PC with the phone's system; what a server does with its trash off was found by reading. Checked on the PC with a made-up Immich: deleting and duplicates with the trash on, off and switched off meanwhile, a server that answers slowly or not at all, typing in windows as low as the keyboard leaves, at normal and twice the text size, a description of 40 lines, read-only mode, all pages upright and sideways, and 100 starts in a row. Checked on a Fairphone 6, also with a made-up Immich: the update from 1.0.29 with an app PIN and a stand-in for the fingerprint reader, a wrong PIN, changing the PIN, and deleting a photo with the trash on (and Undo) and switched off meanwhile. Not tried: a real server, a real finger, and turning the phone itself.
+
 ## v1.0.29 (2026-12-28)
 
 The PIN of the app lock and your sign-ins are kept more carefully. When the phone's storage is full or its keyring doesn't take something new, ImmichCtrl says so and what was there keeps working. They also stay when the phone's keyring service, gnome-keyring, is replaced by its successor oo7. A rare case in which the app wouldn't have opened is gone; it was found by reading the code and never seen in ImmichCtrl.
