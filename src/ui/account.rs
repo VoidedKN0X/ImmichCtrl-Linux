@@ -64,7 +64,43 @@ pub fn accounts(win: &Window) {
             g.add(&row);
         }
     });
+    left(win, &page);
     win.push(&util::toolbar_page(crate::i18n::t("Servers and accounts"), &crate::ui::util::back_bar(), &page));
+}
+
+/// At the end of `page`: the accounts whose sign-in was lost, and what is still here of them can be removed.
+pub fn left(win: &Window, page: &adw::PreferencesPage) {
+    let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Accounts whose sign-in is gone")).description(crate::i18n::t("What ImmichCtrl kept of them on this phone is still here, and is used again when you sign in. Tap an account to remove it.")).visible(false).build();
+    page.add(&g);
+    let w = win.clone();
+    rt::spawn_local(async move {
+        // (No answer from the keyring: then it isn't known.)
+        let Ok(list) = rt::run(account::left()).await else { return };
+        g.set_visible(!list.is_empty());
+        let n = Rc::new(std::cell::Cell::new(list.len()));
+        for l in list {
+            let host = l.server.split_once("://").map_or(l.server.as_str(), |(_, h)| h).to_string();
+            let title = [l.name.as_str(), host.as_str(), "Immich"].into_iter().find(|s| !s.is_empty()).unwrap_or_default().to_string();
+            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&title)).subtitle(glib::markup_escape_text(if l.name.is_empty() { "" } else { &host })).activatable(true).build();
+            row.add_suffix(&gtk::Image::from_icon_name("user-trash-symbolic"));
+            let (w, g2, n) = (w.clone(), g.clone(), n.clone());
+            // (Two people may have an account on the same server.)
+            let name = if host.is_empty() || l.name.is_empty() { title } else { format!("{} · {host}", l.name) };
+            row.connect_activated(move |row| {
+                let (w2, g, n, row, owner) = (w.clone(), g2.clone(), n.clone(), row.clone(), l.owner.clone());
+                confirm(&w, &crate::i18n::f("Sign out of {host}?", &[("host", &name as &dyn std::fmt::Display)]), crate::i18n::t("Backup stops for this account, and its offline albums and thumbnails leave this phone. Your photos stay on the server."), crate::i18n::t("Sign out"), move || {
+                    let (g, n, row, owner, gone) = (g.clone(), n.clone(), row.clone(), owner.clone(), owner.clone());
+                    run(&w2, account::remove_left(owner), move |()| {
+                        crate::backup::account_gone(&gone);
+                        g.remove(&row);
+                        n.set(n.get() - 1);
+                        g.set_visible(n.get() > 0);
+                    });
+                });
+            });
+            g.add(&row);
+        }
+    });
 }
 
 /// Where the account is signed in; sign one or all others out.

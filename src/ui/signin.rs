@@ -19,19 +19,27 @@ use crate::ui::{util, window::Window};
 pub const OAUTH_REDIRECT: &str = "app.immich:///oauth-callback";
 
 pub fn page(win: &Window) -> adw::NavigationPage {
+    make(win, crate::i18n::t("Your Immich photo library and backup."), "")
+}
+
+/// The saved sign-in is gone: says so, with the address of the server filled in.
+pub fn again(win: &Window, address: &str) -> adw::NavigationPage {
+    make(win, crate::i18n::t("The saved sign-in can't be read any more. Sign in again."), address)
+}
+
+fn make(win: &Window, about: &str, address: &str) -> adw::NavigationPage {
     let page = adw::PreferencesPage::new();
     let intro = adw::PreferencesGroup::new();
-    let status = adw::StatusPage::builder()
-        .icon_name("com.vknxworks.ImmichCtrl")
-        .title("ImmichCtrl")
-        .description(crate::i18n::t("Your Immich photo library and backup."))
-        .build();
-    status.add_css_class("compact");
-    intro.add(&status);
+    // (Not a status page: it scrolls by itself, and was cut off as soon as the text needed a second line.)
+    let top = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(6).margin_start(12).margin_end(12).build();
+    top.append(&gtk::Image::builder().icon_name("com.vknxworks.ImmichCtrl").pixel_size(80).build());
+    top.append(&gtk::Label::builder().label("ImmichCtrl").css_classes(["title-2"]).build());
+    top.append(&gtk::Label::builder().label(about).wrap(true).justify(gtk::Justification::Center).build());
+    intro.add(&top);
     page.add(&intro);
 
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).description(crate::i18n::t("The address you open Immich at, like photos.example.com or http://192.168.0.10:2283")).build();
-    let server = adw::EntryRow::builder().title(crate::i18n::t("Server address")).build();
+    let server = adw::EntryRow::builder().title(crate::i18n::t("Server address")).text(address).build();
     server.set_input_purpose(gtk::InputPurpose::Url);
     g.add(&server);
     page.add(&g);
@@ -195,6 +203,9 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             crate::data::prefs::save(&p);
             crate::ui::local::phone_home(&w);
         });
+    }
+    if win.account().is_none() {
+        crate::ui::account::left(win, &page);
     }
     util::toolbar_page(crate::i18n::t("Sign in"), &crate::ui::util::back_bar(), &page)
 }

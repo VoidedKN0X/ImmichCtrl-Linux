@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the app keeps on this phone of each signed-in account, apart from the others: a folder in the cache
 //! (the list of photos, thumbnails, previews, videos) and one in the data (what was backed up, offline
-//! albums). Signing out removes both.
+//! albums). Signing out removes both, and nothing else does: an account that is missing from the keyring may
+//! come back.
 //!
 //! An account's folder is made when it signs in and at no other time: something that still comes in after
 //! signing out (a thumbnail on its way, a backup that was running) finds no folder and isn't kept.
@@ -38,7 +39,7 @@ fn app(base: PathBuf) -> PathBuf {
 fn cache_root() -> PathBuf {
     app(gtk::glib::user_cache_dir())
 }
-fn data_root() -> PathBuf {
+pub fn data_root() -> PathBuf {
     app(gtk::glib::user_data_dir())
 }
 
@@ -63,6 +64,8 @@ pub fn open(owner: &str) {
         return;
     }
     let _in = GATE.write().unwrap_or_else(|e| e.into_inner());
+    // (Signed in again: what a sign-out couldn't remove stays now.)
+    let _ = std::fs::remove_file(signed_out(&data_root()).join(owner));
     for d in [cache(owner), data(owner)] {
         // (Offline albums and thumbnails: for this user only.)
         let _ = crate::data::guard::private_dir(&d);
@@ -132,6 +135,68 @@ fn gone(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_err()
 }
 
+/// Whose folder this is, for [left]: its name and its server.
+pub fn name(owner: &str, name: &str, server: &str) {
+    write(&data(owner), WHO, format!("{name}\n{server}").as_bytes());
+}
+const WHO: &str = "account";
+
+/// An account that isn't signed in, of which there still is something here: its sign-in was lost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Left {
+    pub owner: String,
+    /// (Both empty: from a version that didn't note them.)
+    pub name: String,
+    pub server: String,
+}
+
+/// `owners`: everyone who is signed in.
+pub fn left(owners: &[String]) -> Vec<Left> {
+    left_in(&cache_root(), &data_root(), owners)
+}
+
+fn left_in(cache: &Path, data: &Path, owners: &[String]) -> Vec<Left> {
+    let dirs = [data, cache].into_iter().flat_map(|r| std::fs::read_dir(r.join("accounts")).into_iter().flatten().flatten());
+    let mut names: Vec<String> = dirs.map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| folder(n) == n && !owners.contains(n)).collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|owner| {
+            let who = std::fs::read_to_string(data.join("accounts").join(&owner).join(WHO)).unwrap_or_default();
+            let (name, server) = who.split_once('\n').unwrap_or_default();
+            Left { owner, name: name.into(), server: server.into() }
+        })
+        .collect()
+}
+
+/// The accounts that are being signed out, a file each, until nothing of them is left.
+fn signed_out(data: &Path) -> PathBuf {
+    data.join("signed-out")
+}
+/// Stands there for what earlier versions kept without saying whose it was: it goes with the last account.
+const UNKNOWN: &str = "last";
+
+/// You sign this account out, `last` when no other one stays: noted before it leaves the keyring, so that [sweep]
+/// finishes it when ImmichCtrl is ended in between.
+pub fn leaving(owner: &str, last: bool) -> std::io::Result<()> {
+    leaving_in(&data_root(), owner, last)
+}
+
+fn leaving_in(data: &Path, owner: &str, last: bool) -> std::io::Result<()> {
+    let d = signed_out(data);
+    std::fs::create_dir_all(&d)?;
+    std::fs::write(d.join(folder(owner)), b"")?;
+    if last { std::fs::write(d.join(UNKNOWN), b"") } else { Ok(()) }
+}
+
+/// The account stays after all.
+pub fn staying(owner: &str) {
+    for n in [folder(owner), UNKNOWN] {
+        let _ = std::fs::remove_file(signed_out(&data_root()).join(n));
+    }
+}
+
 /// Signed out: nothing of this account stays. False when something couldn't be removed.
 pub fn forget(owner: &str) -> bool {
     let tiles = std::fs::read_dir(gtk::glib::user_cache_dir().join("shumate")).into_iter().flatten().flatten();
@@ -155,12 +220,21 @@ fn forget_in(cache: &Path, data: &Path, owner: &str) -> bool {
     for d in OLD_CACHE.iter().chain(&PASSING) {
         ok &= gone(&cache.join(d));
     }
+    let notes = signed_out(data);
+    if notes.join(UNKNOWN).exists() && gone(&data.join("offline")) & gone(&data.join("backup.json")) {
+        ok &= gone(&notes.join(UNKNOWN));
+    }
+    if ok {
+        gone(&notes.join(folder(owner)));
+        let _ = std::fs::remove_dir(notes); // (only when empty)
+    }
     ok
 }
 
-/// At the start: removes what is left of accounts that aren't signed in, and what earlier versions kept in
+/// At the start: removes what is left of accounts you signed out ([leaving]), and what earlier versions kept in
 /// the cache of all accounts together (it can't be told whose that is; it is fetched again when needed).
-/// `owners`: everyone who is signed in, as the keyring said it. Never called when that isn't known.
+/// `owners`: everyone who is signed in, as the keyring said it. An account that is neither signed in nor signed
+/// out keeps everything: its sign-in was lost, and it may sign in again.
 pub fn sweep(owners: &[String]) {
     let old = sweep_in(&cache_root(), &data_root(), owners);
     // (Up to a gigabyte of small files: not while the app waits to show itself.)
@@ -175,17 +249,20 @@ fn sweep_in(cache: &Path, data: &Path, owners: &[String]) -> Vec<PathBuf> {
     for d in OLD_CACHE.iter().chain(&PASSING) {
         let _ = std::fs::rename(cache.join(d), cache.join(format!("old-{}-{d}", std::process::id())));
     }
-    if owners.is_empty() {
-        gone(&data.join("offline"));
-        gone(&data.join("backup.json"));
-    }
-    for root in [cache, data] {
-        for e in std::fs::read_dir(root.join("accounts")).into_iter().flatten().flatten() {
-            if !owners.iter().any(|o| e.file_name() == folder(o)) {
-                gone(&e.path());
-            }
+    let notes = signed_out(data);
+    for e in std::fs::read_dir(&notes).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let done = if name == UNKNOWN {
+            // (Somebody is signed in: ended before the last account left the keyring.)
+            !owners.is_empty() || gone(&data.join("offline")) & gone(&data.join("backup.json"))
+        } else {
+            owners.contains(&name) || folder(&name) != name || [cache, data].iter().all(|r| gone(&r.join("accounts").join(&name)))
+        };
+        if done {
+            gone(&e.path());
         }
     }
+    let _ = std::fs::remove_dir(notes); // (only when empty)
     std::fs::read_dir(cache).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("old-")).map(|e| e.path()).collect()
 }
 
@@ -285,8 +362,27 @@ mod tests {
     }
 
     #[test]
-    fn accounts_that_are_gone_are_swept() {
+    fn only_accounts_that_were_signed_out_are_swept() {
         let (c, d) = dirs("sweep");
+        // Not signed in, but never signed out either: the keyring lost them, or somebody else signed in.
+        for owners in [vec![], vec!["cc".to_string()]] {
+            sweep_in(&c, &d, &owners);
+            for a in ["c/accounts/aa/thumbnail/f", "c/accounts/bb/timeline/f", "d/accounts/aa/offline/al1/f", "d/accounts/bb/f", "d/offline/old/f", "d/backup.json"] {
+                assert!(c.parent().unwrap().join(a).exists(), "{a}");
+            }
+        }
+        write(&d.join("accounts/aa"), WHO, b"Alice\nhttps://alice.example.org");
+        let l = left_in(&c, &d, &["bb".into()]);
+        assert_eq!(l, [Left { owner: "aa".into(), name: "Alice".into(), server: "https://alice.example.org".into() }]);
+        assert_eq!(left_in(&c, &d, &[]).len(), 2);
+        // Noted, but ended before it left the keyring: still signed in.
+        leaving_in(&d, "aa", true).unwrap();
+        sweep_in(&c, &d, &["aa".into(), "bb".into()]);
+        assert!(d.join("accounts/aa/offline/al1/f").exists() && d.join("backup.json").exists() && !signed_out(&d).exists());
+        let _ = std::fs::remove_dir_all(c.parent().unwrap());
+
+        let (c, d) = dirs("sweep");
+        leaving_in(&d, "aa", false).unwrap();
         let old = sweep_in(&c, &d, &["bb".into()]);
         assert_eq!(old.len(), 3);
         // Cut off before they were deleted: the next start finds them.
@@ -295,7 +391,9 @@ mod tests {
         assert!(c.join("accounts/bb/timeline/f").exists());
         // Someone is signed in: these may be theirs, and find their account later.
         assert!(d.join("offline/old/f").exists() && d.join("backup.json").exists());
+        leaving_in(&d, "bb", true).unwrap();
         sweep_in(&c, &d, &[]);
+        assert!(!signed_out(&d).exists());
         assert!(!c.join("accounts/bb").exists() && !d.join("offline").exists() && !d.join("backup.json").exists());
         assert!(d.join("lock.json").exists());
         let _ = std::fs::remove_dir_all(c.parent().unwrap());

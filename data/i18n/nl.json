@@ -1089,5 +1089,7 @@
 "Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Geback-upt, maar niet alles staat in zijn album: {e}\nTik op ‘Opnieuw indelen in albums’ om het opnieuw te proberen.",
 "Leave read-only mode?": "Alleen-lezenmodus verlaten?",
 "Everything can be changed and deleted again.": "Alles kan weer worden gewijzigd en verwijderd.",
-"Turn off": "Uitzetten"
+"Turn off": "Uitzetten",
+"Accounts whose sign-in is gone": "Accounts waarvan de aanmelding weg is",
+"What ImmichCtrl kept of them on this phone is still here, and is used again when you sign in. Tap an account to remove it.": "Wat ImmichCtrl ervan op deze telefoon heeft bewaard, is er nog en wordt weer gebruikt als je je aanmeldt. Tik op een account om het te verwijderen."
 }

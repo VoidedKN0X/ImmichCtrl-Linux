@@ -324,8 +324,9 @@ pub fn check_pin(pin: &str) -> PinResult {
         return PinResult::LockedOut;
     }
     // No answer from the keyring isn't a wrong PIN: the try doesn't count.
-    // (Said soon: other questions of the start may be waiting for it too.)
-    let ask = async { tokio::time::timeout(std::time::Duration::from_secs(6), guard::keyring(crate::app_id(), PIN, guard::Secret::Get)).await.unwrap_or(Err(())) };
+    // (No limit of its own: every step has one in guard.rs, and the question about the keyring's password stays up
+    // for two minutes, so there is time to type it.)
+    let ask = guard::keyring(crate::app_id(), PIN, guard::Secret::Get);
     let stored = match block(ask) {
         Ok(Some(v)) => String::from_utf8(v).unwrap_or_default(),
         Ok(None) => return PinResult::KeyGone,

@@ -200,11 +200,26 @@ thread_local! {
     static HINT: gtk::glib::WeakRef<gtk::Label> = gtk::glib::WeakRef::new();
 }
 
+thread_local! {
+    /// A PIN is being checked and the keyring takes its time: the message says so, whatever the fingerprint reader reports.
+    static WAITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A message on the lock screen: the app's own messages are hidden under it.
 pub fn say(text: &str) {
+    if WAITS.with(|w| w.get()) {
+        return;
+    }
     if let Some(l) = HINT.with(|h| h.upgrade()) {
         l.set_label(text);
         l.set_visible(true);
+    }
+}
+
+/// `text` is no longer so: it goes, unless the lock screen says something else by now.
+pub fn unsay(text: &str) {
+    if let Some(l) = HINT.with(|h| h.upgrade()).filter(|l| l.label() == text) {
+        l.set_visible(false);
     }
 }
 
@@ -433,7 +448,19 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
             let at = lock::locks();
             // Checking is slow on purpose: off the main thread.
             rt::spawn_local(async move {
-                let (r, proof) = gtk::gio::spawn_blocking(move || lock::prove(&pin, at)).await.unwrap_or((lock::PinResult::Wrong, None));
+                let mut check = Box::pin(gtk::gio::spawn_blocking(move || lock::prove(&pin, at)));
+                let r = match gtk::glib::future_with_timeout(std::time::Duration::from_secs(3), &mut check).await {
+                    Ok(r) => r,
+                    // The keyring takes its time: the page says what it waits for.
+                    Err(_) => {
+                        say(crate::i18n::t("Waiting for the keyring"));
+                        WAITS.with(|w| w.set(true));
+                        let r = check.await;
+                        WAITS.with(|w| w.set(false));
+                        r
+                    }
+                };
+                let (r, proof) = r.unwrap_or((lock::PinResult::Wrong, None));
                 match r {
                     lock::PinResult::Ok => {
                         unlock();

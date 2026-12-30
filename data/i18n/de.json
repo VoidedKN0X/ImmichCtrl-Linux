@@ -1089,5 +1089,7 @@
 "Backed up, but not all of it is in its album: {e}\nTap \"Reorganise into albums\" to try again.": "Gesichert, aber nicht alles ist im passenden Album: {e}\nTippe auf „In Alben einsortieren“, um es noch einmal zu versuchen.",
 "Leave read-only mode?": "Nur-Lesen-Modus verlassen?",
 "Everything can be changed and deleted again.": "Alles kann wieder geändert und gelöscht werden.",
-"Turn off": "Ausschalten"
+"Turn off": "Ausschalten",
+"Accounts whose sign-in is gone": "Konten, deren Anmeldung fehlt",
+"What ImmichCtrl kept of them on this phone is still here, and is used again when you sign in. Tap an account to remove it.": "Was ImmichCtrl von ihnen auf diesem Telefon behalten hat, ist noch da und wird wieder verwendet, wenn du dich anmeldest. Tippe auf ein Konto, um es zu entfernen."
 }

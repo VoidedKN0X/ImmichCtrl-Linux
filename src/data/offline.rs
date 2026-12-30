@@ -152,44 +152,28 @@ pub fn remove(owner: &str, id: &str) {
     let _ = std::fs::remove_dir_all(root(owner).join(folder(id)));
 }
 
-/// Albums from a version that didn't note whose they are go to the account whose server has them. One that
-/// no signed-in account can open (kept by somebody who signed out since) goes to the phone's trash. While
-/// a server can't be asked, they stay where they are and aren't listed.
+/// Albums from a version that didn't note whose they are go to the account whose server has them. The others
+/// stay where they are and aren't listed: whose they are may sign in again. They go with the last account that is
+/// signed out (kept.rs).
 pub async fn adopt_old(clients: &[crate::api::Client]) {
-    let gone = |p: &std::path::Path| gtk::gio::prelude::FileExt::trash(&gtk::gio::File::for_path(p), gtk::gio::Cancellable::NONE).is_ok();
-    adopt_in(&old_root(), clients, &gone).await
+    adopt_in(&old_root(), clients).await
 }
 
-async fn adopt_in(old: &std::path::Path, clients: &[crate::api::Client], trash: &(dyn Fn(&std::path::Path) -> bool + Sync)) {
+async fn adopt_in(old: &std::path::Path, clients: &[crate::api::Client]) {
     let dirs: Vec<PathBuf> = std::fs::read_dir(old).into_iter().flatten().flatten().map(|e| e.path()).collect();
     for dir in dirs {
         let id = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let (mut whose, mut sure) = (None, !clients.is_empty());
         for c in clients {
-            match c.album(&id).await {
-                Ok(a) if a.id == id => {
-                    whose = Some(c.owner.clone());
-                    break;
-                }
-                // Immich says 400 for an album that isn't there or isn't yours. Anything else (a page of
-                // something in between, a server that doesn't know the call) says nothing about the album.
-                Err(e) if e.downcast_ref::<crate::api::ApiError>().is_some_and(|e| e.told && e.status.as_u16() == 400) => {}
-                _ => sure = false,
+            if !c.album(&id).await.is_ok_and(|a| a.id == id) {
+                continue;
             }
-        }
-        match whose {
-            Some(owner) => {
-                if let Ok(to) = make(&owner, &id) {
-                    // (Onto the empty folder just made; one that has photos already stays as it is.)
-                    if let Err(e) = std::fs::rename(&dir, &to) {
-                        tracing::warn!("offline album not taken over: {e}");
-                    }
+            if let Ok(to) = make(&c.owner, &id) {
+                // (Onto the empty folder just made; one that has photos already stays as it is.)
+                if let Err(e) = std::fs::rename(&dir, &to) {
+                    tracing::warn!("offline album not taken over: {e}");
                 }
             }
-            None if sure => {
-                trash(&dir);
-            }
-            None => {}
+            break;
         }
     }
     let _ = std::fs::remove_dir(old); // (only when empty)
@@ -209,11 +193,6 @@ mod tests {
             std::fs::create_dir_all(d.join(a)).unwrap();
             std::fs::write(d.join(a).join("p1-a.jpg"), b"x").unwrap();
         }
-        let trashed = std::sync::Mutex::new(vec![]);
-        let trash = |p: &std::path::Path| {
-            trashed.lock().unwrap().push(p.file_name().unwrap().to_string_lossy().to_string());
-            std::fs::remove_dir_all(p).is_ok()
-        };
         let has = |id: &'static str, owner: &str| {
             let mut c = serve(move |_, path, _| if path.contains(id) { Answer::Json(200, format!(r#"{{"id":"{id}","albumName":"A"}}"#)) } else { Answer::Json(400, r#"{"message":"Not found or no album.read access"}"#.into()) }).client;
             c.owner = owner.into();
@@ -224,21 +203,22 @@ mod tests {
         kept::open(&b);
         // A server that doesn't answer: nothing is thrown away.
         let dead = serve(|_, _, _| Answer::HangUp).client;
-        adopt_in(&d, &[has("mine", &a), dead], &trash).await;
+        adopt_in(&d, &[has("mine", &a), dead]).await;
         assert!(root(&a).join("mine/p1-a.jpg").exists() && !d.join("mine").exists());
-        assert!(d.join("theirs/p1-a.jpg").exists() && d.join("unknown/p1-a.jpg").exists() && trashed.lock().unwrap().is_empty());
+        assert!(d.join("theirs/p1-a.jpg").exists() && d.join("unknown/p1-a.jpg").exists());
         // Refusals that aren't Immich's word about the album: they stay too.
         for (code, body) in [(404, r#"{"message":"Cannot GET /api/albums/unknown"}"#), (404, "<html>"), (400, "<html>"), (403, "{}")] {
-            adopt_in(&d, &[serve(move |_, _, _| Answer::Json(code, body.into())).client], &trash).await;
-            assert!(d.join("unknown/p1-a.jpg").exists() && trashed.lock().unwrap().is_empty(), "{code} {body}");
+            adopt_in(&d, &[serve(move |_, _, _| Answer::Json(code, body.into())).client]).await;
+            assert!(d.join("unknown/p1-a.jpg").exists(), "{code} {body}");
         }
         // Nobody signed in: not known either.
-        adopt_in(&d, &[], &trash).await;
+        adopt_in(&d, &[]).await;
         assert!(d.join("unknown").exists());
-        adopt_in(&d, &[has("mine", &a), has("theirs", &b)], &trash).await;
+        adopt_in(&d, &[has("mine", &a), has("theirs", &b)]).await;
         assert!(root(&b).join("theirs/p1-a.jpg").exists());
-        assert_eq!(*trashed.lock().unwrap(), ["unknown"]);
-        assert!(!d.exists());
+        // Nobody here has it: it stays for who may sign in again.
+        assert!(d.join("unknown/p1-a.jpg").exists());
+        std::fs::remove_dir_all(&d).unwrap();
         // Each account sees its own only.
         save(&b, &OfflineAlbum { id: "theirs".into(), name: "T".into(), files: vec!["/old/place/p1-a.jpg".into()] }).ok();
         kept::forget(&a);

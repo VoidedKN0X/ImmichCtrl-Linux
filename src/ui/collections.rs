@@ -860,7 +860,10 @@ pub fn partners(win: &Window, client: Client) {
                 if theirs.is_empty() {
                     with.set_description(Some(t("No one yet")));
                 }
-                for p in theirs {
+                for mut p in theirs {
+                    if p.name.is_empty() {
+                        p.name = p.email.clone();
+                    }
                     let row = adw::ActionRow::builder().title(glib::markup_escape_text(&p.name)).subtitle(t("Also in Photos")).activatable(true).build();
                     row.add_prefix(&adw::Avatar::new(40, Some(&p.name), true));
                     let sw = gtk::Switch::builder().active(p.in_timeline.unwrap_or(false)).valign(gtk::Align::Center).tooltip_text(t("Also in Photos")).build();
@@ -1005,8 +1008,16 @@ pub fn tags(win: &Window, client: Client) {
         }
     });
     pull_loads(&page, &refresh, load.clone());
-    // Also when coming back from a tag that was deleted.
-    nav.connect_shown(move |_| load());
+    load();
+    // Also when coming back from a tag that was deleted. (Pushed before anything is on screen, the page never says "shown".)
+    let away = Rc::new(Cell::new(false));
+    let left = away.clone();
+    nav.connect_hidden(move |_| left.set(true));
+    nav.connect_shown(move |_| {
+        if away.replace(false) {
+            load();
+        }
+    });
 }
 
 /// The photos with one tag; the tag can be deleted from its menu.
@@ -1320,7 +1331,7 @@ impl Dups {
                 count();
             });
             col.append(&b);
-            col.append(&gtk::Label::builder().label(&a.original_file_name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).css_classes(["caption-heading"]).build());
+            col.append(&gtk::Label::builder().label(&a.original_file_name).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(3).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).css_classes(["caption-heading"]).build());
             col.append(&gtk::Label::builder().label(copy_facts(a)).xalign(0.0).wrap(true).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).css_classes(["caption", "dim-label"]).build());
             line.append(&col);
         }

@@ -284,14 +284,13 @@ impl Window {
                 }
             };
             waiting.set(false);
+            crate::ui::lock::unsay(crate::i18n::t("This phone's keyring isn't answering, and it keeps your sign-in. ImmichCtrl goes on by itself when it answers."));
             match found {
                 Ok(Some(a)) => this.signed_in(a),
                 _ if crate::data::prefs::load().phone_only => crate::ui::local::phone_home(&this),
-                Ok(None) => this.show_sign_in(),
-                Err(e) => {
-                    this.show_sign_in();
-                    this.toast(&util::humanize(&e));
-                }
+                Ok(None) if account::gone().is_none() => this.show_sign_in(),
+                // The account is gone from the keyring, or can't be read: why you have to sign in stays on the page.
+                _ => this.sign_in_page(signin::again(&this, account::gone().as_deref().unwrap_or_default())),
             }
             STARTED.set(true);
             BEGUN.notify_waiters();
@@ -315,7 +314,11 @@ impl Window {
     }
 
     pub fn show_sign_in(&self) {
-        self.0.nav.replace(&[signin::page(self)]);
+        self.sign_in_page(signin::page(self));
+    }
+
+    fn sign_in_page(&self, page: adw::NavigationPage) {
+        self.0.nav.replace(&[page]);
         self.tell_unreadable(None);
         // Test instances only (IMMICHCTRL_TEST=1): IMMICHCTRL_TEST_LOGIN="server|email|password"
         // signs in without typing.
@@ -336,6 +339,9 @@ impl Window {
         crate::data::thumbs::forget_memory();
         if let Some(c) = self.client() {
             crate::data::kept::open(&c.owner);
+            if let Some(a) = self.account() {
+                a.note();
+            }
             crate::backup::adopt_old(&c.owner);
             crate::backup::note_account(&c.owner);
             crate::ui::actions::learn_server(c);

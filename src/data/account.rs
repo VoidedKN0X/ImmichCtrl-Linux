@@ -58,6 +58,11 @@ impl Account {
         format!("{}|{}", self.server, self.user_id)
     }
 
+    /// Its folder says whose it is, for when the sign-in is lost one day ([left]).
+    pub fn note(&self) {
+        crate::data::kept::name(&self.mark(), &self.name, self.server.trim_end_matches("/api"));
+    }
+
     /// The name of this account's folders on the phone.
     pub fn mark(&self) -> String {
         crate::data::kept::mark(&self.key())
@@ -128,6 +133,14 @@ fn active_path() -> std::path::PathBuf {
     gtk::glib::user_config_dir().join("immichctrl").join("active-account")
 }
 
+/// The keyring answers that it holds no account, though one is in use here and wasn't signed out (that removes
+/// [active_path]): the address of its server. Its item was deleted, or the keyring was made anew.
+pub fn gone() -> Option<String> {
+    let key = std::fs::read_to_string(active_path()).ok()?;
+    let (server, _) = key.trim().split_once('|')?;
+    Some(server.trim_end_matches("/api").to_string())
+}
+
 /// The account in use (the last one chosen, else the first).
 pub async fn load() -> Result<Option<Account>> {
     let list = all().await?;
@@ -135,8 +148,8 @@ pub async fn load() -> Result<Option<Account>> {
     Ok(list.iter().find(|a| a.key() == want.trim()).cloned().or_else(|| list.first().cloned()))
 }
 
-/// [load] at the start of the app: what is left on the phone of accounts that aren't signed in goes, and
-/// what earlier versions kept without saying whose it was finds its account.
+/// [load] at the start of the app: what is left on the phone of accounts you signed out goes (never of one that is
+/// only missing), and what earlier versions kept without saying whose it was finds its account.
 pub async fn start() -> Result<Option<Account>> {
     let list = all().await?;
     if ask(ASIDE, Secret::Get).await?.is_none() {
@@ -153,6 +166,9 @@ async fn adopt_offline(list: Vec<Account>) {
     if clients.len() == list.len() {
         for c in &clients {
             crate::data::kept::open(&c.owner);
+        }
+        for a in &list {
+            a.note();
         }
         crate::data::offline::adopt_old(&clients).await;
     }
@@ -201,8 +217,14 @@ pub async fn sign_out_everywhere() {
 /// Signs out: the account and all that is kept of it leave this phone, then its server is told that the
 /// sign-in ends (for as long as that takes it; without a connection the phone is clean all the same).
 pub async fn sign_out(a: &Account) -> Result<()> {
-    remove(a).await?;
     let owner = a.mark();
+    // (What was kept without saying whose it was may be of an account whose sign-in is lost.)
+    let last = all().await?.iter().all(|x| x.key() == a.key()) && left().await?.is_empty();
+    crate::data::kept::leaving(&owner, last)?;
+    if let Err(e) = remove(a).await {
+        crate::data::kept::staying(&owner);
+        return Err(e);
+    }
     if !tokio::task::spawn_blocking(move || crate::data::kept::forget(&owner)).await? {
         tracing::warn!("not everything of the account could be removed; tried again at the next start");
     }
@@ -210,6 +232,42 @@ pub async fn sign_out(a: &Account) -> Result<()> {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), c.logout()).await;
     }
     Ok(())
+}
+
+/// The accounts of which something is kept here though they aren't signed in: their sign-in was lost.
+pub async fn left() -> Result<Vec<crate::data::kept::Left>> {
+    let owners: Vec<String> = signed_in().await?.iter().map(Account::mark).collect();
+    let mut l = tokio::task::spawn_blocking(move || crate::data::kept::left(&owners)).await?;
+    // (Its folder doesn't say it yet: lost before the first start of a version that notes it.)
+    if let Some(server) = gone() {
+        let mark = crate::data::kept::mark(std::fs::read_to_string(active_path()).unwrap_or_default().trim());
+        l.iter_mut().filter(|x| x.owner == mark && x.server.is_empty()).for_each(|x| x.server = server.clone());
+    }
+    Ok(l)
+}
+
+/// Who is signed in; nobody when the list can't be read any more.
+async fn signed_in() -> Result<Vec<Account>> {
+    match all().await {
+        Err(e) if e.is::<Unreadable>() => Ok(vec![]),
+        r => r,
+    }
+}
+
+/// Removes what is kept of an account that isn't signed in any more ([left]).
+pub async fn remove_left(owner: String) -> Result<()> {
+    let list = signed_in().await?;
+    anyhow::ensure!(!list.iter().any(|a| a.mark() == owner), "signed in");
+    let last = list.is_empty() && left().await?.iter().all(|l| l.owner == owner);
+    if crate::data::kept::mark(std::fs::read_to_string(active_path()).unwrap_or_default().trim()) == owner {
+        std::fs::remove_file(active_path())?;
+    }
+    tokio::task::spawn_blocking(move || {
+        crate::data::kept::leaving(&owner, last)?;
+        anyhow::ensure!(crate::data::kept::forget(&owner), "not everything could be removed");
+        Ok(())
+    })
+    .await?
 }
 
 /// Removes one account (sign out); the others stay.
@@ -296,10 +354,42 @@ mod tests {
         assert!(start().await.is_err_and(|e| e.is::<Unreadable>()) && other.exists());
         RING.lock().unwrap().0.remove(ONE);
         RING.lock().unwrap().0.insert(LIST.into(), list);
+        // Taken out of the keyring, without signing out: known, and nothing of it is thrown away.
+        let list = RING.lock().unwrap().0.remove(LIST).unwrap();
+        let aside = RING.lock().unwrap().0.remove(ASIDE).unwrap();
+        assert!(start().await.unwrap().is_none() && gone().is_some_and(|s| s == "https://alice.example.org") && dir.exists() && other.exists());
+        RING.lock().unwrap().0.insert(LIST.into(), list);
+        RING.lock().unwrap().0.insert(ASIDE.into(), aside);
         remove(&who("alice")).await.unwrap();
+        assert!(gone().is_none());
         assert!(load().await.unwrap().is_none() && !RING.lock().unwrap().0.contains_key(LIST) && !RING.lock().unwrap().0.contains_key(ASIDE) && !active_path().exists());
+        // Nobody signed "dave" out. (sign_out does the rest: kept.rs.)
         start().await.unwrap();
-        assert!(!other.exists());
+        assert!(other.exists());
+        assert!(left().await.unwrap().iter().any(|l| l.owner == who("dave").mark()));
+        remove_left(who("dave").mark()).await.unwrap();
+        assert!(!other.exists() && !left().await.unwrap().iter().any(|l| l.owner == who("dave").mark()));
+        start().await.unwrap();
         let _ = std::fs::remove_dir_all(dir);
+        // Alice's sign-in is lost and Bob signs out: what was kept without saying whose it was may be Alice's, and stays
+        // until she is removed too.
+        let (old, note) = (crate::data::kept::data_root().join("offline"), crate::data::kept::data_root().join("backup.json"));
+        std::fs::create_dir_all(old.join("al1")).unwrap();
+        std::fs::write(&note, b"{}").unwrap();
+        for l in left().await.unwrap() {
+            remove_left(l.owner).await.unwrap();
+        }
+        std::fs::create_dir_all(old.join("al1")).unwrap();
+        std::fs::write(&note, b"{}").unwrap();
+        std::fs::create_dir_all(crate::data::kept::data(&who("alice").mark())).unwrap();
+        // (Port 1 answers nobody: telling the server ends at once.)
+        let bob = Account { server: "http://127.0.0.1:1/api".into(), ..who("bob") };
+        save(&bob).await.unwrap();
+        sign_out(&bob).await.unwrap();
+        assert!(load().await.unwrap().is_none() && old.join("al1").exists() && note.exists());
+        start().await.unwrap();
+        assert!(old.join("al1").exists() && note.exists());
+        remove_left(who("alice").mark()).await.unwrap();
+        assert!(!old.exists() && !note.exists());
     }
 }
