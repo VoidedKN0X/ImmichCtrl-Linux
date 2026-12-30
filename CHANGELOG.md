@@ -4,6 +4,16 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.34 (2026-12-30)
+
+When the server can't be reached while your kept photos still show, that is now said: once, and again only after the server had answered in between. The app lock's page keeps the PIN field and its message in sight, also with the phone on its side. When "Forgot PIN?" isn't confirmed, the page says that nothing was deleted.
+
+Places says when there is nothing to show, Folders scrolls and no longer says "Nothing here yet" below its folders, and the Photos tab has its own symbol. At large text the Library shows one tile per row, and the names of people, albums and pages go on in a second line. In German your device is called "Telefon" everywhere.
+
+JPEG XL pictures are no longer opened: a damaged one could keep the system's picture reader busy for ever and stop the app from answering.
+
+Tested on a Fairphone 6: updating over 1.0.33 with an app PIN and unlocking. The rest was seen in the same system on a PC, with a made-up server. Turning the phone itself and a finger on the screen were not tried.
+
 ## v1.0.33 (2026-12-29)
 
 Moving the map of your photos to the right with one finger moves the map, also with a quick drag. Before, a quick drag could close the page. From the left edge of the screen the swipe still goes back.
