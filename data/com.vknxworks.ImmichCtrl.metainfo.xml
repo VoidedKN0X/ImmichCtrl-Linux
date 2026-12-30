@@ -86,6 +86,15 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.35" date="2026-12-30">
+      <description>
+        <p>When an account's sign-in was missing on the phone, ImmichCtrl deleted what it kept for that account: offline albums and the note of what was backed up. Now only signing out yourself, or removing the account, deletes them. ImmichCtrl says that the sign-in is missing, fills in the server's address, and uses everything again once you sign in. Your photos on the server were never touched.</p>
+        <p>Accounts whose sign-in is gone are listed on the sign-in page and under Servers and accounts, where you can remove them.</p>
+        <p>A PIN typed while the phone asks for the keyring's password now says "Waiting for the keyring", and ImmichCtrl opens by itself after the answer.</p>
+        <p>The Tags page could stay empty when it was opened right at the start.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.35</url>
+    </release>
     <release version="1.0.34" date="2026-12-30">
       <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.34</url>
     </release>

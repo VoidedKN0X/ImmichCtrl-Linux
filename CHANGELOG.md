@@ -4,6 +4,20 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.35 (2026-12-30)
+
+when an account's sign-in was missing on the phone, ImmichCtrl deleted what it kept for that account: offline albums and the note of what was backed up. Now only signing out yourself, or removing the account, deletes them. ImmichCtrl says that the sign-in is missing, fills in the server's address, and uses everything again once you sign in. Your photos on the server were never touched.
+
+**New:** accounts whose sign-in is gone are listed on the sign-in page and under Servers and accounts, where you can remove them.
+
+**Fixed:** a PIN typed while the phone asks for the keyring's password now says "Waiting for the keyring", and ImmichCtrl opens by itself after the answer.
+
+**Fixed:** the Tags page could stay empty when it was opened right at the start.
+
+**Better with large text:** whole file names under Duplicates, and the sign-in page is no longer cut off. A partner without a name is shown by e-mail address.
+
+Checked on a PC with the phone's system, a stand-in for an Immich 4 server and made-up photos: the sign-in taken out of the keyring with an offline album on the phone, then signed in again as the same person and as somebody else, the account removed, and "Forgot PIN?" (all of it is gone then, also after a restart); signing out while the keyring refuses the change (nothing is deleted); the app lock with a late keyring; 18 pages with normal and large text and with very long names; 400 starts one after another, half of them with the app lock on and half on one processor core. On a Fairphone 6: updated over 1.0.34 with an app PIN, an account, an offline album and a backup note. All three were there after the update and after five more starts, and nothing was uploaded by itself. Not tried: a real Immich server, a real finger on the screen.
+
 ## v1.0.34 (2026-12-30)
 
 When the server can't be reached while your kept photos still show, that is now said: once, and again only after the server had answered in between. The app lock's page keeps the PIN field and its message in sight, also with the phone on its side. When "Forgot PIN?" isn't confirmed, the page says that nothing was deleted.
