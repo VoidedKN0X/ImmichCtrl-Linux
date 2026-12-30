@@ -455,6 +455,7 @@ impl Page {
     fn activity(self: &Rc<Self>) {
         let list = sheet::list();
         let entry = gtk::Entry::builder().placeholder_text(t("Say something")).hexpand(true).build();
+        crate::ui::hint::fits(&entry);
         let send = gtk::Button::builder().icon_name("send-to-symbolic").tooltip_text(t("Send")).css_classes(["circular", "suggested-action"]).build();
         let bar = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).build();
         bar.append(&entry);

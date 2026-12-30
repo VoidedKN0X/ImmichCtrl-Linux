@@ -212,7 +212,7 @@ pub fn say(text: &str) {
     }
     if let Some(l) = HINT.with(|h| h.upgrade()) {
         l.set_label(text);
-        l.set_visible(true);
+        l.set_visible(!text.is_empty());
     }
 }
 
@@ -267,6 +267,24 @@ async fn owner_agrees(win: &Window) -> bool {
     yes
 }
 
+/// The lock can only go when the keyring is open, and its password question can take two minutes: asked before anything is
+/// deleted. False: it stayed shut, or the app was unlocked meanwhile; nothing may be erased.
+async fn keyring_opens(win: &Window) -> bool {
+    say(crate::i18n::t("Waiting for the keyring"));
+    WAITS.with(|w| w.set(true));
+    let at = lock::locks();
+    let open = gtk::gio::spawn_blocking(lock::keyring_opens).await.unwrap_or(false);
+    WAITS.with(|w| w.set(false));
+    if !crate::ui::cover::shown(win.widget()) || lock::locks() != at {
+        return false;
+    }
+    if !open {
+        say(crate::i18n::t("This phone's keyring didn't answer, so the lock is still on. Try again."));
+        in_sight();
+    }
+    open
+}
+
 /// "Forgot PIN?": asked twice, then the phone's own password (its polkit prompt), and everything goes.
 fn forgot_pin(win: &Window) {
     let w = win.clone();
@@ -275,7 +293,7 @@ fn forgot_pin(win: &Window) {
         ask(&w.clone(), crate::i18n::t("Erase it for good?"), crate::i18n::t("This can't be undone. ImmichCtrl starts again, as if it was just installed."), crate::i18n::t("Erase everything"), move || {
             let w = w.clone();
             rt::spawn_local(async move {
-                if !owner_agrees(&w).await {
+                if !owner_agrees(&w).await || !keyring_opens(&w).await {
                     return;
                 }
                 if crate::data::reset::note() {
@@ -482,6 +500,9 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                             say(crate::i18n::t("What this phone kept to check your PIN with is gone, so no PIN can be checked. Your PIN isn't wrong. \"Forgot PIN?\" starts over."));
                         } else if r == lock::PinResult::Wrong && lock::lockout_remaining() <= 0 {
                             say(crate::i18n::t("Wrong PIN"));
+                        } else if r == lock::PinResult::Wrong {
+                            // (The wait is said above the field; what the try before it got goes.)
+                            say("");
                         }
                         sw();
                         if e.is_sensitive() {

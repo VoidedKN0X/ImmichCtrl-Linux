@@ -99,6 +99,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     let filters: Rc<RefCell<Filters>> = Default::default();
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let entry = gtk::SearchEntry::builder().placeholder_text(crate::i18n::t("Search your photos")).hexpand(true).build();
+    crate::ui::hint::fits(&entry);
     let filter_btn = gtk::Button::builder().icon_name("funnel-symbolic").tooltip_text(crate::i18n::t("Filters")).css_classes(["flat"]).build();
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     top.set_margin_start(12);
@@ -249,7 +250,9 @@ fn filters_dialog(win: &Window, client: Client, current: Filters, done: impl Fn(
     }
     let when = adw::PreferencesGroup::builder().title(crate::i18n::t("Date and type")).build();
     let after = adw::EntryRow::builder().title(crate::i18n::t("From (YYYY-MM-DD)")).text(f.borrow().after.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
+    crate::ui::hint::fits(&after);
     let before = adw::EntryRow::builder().title(crate::i18n::t("To (YYYY-MM-DD)")).text(f.borrow().before.as_deref().map(|s| &s[..10.min(s.len())]).unwrap_or("")).build();
+    crate::ui::hint::fits(&before);
     let kind = adw::ComboRow::builder().title(crate::i18n::t("Show")).model(&gtk::StringList::new(&[crate::i18n::t("Photos and videos"), crate::i18n::t("Photos"), crate::i18n::t("Videos")])).selected(match f.borrow().kind { Some("IMAGE") => 1, Some("VIDEO") => 2, _ => 0 }).build();
     let fav = adw::SwitchRow::builder().title(crate::i18n::t("Favourites only")).active(f.borrow().favourites).build();
     let arch = adw::SwitchRow::builder().title(crate::i18n::t("Include archived")).active(f.borrow().archived).build();

@@ -11,6 +11,7 @@ pub mod egg;
 pub mod free_up;
 pub mod fit;
 pub mod grid;
+pub mod hint;
 pub mod home;
 pub mod library;
 pub mod cover;

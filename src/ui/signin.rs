@@ -40,6 +40,7 @@ fn make(win: &Window, about: &str, address: &str) -> adw::NavigationPage {
 
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Server")).description(crate::i18n::t("The address you open Immich at, like photos.example.com or http://192.168.0.10:2283")).build();
     let server = adw::EntryRow::builder().title(crate::i18n::t("Server address")).text(address).build();
+    crate::ui::hint::fits(&server);
     server.set_input_purpose(gtk::InputPurpose::Url);
     g.add(&server);
     page.add(&g);
@@ -58,10 +59,17 @@ fn make(win: &Window, about: &str, address: &str) -> adw::NavigationPage {
     {
         let (expander, headers) = (expander.clone(), headers.clone());
         add_header.connect_activated(move |_| {
-            let name = adw::EntryRow::builder().title(crate::i18n::t("Header name (e.g. CF-Access-Client-Id)")).build();
+            let name = adw::EntryRow::builder().title(crate::i18n::t("Header name")).build();
+            crate::ui::hint::fits(&name);
+            crate::ui::util::said_as(&name, crate::i18n::t("Header name (e.g. CF-Access-Client-Id)"));
+            let example = gtk::Label::builder().label(crate::i18n::t("For example CF-Access-Client-Id")).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).xalign(0.0).margin_start(12).margin_end(12).margin_top(8).margin_bottom(8).css_classes(["dim-label", "caption"]).build();
             let value = adw::EntryRow::builder().title(crate::i18n::t("Value")).build();
+            crate::ui::hint::fits(&value);
             let holder = adw::ActionRow::builder().title(crate::i18n::f("Header {n}", &[("n", &(headers.borrow().len() + 1) as &dyn std::fmt::Display)])).build();
             expander.add_row(&name);
+            if headers.borrow().is_empty() {
+                expander.add_row(&example);
+            }
             expander.add_row(&value);
             headers.borrow_mut().push((name, value, holder));
         });
@@ -193,6 +201,9 @@ fn make(win: &Window, about: &str, address: &str) -> adw::NavigationPage {
     let pg = adw::PreferencesGroup::new();
     let phone = gtk::Button::builder().label(crate::i18n::t("Use without a server")).css_classes(["pill"]).build();
     crate::ui::fit::button(&phone);
+    if let Some(l) = phone.child().and_downcast::<gtk::Label>() {
+        l.set_justify(gtk::Justification::Center);
+    }
     pg.add(&phone);
     page.add(&pg);
     {
@@ -230,8 +241,10 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, pa
     if f.password_login || !f.oauth {
         let g = adw::PreferencesGroup::new();
         let email = adw::EntryRow::builder().title(crate::i18n::t("Email")).build();
+        crate::ui::hint::fits(&email);
         email.set_input_purpose(gtk::InputPurpose::Email);
         let pass = adw::PasswordEntryRow::builder().title(crate::i18n::t("Password")).build();
+        crate::ui::hint::fits(&pass);
         g.add(&email);
         g.add(&pass);
         page.add(&g);
@@ -281,6 +294,7 @@ fn methods_page(win: &Window, client: Client, f: api::models::ServerFeatures, pa
     // API key (Settings in Immich → API keys), as on Android.
     let g = adw::PreferencesGroup::builder().title(crate::i18n::t("Or use an API key")).build();
     let key = adw::PasswordEntryRow::builder().title(crate::i18n::t("API key")).show_apply_button(true).build();
+    crate::ui::hint::fits(&key);
     g.add(&key);
     page.add(&g);
     {

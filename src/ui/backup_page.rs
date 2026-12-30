@@ -123,8 +123,10 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     {
         let w = win.clone();
         since.connect_activated(move |row| {
-            let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("YYYY-MM-DD (leave empty for everything)")).text(prefs::load().backup_since).activates_default(true).build();
-            let d = adw::AlertDialog::new(Some(crate::i18n::t("Only what was taken since")), None);
+            let entry = gtk::Entry::builder().placeholder_text(crate::i18n::t("YYYY-MM-DD")).text(prefs::load().backup_since).activates_default(true).build();
+            crate::ui::hint::fits(&entry);
+            entry.update_property(&[gtk::accessible::Property::Label(crate::i18n::t("YYYY-MM-DD (leave empty for everything)"))]);
+            let d = adw::AlertDialog::new(Some(crate::i18n::t("Only what was taken since")), Some(crate::i18n::t("Empty: everything")));
             d.set_extra_child(Some(&entry));
             d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Save"))]);
             d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);

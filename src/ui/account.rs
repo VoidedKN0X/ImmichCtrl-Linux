@@ -439,6 +439,7 @@ fn key_editor(win: &Window, title: &str, ok: &str, ask_name: bool, now: &[String
     let page = adw::PreferencesPage::new();
     let top = adw::PreferencesGroup::new();
     let name = adw::EntryRow::builder().title(crate::i18n::t("Name")).visible(ask_name).build();
+    crate::ui::hint::fits(&name);
     let all = adw::SwitchRow::builder().title(crate::i18n::t("Allow everything")).subtitle(crate::i18n::t("The key can do anything your account can")).active(now.iter().any(|p| p == "all")).build();
     top.add(&name);
     top.add(&all);
@@ -568,7 +569,9 @@ pub fn notifications(win: &Window, client: Client) {
 
 pub fn change_password(win: &Window, client: Client) {
     let old = gtk::PasswordEntry::builder().placeholder_text(crate::i18n::t("Current password")).show_peek_icon(true).build();
+    crate::ui::hint::fits(&old);
     let new = gtk::PasswordEntry::builder().placeholder_text(crate::i18n::t("New password")).show_peek_icon(true).activates_default(true).build();
+    crate::ui::hint::fits(&new);
     let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
     col.append(&old);
     col.append(&new);

@@ -39,7 +39,10 @@ pub fn open(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i3
         // libadwaita 1.10 keeps the height a sheet opened with, also when its list is filled later:
         // another width makes it measure again (found by MailCtrl's measurements).
         if let Some(s) = child.upcast_ref::<gtk::Widget>().downcast_ref::<gtk::ScrolledWindow>() {
-            d.set_content_width(480);
+            // (Never wider than the window: on a phone at twice the size its edges were off the screen.)
+            let wide = win.widget().width();
+            let wide = if wide > 0 { wide.min(480) } else { 480 };
+            d.set_content_width(wide);
             let (weak, seen) = (d.downgrade(), std::cell::Cell::new(0.0));
             s.vadjustment().connect_changed(move |a| {
                 if a.upper() > a.page_size() && a.upper() > seen.get() {
@@ -47,7 +50,7 @@ pub fn open(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i3
                     let weak = weak.clone();
                     glib::idle_add_local_once(move || {
                         if let Some(d) = weak.upgrade() {
-                            d.set_content_width(if d.content_width() == 480 { 481 } else { 480 });
+                            d.set_content_width(if d.content_width() == wide { wide - 1 } else { wide });
                         }
                     });
                 }
@@ -142,6 +145,7 @@ pub fn ask_text(win: &Window, title: &str, hint: &str, now: &str, ok: &str, empt
     // A hint too long for the field goes over it.
     let long = hint.chars().count() > 26;
     let entry = gtk::Entry::builder().placeholder_text(if long { "" } else { hint }).text(now).activates_default(true).build();
+    crate::ui::hint::fits(&entry);
     entry.update_property(&[gtk::accessible::Property::Label(hint)]);
     let d = adw::AlertDialog::new(Some(title), long.then_some(hint));
     d.set_extra_child(Some(&entry));

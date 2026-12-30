@@ -185,6 +185,7 @@ pub fn view(win: &Window) -> gtk::Widget {
     header_box.append(&new);
     albums.set_header_suffix(Some(&header_box));
     let find = gtk::SearchEntry::builder().placeholder_text(crate::i18n::t("Find an album")).build();
+    crate::ui::hint::fits(&find);
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 8);
     holder.append(&find);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -469,6 +470,7 @@ fn ask_folder_pin(win: &Window, client: Client, then: Rc<dyn Fn()>, new: bool, s
     let t = crate::i18n::t;
     let hint = if new { t("New PIN") } else { t("6-digit PIN") };
     let entry = gtk::PasswordEntry::builder().placeholder_text(hint).activates_default(true).show_peek_icon(true).build();
+    crate::ui::hint::fits(&entry);
     entry.update_property(&[gtk::accessible::Property::Label(hint)]);
     if let Some(txt) = entry.delegate().and_downcast::<gtk::Text>() {
         txt.set_input_purpose(gtk::InputPurpose::Pin);

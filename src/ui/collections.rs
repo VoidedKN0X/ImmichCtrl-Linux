@@ -1332,9 +1332,16 @@ impl Dups {
             });
             col.append(&b);
             col.append(&gtk::Label::builder().label(&a.original_file_name).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(3).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).css_classes(["caption-heading"]).build());
-            col.append(&gtk::Label::builder().label(copy_facts(a)).xalign(0.0).wrap(true).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).css_classes(["caption", "dim-label"]).build());
+            col.append(&gtk::Label::builder().label(copy_facts(a)).xalign(0.0).wrap(true).lines(3).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).css_classes(["caption", "dim-label"]).build());
             line.append(&col);
         }
+        // (As high as the words below the pictures need at the width they get: a scrolled row asks before it knows that, and with
+        // large text or long names the day was cut off.)
+        line.connect_map(|line| {
+            line.set_height_request(-1);
+            let wide = line.measure(gtk::Orientation::Horizontal, -1).0;
+            line.set_height_request(line.measure(gtk::Orientation::Vertical, wide).1);
+        });
         d.widget.append(&gtk::ScrolledWindow::builder().child(&line).vscrollbar_policy(gtk::PolicyType::Never).build());
         // (Goes on with a second line when the words are long or the text is large.)
         let foot = adw::WrapBox::builder().child_spacing(8).line_spacing(6).justify(adw::JustifyMode::Spread).justify_last_line(true).margin_start(20).margin_end(20).margin_top(6).build();

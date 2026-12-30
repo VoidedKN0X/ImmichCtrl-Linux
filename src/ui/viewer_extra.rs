@@ -322,6 +322,7 @@ pub fn pick_person(win: &Window, client: Client, then: impl Fn(String) + 'static
     let then = Rc::new(then);
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).margin_start(12).margin_end(12).margin_bottom(12).build();
     let new_name = adw::EntryRow::builder().title(crate::i18n::t("New person's name")).show_apply_button(true).build();
+    crate::ui::hint::fits(&new_name);
     list.append(&new_name);
     let d = dialog(win, crate::i18n::t("Who is this?"), &gtk::ScrolledWindow::builder().child(&list).build(), 520);
     {
@@ -397,7 +398,9 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
 pub fn change_location(win: &Window, client: Client, ids: Vec<String>, done: impl Fn() + 'static) {
     let done = Rc::new(done);
     let search = gtk::SearchEntry::builder().placeholder_text(crate::i18n::t("Search a place")).build();
+    crate::ui::hint::fits(&search);
     let coords = adw::EntryRow::builder().title(crate::i18n::t("Or coordinates: 51.05, 3.72")).show_apply_button(true).build();
+    crate::ui::hint::fits(&coords);
     let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
     let cl = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
     cl.append(&coords);
@@ -574,7 +577,7 @@ pub fn editor(win: &Window, client: Client, asset: Asset, done: impl Fn() + 'sta
     let own: Rc<Cell<Option<[f64; 4]>>> = Default::default();
     let photo: Rc<RefCell<Option<gdk::Texture>>> = Default::default();
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).vexpand(true).build();
-    let status = gtk::Label::builder().label(t("Loading…")).wrap(true).justify(gtk::Justification::Center).css_classes(["dim-label"]).build();
+    let status = gtk::Label::builder().label(t("Loading…")).wrap(true).margin_start(16).margin_end(16).justify(gtk::Justification::Center).css_classes(["dim-label"]).build();
     let names = gtk::StringList::new(&[t("Original"), t("Square"), "4:3", "3:4", "16:9", "9:16"]);
     let ratios = gtk::DropDown::builder().model(&names).build();
     let update = {
@@ -1004,6 +1007,7 @@ fn link_options(win: &Window, title: &str, now: LinkOptions, uploads: bool, expi
     let page = adw::PreferencesPage::new();
     let g = adw::PreferencesGroup::builder().description(t("Anyone with the link can open it, without signing in. Add a password or an end date to limit who sees it. \"Show photo details\" also shares where the photos were taken.")).build();
     let desc = adw::EntryRow::builder().title(t("Description (optional)")).text(&now.description).build();
+    crate::ui::hint::fits(&desc);
     let mut names = vec![t("Never").to_string(), t("1 day").into(), t("7 days").into(), t("30 days").into(), t("90 days").into(), t("1 year").into()];
     let mut days = vec![Some(0), Some(1), Some(7), Some(30), Some(90), Some(365)];
     if let Some(e) = expiry {
@@ -1017,6 +1021,7 @@ fn link_options(win: &Window, title: &str, now: LinkOptions, uploads: bool, expi
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let stops = adw::ComboRow::builder().title(t("Stops working")).model(&gtk::StringList::new(&names)).build();
     let pass = adw::PasswordEntryRow::builder().title(t("Password (optional)")).text(&now.password).build();
+    crate::ui::hint::fits(&pass);
     let dl = adw::SwitchRow::builder().title(t("Allow downloads")).active(now.download).build();
     let up = adw::SwitchRow::builder().title(t("Let people add photos")).active(now.upload).visible(uploads).build();
     let meta = adw::SwitchRow::builder().title(t("Show photo details")).active(now.metadata).build();

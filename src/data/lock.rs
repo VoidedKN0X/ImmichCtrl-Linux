@@ -406,6 +406,12 @@ impl Kept for Keyring {
     }
 }
 
+/// The keyring is open, or its question was answered (it stays up for two minutes). On a thread.
+pub fn keyring_opens() -> bool {
+    guard::ask_again();
+    block(guard::keyring(crate::app_id(), PIN, guard::Secret::Get)).is_ok()
+}
+
 /// Cut off anywhere, the lock is off, or on with the PIN that opens it.
 fn take_off(file: &LockFile<State>, kept: &impl Kept, still: impl Fn() -> bool) -> bool {
     // The note first: alone it would bring the lock back, with no PIN that opens it.
