@@ -16,7 +16,7 @@ Tested on a Fairphone 6: updating over 1.0.35 with an app PIN, a wrong and a rig
 
 ## v1.0.35 (2026-12-30)
 
-when an account's sign-in was missing on the phone, ImmichCtrl deleted what it kept for that account: offline albums and the note of what was backed up. Now only signing out yourself, or removing the account, deletes them. ImmichCtrl says that the sign-in is missing, fills in the server's address, and uses everything again once you sign in. Your photos on the server were never touched.
+**Fixed:** when an account's sign-in was missing on the phone, ImmichCtrl deleted what it kept for that account: offline albums and the note of what was backed up. Now only signing out yourself, or removing the account, deletes them. ImmichCtrl says that the sign-in is missing, fills in the server's address, and uses everything again once you sign in. Your photos on the server were never touched.
 
 **New:** accounts whose sign-in is gone are listed on the sign-in page and under Servers and accounts, where you can remove them.
 
@@ -30,7 +30,7 @@ Checked on a PC with the phone's system, a stand-in for an Immich 4 server and m
 
 ## v1.0.34 (2026-12-30)
 
-When the server can't be reached while your kept photos still show, that is now said: once, and again only after the server had answered in between. The app lock's page keeps the PIN field and its message in sight, also with the phone on its side. When "Forgot PIN?" isn't confirmed, the page says that nothing was deleted.
+**Better:** When the server can't be reached while your kept photos still show, that is now said: once, and again only after the server had answered in between. The app lock's page keeps the PIN field and its message in sight, also with the phone on its side. When "Forgot PIN?" isn't confirmed, the page says that nothing was deleted.
 
 Places says when there is nothing to show, Folders scrolls and no longer says "Nothing here yet" below its folders, and the Photos tab has its own symbol. At large text the Library shows one tile per row, and the names of people, albums and pages go on in a second line. In German your device is called "Telefon" everywhere.
 
@@ -64,7 +64,7 @@ Checked on a PC with the phone's system and a made-up Immich server: holding and
 
 ## v1.0.30 (2026-12-29)
 
-Resolving duplicates now asks first when the trash of your server is off, because the copies are then deleted for good, and the question gives the right number of photos. Before each question about deleting, ImmichCtrl asks your server whether its trash is on, so the question is also right when the trash was switched off while the app was open. Without an answer it says so and deletes nothing.
+**Fixed:** Resolving duplicates now asks first when the trash of your server is off, because the copies are then deleted for good, and the question gives the right number of photos. Before each question about deleting, ImmichCtrl asks your server whether its trash is on, so the question is also right when the trash was switched off while the app was open. Without an answer it says so and deletes nothing.
 
 **Better:** Typing with the phone on its side: when the keyboard leaves only a low strip of the window, the search, a comment and the other fields stay in sight with the cursor; the tab bar and the search's filters step aside meanwhile. The description of a photo follows the line you type. When you turn the phone, the rows of photos follow the width of the window. With large text, buttons and short messages are shown whole.
 
@@ -72,7 +72,7 @@ Found by testing on a PC with the phone's system; what a server does with its tr
 
 ## v1.0.29 (2026-12-28)
 
-The PIN of the app lock and your sign-ins are kept more carefully. When the phone's storage is full or its keyring doesn't take something new, ImmichCtrl says so and what was there keeps working. They also stay when the phone's keyring service, gnome-keyring, is replaced by its successor oo7. A rare case in which the app wouldn't have opened is gone; it was found by reading the code and never seen in ImmichCtrl.
+**Better:** The PIN of the app lock and your sign-ins are kept more carefully. When the phone's storage is full or its keyring doesn't take something new, ImmichCtrl says so and what was there keeps working. They also stay when the phone's keyring service, gnome-keyring, is replaced by its successor oo7. A rare case in which the app wouldn't have opened is gone; it was found by reading the code and never seen in ImmichCtrl.
 
 Read-only mode now covers more: comments, likes and offline copies of an album, and the You page with its settings, are closed too. Leaving the mode asks first, and asks for the PIN when the app lock is on.
 
@@ -82,13 +82,13 @@ Found by testing on a PC with the phone's system, and checked there against a st
 
 ## v1.0.28 (2026-12-28)
 
-The message with "Undo", after you archive photos or move them to the trash, shows its text and its button whole. The button goes under the text when both don't fit beside each other: with longer messages, in Dutch and German, and with large text. Before, it could be shortened to "Rückgä…". With large text, questions such as "Move to the trash?" show their buttons whole too, on two lines when needed.
+**Better:** The message with "Undo", after you archive photos or move them to the trash, shows its text and its button whole. The button goes under the text when both don't fit beside each other: with longer messages, in Dutch and German, and with large text. Before, it could be shortened to "Rückgä…". With large text, questions such as "Move to the trash?" show their buttons whole too, on two lines when needed.
 
 Tried with a stand-in server, never with a real one: on a PC with the phone's system and on a Fairphone 6, also the update from 1.0.27 with an app PIN.
 
 ## v1.0.27 (2026-12-27)
 
-large files go up in parts (Immich 4, from 32 MB on). After a lost connection, or when ImmichCtrl was closed, the next backup goes on where it stopped instead of starting over. A file counts as backed up only when the server says that it has it.
+**New:** large files go up in parts (Immich 4, from 32 MB on). After a lost connection, or when ImmichCtrl was closed, the next backup goes on where it stopped instead of starting over. A file counts as backed up only when the server says that it has it.
 
 - Share a person with other users of your server, who may view, edit, or edit and share; and stop it again (Immich 3.3 or newer, in the person's menu).
 - "Recognise faces together", on the People page: a group whose photos are looked through for the same faces. Invite others, join, decline or leave (Immich 3.2 or newer).
@@ -180,15 +180,15 @@ A change only counts as made when the answer comes from Immich. A sign-in page o
 
 ## v1.0.21 (2026-12-25)
 
-ImmichCtrl works with Immich 4. On a server with Immich 4, changes to photos (favourite, archive, date, place, description, stars), people, stacks and API keys were refused, and so was leaving a shared album. They are now sent the way your server's version wants them, also when the server is updated while ImmichCtrl is open or does not tell its version. A text the server leaves empty, such as an album's description, no longer costs the whole list. "On this day" shows memories again from Immich 3.1 on. A server newer than Immich 4 gets a calm note on the You page and is treated like Immich 4. When the server refuses something, the message says what was wrong, if the server tells. Tested on a phone with a stand-in made from Immich's public descriptions of 3.4 and 4.0, not with a real Immich 4: backup and albums, the changes above, link options, album descriptions, and deleting a photo while the server is away. Not tried on the phone: "Check everything again" in Backup. Every call the app makes was also checked against the lists of calls for Immich 2.7, 3.4 and 4.0. Not in the app yet: Immich 4's passkeys and pinned albums.
+**New:** ImmichCtrl works with Immich 4. On a server with Immich 4, changes to photos (favourite, archive, date, place, description, stars), people, stacks and API keys were refused, and so was leaving a shared album. They are now sent the way your server's version wants them, also when the server is updated while ImmichCtrl is open or does not tell its version. A text the server leaves empty, such as an album's description, no longer costs the whole list. "On this day" shows memories again from Immich 3.1 on. A server newer than Immich 4 gets a calm note on the You page and is treated like Immich 4. When the server refuses something, the message says what was wrong, if the server tells. Tested on a phone with a stand-in made from Immich's public descriptions of 3.4 and 4.0, not with a real Immich 4: backup and albums, the changes above, link options, album descriptions, and deleting a photo while the server is away. Not tried on the phone: "Check everything again" in Backup. Every call the app makes was also checked against the lists of calls for Immich 2.7, 3.4 and 4.0. Not in the app yet: Immich 4's passkeys and pinned albums.
 
 ## v1.0.20 (2026-12-25)
 
-The Backup page now says when photos or videos couldn't be backed up. Until now a backup whose uploads failed ended with "Last checked at" and a full bar, as if all was well. Now it says how many couldn't be uploaded and why, also after closing ImmichCtrl, until they are on the server. A folder that can't be opened is named too. Tried on a phone against a stand-in server: uploads the server sends on to another address, no server, a folder without access, and then a good backup. Pictures the server hadn't taken weren't offered under "Free up space". Going by the code and its tests only: a full server, a file the server doesn't take or has in its trash, a backup that was cut off, and videos that wait for Wi-Fi. Not tried: deleting a photo while the server is away. On a server with Immich 4, some changes, such as favourites, don't work yet; 1.0.21 will bring that.
+**Fixed:** The Backup page now says when photos or videos couldn't be backed up. Until now a backup whose uploads failed ended with "Last checked at" and a full bar, as if all was well. Now it says how many couldn't be uploaded and why, also after closing ImmichCtrl, until they are on the server. A folder that can't be opened is named too. Tried on a phone against a stand-in server: uploads the server sends on to another address, no server, a folder without access, and then a good backup. Pictures the server hadn't taken weren't offered under "Free up space". Going by the code and its tests only: a full server, a file the server doesn't take or has in its trash, a backup that was cut off, and videos that wait for Wi-Fi. Not tried: deleting a photo while the server is away. On a server with Immich 4, some changes, such as favourites, don't work yet; 1.0.21 will bring that.
 
 ## v1.0.19 (2026-12-25)
 
-If the server answers a change or an upload by sending the app to another page, it no longer counts as done: you get a message that says so. The phone gives a short vibration on tabs, on a wrong PIN and when you hold a photo, as in the Android app.
+**Fixed:** If the server answers a change or an upload by sending the app to another page, it no longer counts as done: you get a message that says so. The phone gives a short vibration on tabs, on a wrong PIN and when you hold a photo, as in the Android app.
 
 ## v1.0.18 (2026-12-25)
 
@@ -200,7 +200,7 @@ Signing out now really removes everything of that account from the phone (month 
 
 ## v1.0.16 (2026-12-24)
 
-much more of what the Android app can do. Select photos to share, save, tag, stack, archive (and take back) or put them in the locked folder; edit description and stars; resolve duplicates; leave albums, change roles and the cover; add or stop partners; free up space for photos your server really has; and pull down to refresh.
+**New:** much more of what the Android app can do. Select photos to share, save, tag, stack, archive (and take back) or put them in the locked folder; edit description and stars; resolve duplicates; leave albums, change roles and the cover; add or stop partners; free up space for photos your server really has; and pull down to refresh.
 
 ## v1.0.15 (2026-12-23)
 

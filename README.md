@@ -120,6 +120,7 @@ the release notes, and check where it was built with the [GitHub CLI](https://cl
 
 ImmichCtrl talks only to your own Immich server (and OpenStreetMap's tile servers
 once you turn maps on: when you open the map, or a photo's details with **Map in photo details** on). Its sign-in is kept in the phone's keyring. The name and server of each account also stand in ImmichCtrl's own folder, which only you can read, so that your offline albums are used again when a sign-in was lost. It has no analytics and writes no log files.
+
 Developers: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 License: GPL-3.0-only, like ImmichCtrl.
