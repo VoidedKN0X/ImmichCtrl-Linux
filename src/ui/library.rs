@@ -160,6 +160,13 @@ pub fn view(win: &Window) -> gtk::Widget {
         tiles.append(&t);
     }
     let tg = adw::PreferencesGroup::new();
+    // In large text one tile per row where two don't fit: words were broken in two.
+    crate::ui::fit::when_sized(&tiles, |t, width| {
+        let large = gtk::Settings::default().map_or(98304, |s| s.gtk_xft_dpi()) > 98304 * 27 / 20;
+        let least = if large && width < 600 { 1 } else { 2 };
+        t.set_min_children_per_line(least);
+        t.set_max_children_per_line(if least == 1 { 1 } else { 4 });
+    });
     tg.add(&tiles);
     page.add(&tg);
 
@@ -345,14 +352,14 @@ fn album_card(win: &Window, client: &Client, a: Album) -> gtk::Widget {
         });
     }
     col.append(&pic);
-    let name = gtk::Label::builder().label(&a.album_name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build();
+    let name = gtk::Label::builder().label(&a.album_name).xalign(0.0).hexpand(true).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build();
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     line.append(&name);
     if a.is_pinned == Some(true) {
         line.append(&pin_icon());
     }
     col.append(&line);
-    col.append(&gtk::Label::builder().label(count_line(&a)).ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).css_classes(["dim-label", "caption"]).build());
+    col.append(&gtk::Label::builder().label(count_line(&a)).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).css_classes(["dim-label", "caption"]).build());
     let b = gtk::Button::builder().child(&col).css_classes(["flat"]).build();
     let (win, client) = (win.clone(), client.clone());
     b.connect_clicked(move |_| crate::ui::album::open(&win, client.clone(), a.id.clone(), a.album_name.clone()));

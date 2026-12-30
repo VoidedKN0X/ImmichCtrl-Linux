@@ -94,13 +94,88 @@ pub fn date_label(iso: &str) -> String {
 /// "1.2 MB", with the language's decimal comma (musl has no locale numbers of its own).
 pub fn bytes(n: i64) -> String {
     let s = glib::format_size(n.max(0) as u64);
+    // (Below a kilobyte GLib writes the word out, in English.)
+    if let Some(n) = s.strip_suffix(" bytes").or(s.strip_suffix(" byte")) {
+        return match crate::i18n::language() {
+            "de" => format!("{n} Byte"),
+            "fr" => format!("{n} octet{}", if n == "0" || n == "1" { "" } else { "s" }),
+            _ => s.to_string(),
+        };
+    }
     if crate::i18n::language() == "en" { s.to_string() } else { s.replace('.', ",") }
+}
+
+/// At large text a long word of a page's rows ("Vorschaubilder") lost its last letters to the next line: it gets smaller letters
+/// instead, and breaks only when they'd be too small.
+pub fn whole_words(page: &impl IsA<gtk::Widget>) {
+    fn look(w: &gtk::Widget) {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            let room = l.width();
+            if !(l.wraps() && room > 0 && (l.ancestor(adw::PreferencesRow::static_type()).is_some() || l.has_css_class("face-name")) && l.wrap_mode() == gtk::pango::WrapMode::WordChar) {
+                return;
+            }
+            l.set_attributes(None);
+            // (Cut with "…" it asks for no room at all.)
+            let cut = l.ellipsize();
+            l.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            l.set_wrap_mode(gtk::pango::WrapMode::Word);
+            let mut scale = 1.0;
+            for _ in 0..3 {
+                let word = l.measure(gtk::Orientation::Horizontal, -1).0;
+                if word <= room {
+                    break;
+                }
+                // (Not in one go: the space between the letters doesn't get smaller with them.)
+                scale = f64::max(scale * room as f64 / word as f64 * 0.98, 0.6);
+                let small = gtk::pango::AttrList::new();
+                small.insert(gtk::pango::AttrFloat::new_scale(scale));
+                l.set_attributes(Some(&small));
+            }
+            l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            l.set_ellipsize(cut);
+            return;
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            look(&x);
+            c = x.next_sibling();
+        }
+    }
+    crate::ui::fit::when_sized(page, |r, _| {
+        // (On a page that was just opened the row has no width yet: one frame later.)
+        r.add_tick_callback(|r, _| {
+            if r.width() == 0 {
+                return gtk::glib::ControlFlow::Continue;
+            }
+            look(r.upcast_ref());
+            gtk::glib::ControlFlow::Break
+        });
+    });
+}
+
+/// A long heading goes over two lines (GTK's own cuts it off with "…").
+pub fn wrap_title(w: &gtk::Widget) {
+    let mut c = w.first_child();
+    while let Some(ch) = c {
+        match ch.downcast_ref::<gtk::Label>() {
+            Some(l) if l.has_css_class("heading") && l.ancestor(adw::PreferencesGroup::static_type()).is_some() => {
+                l.set_ellipsize(gtk::pango::EllipsizeMode::None);
+                l.set_wrap(true);
+                l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            }
+            Some(_) => {}
+            None => wrap_title(&ch),
+        }
+        c = ch.next_sibling();
+    }
 }
 
 pub fn toolbar_page(title: &str, header: &adw::HeaderBar, child: &impl IsA<gtk::Widget>) -> adw::NavigationPage {
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(header);
     tv.set_content(Some(child));
+    wrap_title(child.upcast_ref());
+    whole_words(child);
     adw::NavigationPage::builder().title(title).child(&tv).build()
 }
 
@@ -201,6 +276,67 @@ pub fn on_left(win: &crate::ui::window::Window, page: &adw::NavigationPage, then
     ids.borrow_mut().extend([popped, replaced]);
 }
 
+/// Up to three lines at large text, two else, then "…". A word that alone is wider than the room gets smaller letters first,
+/// and breaks only when they'd be too small.
+fn fit_title(l: &gtk::Label, room: i32) {
+    use gtk::pango::{AttrFloat, AttrList, EllipsizeMode, WrapMode};
+    l.set_attributes(None);
+    if room <= 0 {
+        return;
+    }
+    l.set_lines(if gtk::Settings::default().is_some_and(|s| s.gtk_xft_dpi() > 98304) { 3 } else { 2 });
+    l.set_ellipsize(EllipsizeMode::None);
+    l.set_wrap_mode(WrapMode::Word);
+    let mut scale = 1.0;
+    for _ in 0..3 {
+        let word = l.measure(gtk::Orientation::Horizontal, -1).0;
+        if word <= room {
+            break;
+        }
+        scale = f64::max(scale * room as f64 / word as f64 * 0.98, 0.65);
+        let small = AttrList::new();
+        small.insert(AttrFloat::new_scale(scale));
+        l.set_attributes(Some(&small));
+    }
+    l.set_wrap_mode(WrapMode::WordChar);
+    l.set_ellipsize(EllipsizeMode::End);
+}
+
+/// The title of a top bar keeps to the room that the bar's buttons leave ([fit_title]).
+fn title_fits(title: &gtk::Label, bar: &adw::HeaderBar) {
+    // (The bar's own padding, and the gaps between what stands in it.)
+    fn beside(l: &gtk::Label, bar: &adw::HeaderBar) -> i32 {
+        fn walk(w: &gtk::Widget, title: &gtk::Widget) -> i32 {
+            if w == title || !w.is_visible() {
+                return 0;
+            }
+            if w.is::<gtk::Button>() || w.is::<gtk::MenuButton>() {
+                return w.measure(gtk::Orientation::Horizontal, -1).1 + 7;
+            }
+            let (mut sum, mut c) = (0, w.first_child());
+            while let Some(x) = c {
+                sum += walk(&x, title);
+                c = x.next_sibling();
+            }
+            sum
+        }
+        walk(bar.upcast_ref(), l.upcast_ref()) + 52
+    }
+    let b = bar.downgrade();
+    let again = move |l: &gtk::Label, width: i32| {
+        if let Some(b) = b.upgrade().filter(|_| width > 0) {
+            fit_title(l, width - beside(l, &b));
+        }
+    };
+    let b2 = again.clone();
+    crate::ui::fit::when_sized(title, move |l, width| again(l, width));
+    title.connect_label_notify(move |l| {
+        if l.is_mapped() {
+            b2(l, l.root().map_or(0, |r| r.width()));
+        }
+    });
+}
+
 /// A sub screen's top bar (ScreenTopBar): a 44 square back button with a thin edge, then the page's
 /// title on the left (titleLarge). The title follows the navigation page's; a title widget set later
 /// (a selection count) takes its place, an adw::WindowTitle only gives it its text. No back button on
@@ -217,13 +353,16 @@ pub fn back_bar() -> adw::HeaderBar {
         }
     });
     hb.pack_start(&back);
-    let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
+    // A title that doesn't fit beside the buttons goes on in a second line (with large text a third) instead of being cut off.
+    let lines = if gtk::Settings::default().is_some_and(|s| s.gtk_xft_dpi() > 98304) { 3 } else { 2 };
+    let title = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(lines).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-title"]).build();
     let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["back-sub"]).visible(false).build();
     let texts = gtk::Box::new(gtk::Orientation::Vertical, 0);
     texts.set_valign(gtk::Align::Center);
     texts.append(&title);
     texts.append(&sub);
-    hb.pack_start(&texts);
+    hb.pack_start(&super::title_slot::Slot::around(&texts));
+    title_fits(&title, &hb);
     {
         let (texts, title, empty) = (texts.clone(), title.clone(), empty.clone());
         let bindings: std::cell::RefCell<Vec<glib::Binding>> = Default::default();
@@ -365,6 +504,7 @@ pub fn phone_photo(path: &std::path::Path, zoom: Option<&Rc<Cell<f64>>>) -> gtk:
     stack.add_child(&spin);
     let (w, path, zoom) = (stack.downgrade(), path.to_path_buf(), zoom.cloned());
     crate::rt::spawn_local(async move {
+        let file = path.clone();
         let t = file_picture(path).await;
         let Some(stack) = w.upgrade() else { return };
         let shown: gtk::Widget = if let Some(t) = t {
@@ -374,7 +514,8 @@ pub fn phone_photo(path: &std::path::Path, zoom: Option<&Rc<Cell<f64>>>) -> gtk:
                 None => pic.upcast(),
             }
         } else {
-            gtk::Label::builder().label(crate::i18n::t("Can't show this picture")).wrap(true).justify(gtk::Justification::Center).css_classes(["viewer-badge"]).halign(gtk::Align::Center).valign(gtk::Align::Center).build().upcast()
+            let text = if crate::picsize::file_jpeg_xl(&file) { crate::i18n::t("JPEG XL pictures can't be shown") } else { crate::i18n::t("Can't show this picture") };
+            gtk::Label::builder().label(text).wrap(true).justify(gtk::Justification::Center).css_classes(["viewer-badge"]).halign(gtk::Align::Center).valign(gtk::Align::Center).build().upcast()
         };
         stack.add_child(&shown);
         stack.set_visible_child(&shown);

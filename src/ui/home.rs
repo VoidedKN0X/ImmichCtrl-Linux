@@ -214,7 +214,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
         })
         .collect();
     let pages: [gtk::Widget; 3] = [photos::view(win, &headers[0]), search::view(win), library::view(win)];
-    for (i, (name, icon)) in [("photos", "image-x-generic-symbolic"), ("search", "system-search-symbolic"), ("library", "folder-pictures-symbolic")].iter().enumerate() {
+    for (i, (name, icon)) in [("photos", "view-grid-symbolic"), ("search", "system-search-symbolic"), ("library", "folder-pictures-symbolic")].iter().enumerate() {
         let tv = adw::ToolbarView::new();
         let h = &headers[i];
         tv.add_top_bar(h);
@@ -231,7 +231,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
             }
         }
     }
-    let bar = tab_bar(&stack, &[("photos", titles[0], "image-x-generic-symbolic"), ("search", titles[1], "system-search-symbolic"), ("library", titles[2], "folder-pictures-symbolic")]);
+    let bar = tab_bar(&stack, &[("photos", titles[0], "view-grid-symbolic"), ("search", titles[1], "system-search-symbolic"), ("library", titles[2], "folder-pictures-symbolic")]);
     // The bar floats over the photos with them blurred behind it (blurbar.rs).
     // What the bar blurs gets the page colour, so nothing sharp shows through the blur.
     stack.add_css_class("ctrl-blur-source");

@@ -32,6 +32,7 @@ pub mod search;
 pub mod settings;
 pub mod sheet;
 pub mod tags;
+mod title_slot;
 pub mod toast_button;
 pub mod touchtext;
 pub mod signin;

@@ -368,7 +368,7 @@ fn explore(win: &Window, client: Client, entry: &gtk::SearchEntry, search: Rc<dy
                 let (c2, id, av2) = (client.clone(), person.id.clone(), av.downgrade());
                 rt::spawn_local(async move {
                     let bytes = rt::run(async move { c2.bytes(&format!("/people/{id}/thumbnail"), &[]).await.ok() }).await;
-                    if let (Some(b), Some(av)) = (bytes, av2.upgrade()) {
+                    if let (Some(b), Some(av)) = (bytes.filter(|b| crate::picsize::sent_opens(b)), av2.upgrade()) {
                         if let Ok(t) = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)) {
                             av.set_custom_image(Some(&t));
                         }

@@ -181,8 +181,9 @@ pub fn people(win: &Window, client: Client) {
                 let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
                 col.append(&face);
                 let unnamed = person.name.trim().is_empty();
-                col.append(&gtk::Label::builder().label(if unnamed { t("Add a name") } else { &person.name }).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(if unnamed { vec!["dim-label"] } else { vec![] }).build());
+                col.append(&gtk::Label::builder().label(if unnamed { t("Add a name") } else { &person.name }).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).justify(gtk::Justification::Center).css_classes(if unnamed { vec!["face-name", "dim-label"] } else { vec!["face-name"] }).build());
                 let btn = gtk::Button::builder().child(&col).css_classes(["flat"]).build();
+                crate::ui::util::whole_words(&btn);
                 let toggle = {
                     let (picked, selecting, bar, id) = (picked.clone(), selecting.clone(), bar.clone(), person.id.clone());
                     move || {
@@ -394,7 +395,7 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
     let head = gtk::Box::builder().spacing(16).margin_start(20).margin_end(20).margin_top(4).margin_bottom(8).build();
     let av = adw::Avatar::new(72, Some(&shown), true);
     viewer_extra::load_person_avatar(&client, &id, &av);
-    let big = gtk::Label::builder().label(&shown).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["title-2"]).build();
+    let big = gtk::Label::builder().label(&shown).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).natural_wrap_mode(gtk::NaturalWrapMode::None).lines(3).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["title-2"]).build();
     let named = gtk::Button::builder().child(&big).css_classes(["flat", "bare"]).can_target(!read_only).focusable(!read_only).build();
     let facts = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
@@ -545,7 +546,8 @@ pub fn places(win: &Window, client: Client) {
         };
         let cities = explore.iter().find(|e| e["fieldName"] == "exifInfo.city").and_then(|e| e["items"].as_array().cloned()).unwrap_or_default();
         if cities.is_empty() {
-            g.set_description(Some(crate::i18n::t("Nothing here")));
+            page.remove(&g);
+            return page.add(&empty_group("mark-location-symbolic", t("No places yet"), t("Photos that know where they were taken show here, by town.")));
         }
         for item in cities {
             let city = item["value"].as_str().unwrap_or_default().to_string();
@@ -1077,8 +1079,13 @@ pub fn folders(win: &Window, client: Client, path: String) {
             row.connect_activated(move |_| folders(&w, c.clone(), s.clone()));
             lb.append(&row);
         }
+        if !subs.is_empty() && assets.is_empty() {
+            col.append(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&lb).build());
+            return w.push(&util::toolbar_page(&title, &crate::ui::util::back_bar(), &col));
+        }
         if !subs.is_empty() {
-            col.append(&lb);
+            // (Many folders: they scroll by themselves, the photos keep their room.)
+            col.append(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(260).child(&lb).build());
         }
         let g = Rc::new(grid::Grid::new(&w, c.clone(), grid::Source::List(assets.iter().map(|a| a.to_asset()).collect())));
         col.append(&g.widget);

@@ -169,7 +169,7 @@ pub fn faces(win: &Window, client: Client, id: String, refresh: impl Fn() + 'sta
         let list = sheet::list();
         let d = sheet::open(&w, t("People in this photo"), &sheet::scrolling(&list), 0);
         list.append(&adw::ActionRow::builder().title(if faces.is_empty() { t("No faces found") } else { t("Tap a face to change who it is") }).css_classes(["dim-label"]).build());
-        let picture = picture.and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
+        let picture = picture.filter(|b| crate::picsize::sent_opens(b)).and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
         for f in faces {
             let name = f.person.as_ref().map(|p| if p.name.is_empty() { t("Unnamed").to_string() } else { p.name.clone() }).unwrap_or_else(|| t("Who is this?").into());
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name)).activatable(true).build();
@@ -309,7 +309,7 @@ pub fn load_person_avatar(client: &Client, person: &str, av: &adw::Avatar) {
     let (c, id, w) = (client.clone(), person.to_string(), av.downgrade());
     rt::spawn_local(async move {
         let bytes = rt::run(async move { c.bytes(&format!("/people/{id}/thumbnail"), &[]).await.ok() }).await;
-        if let (Some(b), Some(av)) = (bytes, w.upgrade()) {
+        if let (Some(b), Some(av)) = (bytes.filter(|b| crate::picsize::sent_opens(b)), w.upgrade()) {
             if let Ok(t) = gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)) {
                 av.set_custom_image(Some(&t));
             }

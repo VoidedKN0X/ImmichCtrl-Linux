@@ -102,6 +102,11 @@ pub fn refresh_all() {
     });
 }
 
+thread_local! {
+    /// The server didn't answer the last time, and that was said.
+    static AWAY: Cell<bool> = const { Cell::new(false) };
+}
+
 /// The kept months go; the list of months stays (Photos opens with it straight away).
 fn purge_months() {
     for f in kept::everywhere("timeline").into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
@@ -519,6 +524,7 @@ impl Grid {
                     if !refresh.begin(true) {
                         return;
                     }
+                    AWAY.set(true); // (this one says it itself)
                     let refresh = refresh.clone();
                     rt::spawn_local(async move {
                         rt::run(async { tokio::task::spawn_blocking(purge_months).await.ok() }).await;
@@ -526,6 +532,8 @@ impl Grid {
                             refresh.end();
                             if let Some(e) = failed {
                                 pull::failed(&e);
+                            } else {
+                                AWAY.set(false);
                             }
                         })));
                     });
@@ -874,6 +882,7 @@ impl Inner {
                     let total = bs.iter().map(|b| b.count).sum::<usize>() + local.len();
                     this.apply_buckets(bs, local);
                     this.show_page(total > 0, None);
+                    AWAY.set(false);
                     done(None);
                 }
                 Err(e) => this.refresh_failed(e, done),
@@ -884,6 +893,9 @@ impl Inner {
     fn refresh_failed(&self, e: anyhow::Error, done: Done) {
         if self.stack.upgrade().and_then(|s| s.visible_child_name()).as_deref() != Some("grid") {
             self.show_page(false, Some(&e));
+        } else if !AWAY.replace(true) {
+            // What was kept on this phone goes on showing; said once, until the server answers again.
+            pull::failed(&e);
         }
         done(Some(e));
     }

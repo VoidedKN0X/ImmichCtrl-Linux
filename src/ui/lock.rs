@@ -208,14 +208,59 @@ pub fn say(text: &str) {
     }
 }
 
+/// After a try: on its side the page is longer than the window, and what it says could be out of sight. The field and the
+/// message under it show again; during a wait it is the line above the field that says so. (Once after a try, never from the
+/// countdown: the page would move every second.)
+fn in_sight() {
+    let Some(hint) = HINT.with(|h| h.upgrade()) else { return };
+    let frames = std::cell::Cell::new(0);
+    // (Once the message has its place.)
+    hint.parent().unwrap_or_else(|| hint.clone().upcast()).add_tick_callback(move |col, _| {
+        if frames.replace(frames.get() + 1) < 2 {
+            return gtk::glib::ControlFlow::Continue;
+        }
+        let view = col.ancestor(gtk::Viewport::static_type()).and_downcast::<gtk::Viewport>();
+        let (Some(view), Some(entry)) = (view, col.first_child()) else { return gtk::glib::ControlFlow::Break };
+        let (Some(a), Some(field)) = (view.vadjustment(), entry.compute_bounds(&view)) else { return gtk::glib::ControlFlow::Break };
+        let (top, bottom) = (field.y() as f64 - 12.0, (field.y() + field.height()) as f64 + 12.0);
+        let said = hint.compute_bounds(&view).filter(|_| hint.is_visible()).map_or(bottom, |b| (b.y() + b.height()) as f64 + 12.0);
+        let page = a.page_size();
+        if lock::lockout_remaining() > 0 {
+            // The field at the lower edge, what is above it over it.
+            a.set_value(a.value() + bottom - page);
+        } else if top < 0.0 || said > page {
+            a.set_value(a.value() + (said - page).min(top));
+        }
+        gtk::glib::ControlFlow::Break
+    });
+}
+
+/// "Forgot PIN?" erases only for the phone's owner: asks for the phone's own password (its polkit prompt). False: nothing
+/// may be erased. It was refused or closed, the phone can't ask, or the app was unlocked meanwhile.
+async fn owner_agrees(win: &Window) -> bool {
+    say(crate::i18n::t("Confirm with your phone's password"));
+    let at = lock::locks();
+    let yes = crate::data::guard::phone_password().await;
+    // (A finger or the PIN may have opened it while the prompt was there; locked again, it asks anew.)
+    if !crate::ui::cover::shown(win.widget()) || lock::locks() != at {
+        return false;
+    }
+    if !yes {
+        say(crate::i18n::t("Couldn't confirm it's you. Nothing was deleted."));
+        in_sight();
+    }
+    yes
+}
+
 /// "Forgot PIN?": asked twice, then the phone's own password (its polkit prompt), and everything goes.
 fn forgot_pin(win: &Window) {
     let w = win.clone();
     ask(win, crate::i18n::t("Forgot your PIN?"), crate::i18n::t("The PIN can't be recovered. The app lock can only go together with everything it protects. On this phone, ImmichCtrl erases:\n\n• every account on this phone\n• its offline albums and cached photos\n• the backup history\n• ImmichCtrl's other settings\n\nYour photos on the Immich server and on this phone stay. ImmichCtrl signs out on the server too when it can be reached; otherwise this phone stays in Immich's list of authorized devices until you remove it there. ImmichCtrl then starts again, as if it was just installed. You'll confirm with your phone's password first."), crate::i18n::t("Continue"), move || {
-        ask(&w, crate::i18n::t("Erase it for good?"), crate::i18n::t("This can't be undone. ImmichCtrl starts again, as if it was just installed."), crate::i18n::t("Erase everything"), move || {
+        let w = w.clone();
+        ask(&w.clone(), crate::i18n::t("Erase it for good?"), crate::i18n::t("This can't be undone. ImmichCtrl starts again, as if it was just installed."), crate::i18n::t("Erase everything"), move || {
+            let w = w.clone();
             rt::spawn_local(async move {
-                if !crate::data::guard::phone_password().await {
-                    say(crate::i18n::t("Couldn't show the screen lock prompt"));
+                if !owner_agrees(&w).await {
                     return;
                 }
                 if crate::data::reset::note() {
@@ -415,6 +460,7 @@ pub fn lock_screen(win: &Window, then: impl Fn() + 'static) {
                         if e.is_sensitive() {
                             e.grab_focus();
                         }
+                        in_sight();
                     }
                 }
             });
