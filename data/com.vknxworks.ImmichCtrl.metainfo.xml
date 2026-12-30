@@ -86,6 +86,13 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.36" date="2026-12-30">
+      <description>
+        <p>When the keyring stayed shut, ImmichCtrl had already deleted your sign-in and what it keeps on this phone, although the app lock stayed on. Now nothing is erased until the keyring is open.</p>
+        <p>An old "Wrong PIN" no longer stays below the field while you wait.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.36</url>
+    </release>
     <release version="1.0.35" date="2026-12-30">
       <description>
         <p>When an account's sign-in was missing on the phone, ImmichCtrl deleted what it kept for that account: offline albums and the note of what was backed up. Now only signing out yourself, or removing the account, deletes them. ImmichCtrl says that the sign-in is missing, fills in the server's address, and uses everything again once you sign in. Your photos on the server were never touched.</p>

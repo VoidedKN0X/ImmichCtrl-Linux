@@ -4,6 +4,16 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.36 (2026-12-30)
+
+**Fixed: "Forgot PIN?" asks the keyring first.** When the keyring stayed shut, ImmichCtrl had already deleted your sign-in and what it keeps on this phone, although the app lock stayed on. Now nothing is erased until the keyring is open.
+
+**Fixed: after too many wrong PINs** an old "Wrong PIN" no longer stays below the field while you wait.
+
+**Better: large text.** Sheets are no wider than the screen, and the hints in text fields fit on a narrow screen and at a large text size. The day under a duplicate photo is no longer cut.
+
+Tested on a Fairphone 6: updating over 1.0.35 with an app PIN, a wrong and a right PIN, five starts from the lock page, and large text. The keyring's question was tried in the same system on a PC, with a made-up server and a password typed after 25 seconds. Not tried: turning the phone itself, a real finger on the screen, and a server on the internet.
+
 ## v1.0.35 (2026-12-30)
 
 when an account's sign-in was missing on the phone, ImmichCtrl deleted what it kept for that account: offline albums and the note of what was backed up. Now only signing out yourself, or removing the account, deletes them. ImmichCtrl says that the sign-in is missing, fills in the server's address, and uses everything again once you sign in. Your photos on the server were never touched.
