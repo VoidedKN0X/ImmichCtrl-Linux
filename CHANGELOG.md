@@ -4,6 +4,14 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.37 (2026-12-31)
+
+**Fixed: type your PIN straight away.** When ImmichCtrl opens locked, the cursor now stands in the PIN field. Before, you had to tap the field first.
+
+**Corrected: the privacy text in the settings.** It called the map pictures your own server's. They come from OpenStreetMap, when maps are on, and the text now says so. What the app connects to hasn't changed.
+
+Checked on a PC with the phone's system and made-up data: 20 locked starts with the PIN typed without a tap, also after a wrong PIN, after locking again and during the wait after five wrong PINs; the settings page in English, Dutch, German and French on a screen of 360 points, also at 1.3 and 2 times the text size. On a Fairphone 6: updated from the last version with an app PIN, a wrong and the right PIN, locked starts, the settings page. Not tried: a real finger on the screen.
+
 ## v1.0.36 (2026-12-30)
 
 **Fixed: "Forgot PIN?" asks the keyring first.** When the keyring stayed shut, ImmichCtrl had already deleted your sign-in and what it keeps on this phone, although the app lock stayed on. Now nothing is erased until the keyring is open.

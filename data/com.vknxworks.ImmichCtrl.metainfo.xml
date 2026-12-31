@@ -86,6 +86,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.37" date="2026-12-31">
+      <description>
+        <p>When ImmichCtrl opens locked, the cursor now stands in the PIN field. Before, you had to tap the field first.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.37</url>
+    </release>
     <release version="1.0.36" date="2026-12-30">
       <description>
         <p>When the keyring stayed shut, ImmichCtrl had already deleted your sign-in and what it keeps on this phone, although the app lock stayed on. Now nothing is erased until the keyring is open.</p>
