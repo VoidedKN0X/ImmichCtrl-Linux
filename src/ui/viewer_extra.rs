@@ -17,11 +17,73 @@ use crate::i18n::t;
 use crate::rt;
 use crate::ui::{sheet, util, window::Window};
 
+/// The wheel and a finger that goes up or down scroll the panel `w` is in, and don't change its value on the way past.
+fn no_wheel(w: &impl IsA<gtk::Widget>) {
+    for c in w.as_ref().observe_controllers().iter::<glib::Object>().flatten() {
+        // (A number field's text has its own swipe up and down.)
+        if c.is::<gtk::EventControllerScroll>() || c.is::<gtk::GestureSwipe>() {
+            let _ = c.downcast::<gtk::EventController>().map(|c| c.set_propagation_phase(gtk::PropagationPhase::None));
+        }
+    }
+    let mut child = w.as_ref().first_child();
+    while let Some(c) = child {
+        if c.is::<gtk::Text>() {
+            no_wheel(&c);
+        }
+        child = c.next_sibling();
+    }
+}
+
+/// The same for a slider. It takes its new value at the touch already and keeps the finger to itself: a finger that then
+/// goes up or down gives the old value back, and scrolls the panel from here.
+fn slider_stays(scale: &gtk::Scale) {
+    use gtk::gdk::EventType;
+    no_wheel(scale);
+    let touch = gtk::EventControllerLegacy::new();
+    touch.set_propagation_phase(gtk::PropagationPhase::Capture);
+    // Where the finger came down and the value then; the list and where it stood, once the finger goes up or down.
+    let from = std::cell::Cell::new(None::<(f64, f64, f64)>);
+    let list = std::cell::RefCell::new(None::<(gtk::Adjustment, f64)>);
+    let scale2 = scale.clone();
+    touch.connect_event(move |_, e| {
+        let (kind, at) = (e.event_type(), e.position());
+        if kind == EventType::TouchBegin {
+            from.set(at.map(|(x, y)| (x, y, scale2.value())));
+            list.take();
+        }
+        let (EventType::TouchUpdate, Some((x, y)), Some((x0, y0, was))) = (kind, at, from.get()) else { return glib::Propagation::Proceed };
+        if list.borrow().is_none() {
+            let (dx, dy) = ((x - x0).abs(), (y - y0).abs());
+            if dx.max(dy) < 8.0 {
+                return glib::Propagation::Proceed;
+            }
+            if dx >= dy {
+                from.set(None);
+                return glib::Propagation::Proceed;
+            }
+            scale2.set_value(was);
+            let sc = scale2.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
+            list.replace(sc.map(|sc| (sc.vadjustment(), sc.vadjustment().value())));
+        }
+        if let Some((a, top)) = &*list.borrow() {
+            a.set_value(top + y0 - y);
+        }
+        glib::Propagation::Stop
+    });
+    scale.add_controller(touch);
+}
+
+/// `height` 0: as high as what is in it, and it scrolls when that is higher than the screen.
 fn dialog(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i32) -> adw::Dialog {
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(child));
-    let d = adw::Dialog::builder().title(title).content_height(height).child(&tv).build();
+    let d = adw::Dialog::builder().title(title).child(&tv).build();
+    if height > 0 {
+        d.set_content_height(height);
+    } else {
+        crate::ui::panel::scrolls(&d, win.widget());
+    }
     crate::ui::says::says(&d);
     d.present(Some(win.widget()));
     d
@@ -366,6 +428,8 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     hour.set_value(now.hour() as f64);
     let minute = gtk::SpinButton::with_range(0.0, 59.0, 1.0);
     minute.set_value(now.minute() as f64);
+    no_wheel(&hour);
+    no_wheel(&minute);
     let time = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     time.set_halign(gtk::Align::Center);
     time.append(&hour);
@@ -379,7 +443,7 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     col.append(cal.widget());
     col.append(&time);
     col.append(&save);
-    let d = dialog(win, crate::i18n::t("Date and time"), &col, 520);
+    let d = dialog(win, crate::i18n::t("Date and time"), &col, 0);
     let (w, done) = (win.clone(), Rc::new(done));
     save.connect_clicked(move |_| {
         let day = cal.date();
@@ -731,6 +795,8 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
     end.set_value(duration_s);
     start.set_draw_value(true);
     end.set_draw_value(true);
+    slider_stays(&start);
+    slider_stays(&end);
     let save_server = gtk::Button::builder().label(crate::i18n::t("Save as new video in Immich")).css_classes(["suggested-action", "pill"]).build();
     let save_phone = gtk::Button::builder().label(crate::i18n::t("Save on this phone")).css_classes(["pill"]).build();
     crate::ui::fit::button(&save_server);
@@ -745,7 +811,7 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
     col.append(&end);
     col.append(&save_server);
     col.append(&save_phone);
-    let d = dialog(win, crate::i18n::t("Trim video"), &col, 420);
+    let d = dialog(win, crate::i18n::t("Trim video"), &col, 0);
     for (button, to_server) in [(save_server, true), (save_phone, false)] {
         let (w, c, a, start, end, d) = (win.clone(), client.clone(), asset.clone(), start.clone(), end.clone(), d.clone());
         button.connect_clicked(move |_| {
@@ -757,48 +823,74 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
             d.close();
             w.toast(crate::i18n::t("Trimming…"));
             let (c, a, w2) = (c.clone(), a.clone(), w.clone());
-            run(&w, async move { trim_job(&c, &a, s, e, to_server).await }, move |path| {
-                w2.toast(&if to_server { crate::i18n::t("The trimmed video is in Immich").to_string() } else { crate::i18n::f("Saved to {a0}", &[("a0", &path.display() as &dyn std::fmt::Display)]) });
+            run(&w, async move { trim_job(&c, &a, s, e, to_server).await }, move |(path, whole)| {
+                w2.toast(&if !whole { crate::i18n::t("The trimmed video is in Immich, but the date and place of the original couldn't be set").to_string() } else if to_server { crate::i18n::t("The trimmed video is in Immich").to_string() } else { crate::i18n::f("Saved to {a0}", &[("a0", &path.display() as &dyn std::fmt::Display)]) });
             });
         });
     }
 }
 
-async fn trim_job(c: &Client, a: &Asset, s: f64, e: f64, to_server: bool) -> anyhow::Result<std::path::PathBuf> {
-    let dir = glib::user_cache_dir().join("immichctrl").join("trim");
-    if let Some(p) = &a.local {
+/// Returns the new file, and whether the server also took the original's date and place.
+async fn trim_job(c: &Client, a: &Asset, s: f64, e: f64, to_server: bool) -> anyhow::Result<(std::path::PathBuf, bool)> {
+    use crate::data::{files, trim};
+    let work = trim::folder()?;
+    // The original, its name, when it was taken, and what the new one gets on the server.
+    let (src, name, taken, place) = if let Some(p) = &a.local {
         // Only on this phone: straight from the file, which stays as it is.
-        tokio::fs::create_dir_all(&dir).await?;
         let src = std::path::PathBuf::from(p);
-        let stem = src.file_stem().unwrap_or_default().to_string_lossy().to_string();
-        let to = if to_server { dir } else { glib::user_special_dir(glib::UserDirectory::Videos).unwrap_or_else(glib::home_dir) };
-        let out = crate::data::files::free_path(&to, &format!("{stem}-trimmed.mp4"));
-        let out2 = out.clone();
-        tokio::task::spawn_blocking(move || remux_trim(&src, &out2, s, e)).await??;
-        if to_server {
-            crate::backup::upload_file(c, &out).await?;
-            let _ = tokio::fs::remove_file(&out).await;
-        }
-        return Ok(out);
-    }
-    let d = c.asset(&a.id).await?;
-    tokio::fs::create_dir_all(&dir).await?;
-    let name = crate::data::files::safe_name(&d.original_file_name, "video.mp4");
-    let src = dir.join(&name);
-    c.download(&format!("/assets/{}/original", a.id), &src).await?;
-    let stem = crate::data::files::split(&name).0;
-    let out_dir = if to_server { dir.clone() } else { glib::user_special_dir(glib::UserDirectory::Videos).unwrap_or_else(glib::home_dir) };
-    let out = crate::data::files::free_path(&out_dir, &format!("{stem}-trimmed.mp4"));
-    // Remuxed, not re-encoded: no quality loss (cuts land on keyframes). GStreamer is
-    // already on the phone as GTK's media engine, so nothing extra is needed.
-    let (src2, out2) = (src.clone(), out.clone());
-    tokio::task::spawn_blocking(move || remux_trim(&src2, &out2, s, e)).await??;
-    let _ = tokio::fs::remove_file(&src).await;
+        let taken = tokio::fs::metadata(&src).await?.modified()?;
+        let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+        (src, name, taken, None)
+    } else {
+        let d = c.asset(&a.id).await?;
+        let src = work.path().join("original");
+        c.download(&format!("/assets/{}/original", a.id), &src).await?;
+        let at = |iso: &str| glib::DateTime::from_iso8601(iso, Some(&glib::TimeZone::utc())).ok();
+        let taken = at(&d.file_created_at).ok_or_else(|| crate::api::Said::t("The server's answer wasn't understood. Check the server's address."))?;
+        // (The server's local time is written as if it were UTC.)
+        let zone = at(&d.local_date_time).map_or(0, |l| l.to_unix() - taken.to_unix());
+        let since = std::time::Duration::from_millis((taken.to_unix() * 1000 + taken.microsecond() as i64 / 1000).max(0) as u64);
+        let visibility = if d.visibility.is_empty() && d.is_archived { "archive".into() } else { d.visibility };
+        (src, d.original_file_name, std::time::UNIX_EPOCH + since, Some((zone, d.exif_info, visibility)))
+    };
+    let name = files::safe_name(&name, "video.mp4");
+    let name = format!("{}-trimmed.mp4", files::split(&name).0);
+    let to = if to_server { work.path().to_path_buf() } else { glib::user_special_dir(glib::UserDirectory::Videos).unwrap_or_else(glib::home_dir) };
+    // GStreamer is already on the phone as GTK's media engine, so nothing extra is needed.
+    let dir = work.path().to_path_buf();
+    let (out, began) = tokio::task::spawn_blocking(move || trim::cut(&src, &dir, &to, &name, s, e, taken)).await??;
+    let mut whole = true;
     if to_server {
-        crate::backup::upload_file(c, &out).await?;
-        let _ = tokio::fs::remove_file(&out).await;
+        // (Where the original isn't in the timeline, the piece isn't either.)
+        let hidden = place.as_ref().map(|p| p.2.as_str()).filter(|v| *v != "timeline").unwrap_or_default();
+        let id = crate::backup::upload_file(c, &out, hidden).await?;
+        // The file itself says it was made now; the server goes by that until it's told.
+        if let Some((zone, exif, _)) = place {
+            let start = taken + std::time::Duration::from_secs_f64(began);
+            let mut fields = json!({"dateTimeOriginal": in_zone(start, zone)});
+            if let Some((lat, lon)) = exif.and_then(|x| x.latitude.zip(x.longitude)) {
+                fields["latitude"] = json!(lat);
+                fields["longitude"] = json!(lon);
+            }
+            let ids = [id];
+            if c.update_assets(&ids, fields.clone()).await.is_err() {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                // (The video is there: no reason to do it all again.)
+                whole = c.update_assets(&ids, fields).await.inspect_err(|e| tracing::warn!("trim: {e:#}")).is_ok();
+            }
+        }
     }
-    Ok(out)
+    Ok((out, whole))
+}
+
+/// `t` as a clock `zone` seconds ahead of UTC shows it ("2024-05-01T12:30:00.000+02:00").
+fn in_zone(t: std::time::SystemTime, zone: i64) -> String {
+    let ms = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    // (Zones go by the quarter of an hour.)
+    let zone = (zone as f64 / 900.0).round() as i64 * 15;
+    let zone = if zone.abs() > 14 * 60 { 0 } else { zone };
+    let clock = glib::DateTime::from_unix_utc(ms / 1000 + zone * 60).ok().and_then(|d| d.format("%Y-%m-%dT%H:%M:%S").ok()).unwrap_or_default();
+    format!("{clock}.{:03}{}{:02}:{:02}", ms % 1000, if zone < 0 { '-' } else { '+' }, zone.abs() / 60, zone.abs() % 60)
 }
 
 // ---------- Sharing ----------
@@ -1073,68 +1165,6 @@ pub fn edit_link(win: &Window, client: Client, l: &crate::api::models::SharedLin
     });
 }
 
-/// Cuts `src` to [start, end] seconds into an MP4 without decoding: parsebin hands the
-/// compressed streams to mp4mux, and a segment seek limits them.
-fn remux_trim(src: &std::path::Path, out: &std::path::Path, start: f64, end: f64) -> anyhow::Result<()> {
-    use gst::prelude::*;
-    gst::init()?;
-    let pipeline = gst::Pipeline::new();
-    let filesrc = gst::ElementFactory::make("filesrc").property("location", src.to_string_lossy().to_string()).build()?;
-    let parse = gst::ElementFactory::make("parsebin").build()?;
-    let mux = gst::ElementFactory::make("mp4mux").property("faststart", true).build()?;
-    let sink = gst::ElementFactory::make("filesink").property("location", out.to_string_lossy().to_string()).build()?;
-    pipeline.add_many([&filesrc, &parse, &mux, &sink])?;
-    filesrc.link(&parse)?;
-    mux.link(&sink)?;
-    let mux_weak = mux.downgrade();
-    parse.connect_pad_added(move |_, pad| {
-        let Some(mux) = mux_weak.upgrade() else { return };
-        let caps = pad.current_caps().or_else(|| Some(pad.query_caps(None)));
-        let kind = caps.and_then(|c| c.structure(0).map(|s| s.name().to_string())).unwrap_or_default();
-        let template = if kind.starts_with("video/") { "video_%u" } else if kind.starts_with("audio/") { "audio_%u" } else { return };
-        if let Some(sinkpad) = mux.request_pad_simple(template) {
-            let _ = pad.link(&sinkpad);
-        }
-    });
-    pipeline.set_state(gst::State::Paused)?;
-    let bus = pipeline.bus().ok_or_else(|| anyhow::anyhow!("no bus"))?;
-    // Wait until prerolled, then limit the segment.
-    for msg in bus.iter_timed(gst::ClockTime::from_seconds(20)) {
-        match msg.view() {
-            gst::MessageView::AsyncDone(..) => break,
-            gst::MessageView::Error(e) => {
-                tracing::warn!("trim: {}", e.error());
-                anyhow::bail!(crate::api::Said::t("The video couldn't be read"))
-            },
-            _ => {}
-        }
-    }
-    pipeline.seek(
-        1.0,
-        gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-        gst::SeekType::Set,
-        gst::ClockTime::from_nseconds((start * 1e9) as u64),
-        gst::SeekType::Set,
-        gst::ClockTime::from_nseconds((end * 1e9) as u64),
-    )?;
-    pipeline.set_state(gst::State::Playing)?;
-    let result = (|| {
-        for msg in bus.iter_timed(gst::ClockTime::NONE) {
-            match msg.view() {
-                gst::MessageView::Eos(..) => return Ok(()),
-                gst::MessageView::Error(e) => {
-                    tracing::warn!("trim: {}", e.error());
-                    anyhow::bail!(crate::api::Said::t("The video couldn't be trimmed"))
-                },
-                _ => {}
-            }
-        }
-        Ok(())
-    })();
-    pipeline.set_state(gst::State::Null)?;
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1183,6 +1213,15 @@ mod tests {
         assert_eq!(a(exif, true), Some((3000.0, 4000.0)));
         let own = json!({"id": "a", "width": 10, "height": 20});
         assert_eq!((a(own.clone(), false), a(own, true)), (Some((10.0, 20.0)), None));
+    }
+
+    #[test]
+    fn a_trimmed_video_keeps_its_clock() {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_714_559_400_250);
+        assert_eq!(in_zone(t, 7200), "2024-05-01T12:30:00.250+02:00");
+        assert_eq!(in_zone(t, -12601), "2024-05-01T07:00:00.250-03:30");
+        assert_eq!(in_zone(t, 0), "2024-05-01T10:30:00.250+00:00");
+        assert_eq!(in_zone(t, 99 * 3600), in_zone(t, 0));
     }
 
     #[test]

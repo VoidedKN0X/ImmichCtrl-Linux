@@ -28,7 +28,7 @@ updates from other devices, and this phone's photos that aren't backed up yet.
 **Viewer**: zoom (originals when zooming, if you like), videos (smaller on request, when an
 Immich 4 server makes them), live photos, swipe; editing (crop,
 rotate, mirror; saved on the server and undoable); lossless video trimming saved to Immich or the
-phone; copy text from photos (OCR); faces, and changing who's who; stacks (browse, cover, unstack);
+phone (begins at the last whole picture before the start, may end a few pictures late); copy text from photos (OCR); faces, and changing who's who; stacks (browse, cover, unstack);
 change the date, time and location of one photo or many; details with a mini map and the owner;
 share at full size or smaller, without location, or as a link with expiry, password and download
 options; similar photos (with smart search on the server).

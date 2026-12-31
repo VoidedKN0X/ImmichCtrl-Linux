@@ -21,6 +21,7 @@ pub mod room;
 pub mod covered;
 pub mod quiet;
 pub mod lock;
+pub mod panel;
 pub mod local;
 #[cfg(feature = "maps")]
 pub mod mapdrag;

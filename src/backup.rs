@@ -686,7 +686,7 @@ async fn go(client: &Client, p: &prefs::Prefs, tx: &async_channel::Sender<Status
         let mut results = futures_util::stream::iter(uploads.into_iter().map(|(f, size, mtime, modified, sum)| {
             let (client, device_id) = (client2.clone(), device_id2.clone());
             async move {
-                let r = upload(&client, &device_id, &f, size, modified, &sum).await;
+                let r = upload(&client, &device_id, &f, size, modified, &sum, "").await;
                 (f, size, mtime, sum, r)
             }
         }))
@@ -940,10 +940,10 @@ fn in_trash(n: usize) -> String {
     crate::i18n::f("{a0} in the server's trash (not backed up: restore them there)", &[("a0", &crate::i18n::items(n))])
 }
 
-async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str) -> Result<Stored> {
+async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified: std::time::SystemTime, sum: &str, visibility: &str) -> Result<Stored> {
     let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
     let when = rfc3339(modified);
-    let big = crate::data::parts::File { path: f, name: &name, size, when: &when, sum };
+    let big = crate::data::parts::File { path: f, name: &name, size, when: &when, sum, visibility };
     if let Some(v) = crate::data::parts::send(client, big, crate::data::parts::FROM).await? {
         return stored(client, &v, sum, true).await;
     }
@@ -956,6 +956,7 @@ async fn upload(client: &Client, device_id: &str, f: &Path, size: u64, modified:
         .text("fileModifiedAt", when)
         .text("isFavorite", "false")
         .part("assetData", part);
+    let form = if visibility.is_empty() { form } else { form.text("visibility", visibility.to_string()) };
     let resp = client.change(client.request(reqwest::Method::POST, "/assets").header("x-immich-checksum", sum).multipart(form)).await?;
     // (With the server's own words: a full quota, say.)
     let resp = Client::check(resp).await?;
@@ -983,17 +984,18 @@ async fn stored(client: &Client, v: &serde_json::Value, sum: &str, ask: bool) ->
     Ok(Stored { id, new, safe })
 }
 
-/// Uploads one file now (a trimmed video, or something shared with ImmichCtrl). Returns its id.
-pub async fn upload_file(client: &Client, path: &Path) -> Result<String> {
-    Ok(send_file(client, path).await?.0.id)
+/// Uploads one file now (a trimmed video), `visibility` with it: a piece of an archived or locked one never shows
+/// in the timeline, not even for a moment. Returns its id.
+pub async fn upload_file(client: &Client, path: &Path, visibility: &str) -> Result<String> {
+    Ok(send_file(client, path, visibility).await?.0.id)
 }
 
-async fn send_file(client: &Client, path: &Path) -> Result<(Stored, u64, i64, String)> {
+async fn send_file(client: &Client, path: &Path, visibility: &str) -> Result<(Stored, u64, i64, String)> {
     let md = tokio::fs::metadata(path).await?;
     let p2 = path.to_path_buf();
     let sum = tokio::task::spawn_blocking(move || sha1_file(&p2)).await??;
     let device_id = format!("immichctrl-linux-{}", glib::host_name());
-    let s = upload(client, &device_id, path, md.len(), md.modified().unwrap_or(std::time::SystemTime::now()), &sum).await?;
+    let s = upload(client, &device_id, path, md.len(), md.modified().unwrap_or(std::time::SystemTime::now()), &sum, visibility).await?;
     if !s.safe {
         return Err(crate::api::Said(in_trash(1)).into());
     }
@@ -1005,7 +1007,7 @@ async fn send_file(client: &Client, path: &Path) -> Result<(Stored, u64, i64, St
 pub async fn upload_picked(client: &Client, paths: Vec<PathBuf>) -> (Vec<String>, Option<anyhow::Error>) {
     let (mut ids, mut failed) = (vec![], None);
     for p in paths {
-        match send_file(client, &p).await {
+        match send_file(client, &p, "").await {
             Ok((s, size, mtime, sum)) => {
                 ids.push(s.id.clone());
                 let owner = client.owner.clone();
@@ -1693,6 +1695,7 @@ mod tests {
             let has: String = sha1::Sha1::digest(kept.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             let f = serve(move |_, path, body| {
                 let a = if !path.contains("bulk-upload-check") {
+                    assert!(body.contains("name=\"visibility\"\r\n\r\narchive\r\n"));
                     r#"{"id":"x","status":"created"}"#
                 } else if body.contains(&has) {
                     r#"{"results":[{"id":"0","action":"reject","reason":"duplicate","assetId":"x","isTrashed":false}]}"#
@@ -1701,7 +1704,7 @@ mod tests {
                 };
                 Answer::Json(200, a.into())
             });
-            assert!(send_file(&f.client, &p).await.unwrap().0.safe);
+            assert!(send_file(&f.client, &p, "archive").await.unwrap().0.safe);
             let bin: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>> = Default::default();
             let b = bin.clone();
             let r = remove_with(&f.client, vec![p.clone()], std::sync::Arc::new(move |p: &Path| { b.lock().unwrap().push(p.to_path_buf()); Ok(()) })).await;
@@ -1892,7 +1895,7 @@ mod tests {
             let d = dir("up1");
             std::fs::write(d.join("a.jpg"), "a").unwrap();
             let f = serve(move |_, _, _| Answer::Json(200, answer.into()));
-            assert!(send_file(&f.client, &d.join("a.jpg")).await.is_err(), "{answer}");
+            assert!(send_file(&f.client, &d.join("a.jpg"), "").await.is_err(), "{answer}");
             let _ = std::fs::remove_dir_all(d);
         }
     }
@@ -1902,7 +1905,7 @@ mod tests {
         let d = dir("up2");
         std::fs::write(d.join("a.jpg"), "a").unwrap();
         let f = serve(|_, p, _| Answer::Json(200, if p.contains("bulk-upload-check") { r#"{"results":[{"id":"0","action":"reject","reason":"duplicate","assetId":"x","isTrashed":true}]}"#.into() } else { r#"{"id":"x","status":"duplicate"}"#.into() }));
-        assert!(send_file(&f.client, &d.join("a.jpg")).await.is_err());
+        assert!(send_file(&f.client, &d.join("a.jpg"), "").await.is_err());
         let _ = std::fs::remove_dir_all(d);
     }
 }

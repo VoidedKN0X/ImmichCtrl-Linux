@@ -15,4 +15,5 @@ pub mod prefs;
 pub mod reset;
 pub mod save_as;
 pub mod thumbs;
+pub mod trim;
 pub mod openwith;

@@ -133,6 +133,7 @@ fn main() -> gtk::glib::ExitCode {
     app.connect_startup(|app| {
         // (Here and not in main: only the ImmichCtrl that runs, not one that hands its call on to it.)
         data::kept::clear_unfinished();
+        data::trim::clear();
         data::thumbs::forget_private();
         // The phone locks its screen or goes to sleep: ImmichCtrl locks with it.
         data::guard::on_screen_lock(|| {
@@ -157,6 +158,7 @@ fn main() -> gtk::glib::ExitCode {
         quit.connect_activate(move |_, _| a.quit());
         app.add_action(&quit);
     });
+    app.connect_shutdown(|_| data::trim::quit());
     app.connect_activate(|app| activate(app, !BACKGROUND.swap(false, Ordering::SeqCst)));
     // The browser hands a sign-in back as app.immich:///oauth-callback?… (or passkey-callback)
     app.connect_open(|app, files, _| {

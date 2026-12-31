@@ -146,6 +146,8 @@ pub struct File<'a> {
     pub when: &'a str,
     /// SHA-1, in hexadecimal.
     pub sum: &'a str,
+    /// "archive" or "locked"; empty: as the server does it (in the timeline).
+    pub visibility: &'a str,
 }
 
 /// The file is still what it was.
@@ -306,11 +308,12 @@ async fn place(client: &Client, id: &str) -> Result<Option<(u64, bool)>> {
 async fn start(client: &Client, f: &File<'_>) -> Result<reqwest::Response> {
     let digest = base64::engine::general_purpose::STANDARD.encode(hex::decode(f.sum)?);
     let when = quoted(f.when);
+    let kept = if f.visibility.is_empty() { String::new() } else { format!(", visibility={}", quoted(f.visibility)) };
     let r = client
         .request(Method::POST, "/uploads")
         .timeout(ANSWER)
         .header("Repr-Digest", format!("sha=:{digest}:"))
-        .header("X-Immich-Asset-Data", format!("original-file-name={}, file-created-at={when}, file-modified-at={when}, is-favorite=?0", quoted(f.name)))
+        .header("X-Immich-Asset-Data", format!("original-file-name={}, file-created-at={when}, file-modified-at={when}, is-favorite=?0{kept}", quoted(f.name)))
         .header("Upload-Length", f.size)
         .header("Upload-Complete", "?0")
         .header("Content-Type", "application/octet-stream")
@@ -429,6 +432,7 @@ mod tests {
                     "POST" if s.start != 201 => (s.start, String::new(), String::new()),
                     "POST" => {
                         assert!(get("repr-digest").unwrap().starts_with("sha=:") && get("x-immich-asset-data").unwrap().starts_with("original-file-name=\"v.mp4\", file-created-at=\"2024-"));
+                        assert!(get("x-immich-asset-data").unwrap().ends_with("is-favorite=?0, visibility=\"locked\""));
                         s.got = Some(vec![]);
                         (201, format!("Location: https://elsewhere.example.org/api/uploads/{ID}\r\n"), String::new())
                     }
@@ -494,7 +498,7 @@ mod tests {
         async fn go(&self) -> Result<Option<String>> {
             self.server.lock().unwrap().heard.clear();
             let size = std::fs::metadata(&self.path).unwrap().len();
-            let f = File { path: &self.path, name: "v.mp4", size, when: "2024-05-01T12:30:00Z", sum: &hex::encode(sha1::Sha1::digest(content())) };
+            let f = File { path: &self.path, name: "v.mp4", size, when: "2024-05-01T12:30:00Z", sum: &hex::encode(sha1::Sha1::digest(content())), visibility: "locked" };
             Ok(send(&self.client, f, 1000).await?.map(|v| v["status"].as_str().unwrap().to_string()))
         }
         fn heard(&self) -> String {
