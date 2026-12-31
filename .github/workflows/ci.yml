@@ -28,8 +28,8 @@ jobs:
     permissions:
       contents: read
     with:
-      # GStreamer and libshumate (maps).
-      packages: gstreamer-dev libshumate-dev
+      # GStreamer (the tests make films, cut and play them) and libshumate (maps).
+      packages: gstreamer-dev gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav libshumate-dev
       cargo-args: --features maps
 
   release:
