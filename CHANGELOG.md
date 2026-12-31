@@ -4,6 +4,20 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.39 (2026-12-31)
+
+**Fixed:** **Videos no longer stop at a jump or at their end.** On the phone's video chip some videos stuck there; those now play without it, and "Loop videos" works for all of them.
+
+- A video's own controls stand above the buttons at the bottom, which took every tap on them.
+- Trimming an MKV: the piece ran for twice its length. A video whose sound or kind can't go into an MP4 says so, and nothing is saved.
+- Number fields (videos to skip, uploads at the same time, photos per row, seconds per photo, cache, disk warning, hour and minute) keep their value when what you type is no number in their range. Before, it became the lowest one without a word: an emptied "Skip videos larger than" backed up every video.
+- After "Restore settings" the page shows the restored choices.
+- A photo or video opened with ImmichCtrl while it is locked leaves the cursor in the PIN field.
+- The window to save a file could now and then end the app.
+- A file read at the very moment it is saved for the first time no longer counts as damaged.
+
+Tested on a PC with the phone's system and a made-up server: 34 kinds of video trimmed (H.264, HEVC, HDR, 4K, turned, changing speed, eight kinds of sound; MP4, MOV, MKV, WebM, AVI, 3GP), 25 pieces measured and nine refused with a message; every number field; a missing and a damaged lock file. On a Fairphone 6: seven kinds of video played (five past their end, two with a jump), five trimmed, and the update from 1.0.38 with a PIN. Not tried: a real server, videos from other phones, sound on the phone.
+
 ## v1.0.38 (2026-12-31)
 
 **Fixed:** **Trimming a video works.** With sound it never finished before and could leave an empty file; without sound the new video got today's date. Now the piece keeps its pictures, sound, direction, date and place, begins at the last whole picture before the start and may end a few pictures late. A piece of an archived or locked video stays archived or locked. If a video can't be cut, the app says so and leaves nothing behind. On its side the phone shows the whole trim panel: its content scrolls, and a finger that moves up or down over it no longer changes the times. In very large text a message at the bottom no longer breaks a word where the whole word has room. Tested on a PC with the phone's system and a made-up server: H.264 and HEVC, 10-bit HDR, turned to the left and to the right, with changing speed, with and without sound, the pieces compared picture by picture with the original; the pages at 360 pixels wide in German and French, in normal and larger text. On a Fairphone 6: a turned video, HEVC and 10-bit HDR, cut and the piece played to its end, and the update from 1.0.37 with a PIN. Not tried: a real server and videos from other phones.
