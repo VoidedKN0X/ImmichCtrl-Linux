@@ -335,7 +335,7 @@
 "ImmichCtrl": "ImmichCtrl",
 "ImmichCtrl accounts": "ImmichCtrl-accounts",
 "ImmichCtrl app PIN": "ImmichCtrl-app-pincode",
-"ImmichCtrl has no analytics or tracking. It only talks to your own Immich server (and its map tiles when maps are on).": "ImmichCtrl heeft geen analytics of tracking. Het praat alleen met je eigen Immich-server (en de kaarttegels als kaarten aan staan).",
+"ImmichCtrl has no analytics or tracking. It only talks to your own Immich server, and to OpenStreetMap when maps are on.": "ImmichCtrl heeft geen analytics of tracking. Het praat alleen met je eigen Immich-server, en met OpenStreetMap wanneer kaarten aanstaan.",
 "ImmichCtrl is free and open source. Sponsor development on GitHub": "ImmichCtrl is gratis en open source. Sponsor de ontwikkeling op GitHub",
 "ImmichCtrl is locked": "ImmichCtrl is vergrendeld",
 "ImmichCtrl offline albums": "ImmichCtrl offline albums",

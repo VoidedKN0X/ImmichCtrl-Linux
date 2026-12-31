@@ -80,7 +80,7 @@ impl Window {
         crate::ui::inview::pages(&win);
         crate::ui::touchtext::install(&win);
         // No text field takes the focus by itself (that pops up the phone's keyboard when a page
-        // or tab opens): only after you touch the window or use its keys.
+        // or tab opens): only after you touch the window or use its keys. Not so on the lock page: its PIN is all there is to type.
         {
             let touched = std::rc::Rc::new(std::cell::Cell::new(false));
             let click = gtk::GestureClick::new();
@@ -97,7 +97,7 @@ impl Window {
             });
             win.add_controller(keys);
             win.connect_focus_widget_notify(move |w| {
-                if !touched.get() && gtk::prelude::GtkWindowExt::focus(w).is_some_and(|f| f.is::<gtk::Text>()) && w.visible_dialog().is_none() {
+                if !touched.get() && gtk::prelude::GtkWindowExt::focus(w).is_some_and(|f| f.is::<gtk::Text>()) && w.visible_dialog().is_none() && !crate::ui::cover::shown(w) {
                     gtk::prelude::GtkWindowExt::set_focus(w, None::<&gtk::Widget>);
                 }
             });

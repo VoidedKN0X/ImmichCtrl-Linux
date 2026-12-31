@@ -114,7 +114,7 @@
 "Immich {rel} is out": "Immich {rel} est disponible",
 "ImmichCtrl accounts": "Comptes ImmichCtrl",
 "ImmichCtrl app PIN": "Code PIN de l'application ImmichCtrl",
-"ImmichCtrl has no analytics or tracking. It only talks to your own Immich server (and its map tiles when maps are on).": "ImmichCtrl n'a ni statistiques ni pistage. Il ne communique qu'avec votre propre serveur Immich (et ses tuiles de carte quand les cartes sont activées).",
+"ImmichCtrl has no analytics or tracking. It only talks to your own Immich server, and to OpenStreetMap when maps are on.": "ImmichCtrl n'a ni statistiques ni pistage. Il ne communique qu'avec votre propre serveur Immich, et avec OpenStreetMap quand les cartes sont activées.",
 "ImmichCtrl offline albums": "Albums hors ligne d'ImmichCtrl",
 "In Downloads": "Dans Téléchargements",
 "In your timeline": "Dans votre chronologie",

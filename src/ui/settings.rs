@@ -161,7 +161,7 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     // Privacy and security.
     let g = adw::PreferencesGroup::builder()
         .title(crate::i18n::t("Privacy and security"))
-        .description(crate::i18n::t("ImmichCtrl has no analytics or tracking. It only talks to your own Immich server (and its map tiles when maps are on)."))
+        .description(crate::i18n::t("ImmichCtrl has no analytics or tracking. It only talks to your own Immich server, and to OpenStreetMap when maps are on."))
         .build();
     let lock_row = adw::SwitchRow::builder().title(crate::i18n::t("App lock")).subtitle(crate::i18n::t("Ask for an app PIN (and optionally your fingerprint) when opening ImmichCtrl")).active(crate::data::lock::enabled()).build();
     {
