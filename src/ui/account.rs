@@ -619,7 +619,8 @@ pub fn export_settings(win: &Window) {
     });
 }
 
-pub fn import_settings(win: &Window) {
+/// `done`: they are the ones of the file now.
+pub fn import_settings(win: &Window, done: impl Fn() + Clone + 'static) {
     let w = win.clone();
     crate::data::away::expect_return();
     gtk::FileDialog::builder().title(crate::i18n::t("Restore settings")).build().open(Some(win.widget()), gio::Cancellable::NONE, move |r| {
@@ -645,13 +646,14 @@ pub fn import_settings(win: &Window) {
         // Show what it would change first.
         let d = adw::AlertDialog::new(Some(crate::i18n::t("Restore these settings?")), Some(&changes.join("\n")));
         d.add_responses(&[("cancel", crate::i18n::t("Cancel")), ("ok", crate::i18n::t("Restore"))]);
-        let w2 = w.clone();
+        let (w2, done) = (w.clone(), done.clone());
         d.connect_response(None, move |_, r| {
             if r == "ok" {
                 if let Ok(p) = serde_json::from_value::<prefs::Prefs>(merged.clone()) {
                     prefs::save(&p);
                     crate::theme::apply(&p.theme);
                     crate::theme::set_options(p.wallpaper_colour, p.reduce_transparency);
+                    done();
                     w2.toast(crate::i18n::t("Settings restored"));
                 }
             }

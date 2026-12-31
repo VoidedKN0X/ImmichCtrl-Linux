@@ -869,6 +869,8 @@
 "The trimmed video is in Immich, but the date and place of the original couldn't be set": "La vidéo découpée est sur Immich, mais la date et le lieu de l'original n'ont pas pu être définis",
 "The trimmed video wasn't saved: {a0}": "La vidéo découpée n'a pas été enregistrée : {a0}",
 "The video couldn't be read": "La vidéo n'a pas pu être lue",
+"This video's sound can't be put into an MP4, so the video can't be trimmed here. Nothing was saved.": "Le son de cette vidéo ne peut pas être mis dans un MP4, elle ne peut donc pas être découpée ici. Rien n'a été enregistré.",
+"Videos of this kind can't be trimmed here. Nothing was saved.": "Les vidéos de ce type ne peuvent pas être découpées ici. Rien n'a été enregistré.",
 "The video couldn't be trimmed. Nothing was saved.": "La vidéo n'a pas pu être découpée. Rien n'a été enregistré.",
 "Their faces will belong to {a0}. This can't be undone.": "Leurs visages appartiendront à {a0}. Cette action est irréversible.",
 "Theme": "Thème",

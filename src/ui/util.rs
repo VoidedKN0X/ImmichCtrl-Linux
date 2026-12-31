@@ -179,6 +179,28 @@ pub fn toolbar_page(title: &str, header: &adw::HeaderBar, child: &impl IsA<gtk::
     adw::NavigationPage::builder().title(title).child(&tv).build()
 }
 
+/// Another content for the page of [toolbar_page] that `in_it` is on, scrolled to where it was.
+pub fn refill(in_it: &impl IsA<gtk::Widget>, child: &impl IsA<gtk::Widget>) {
+    fn scroller(w: &gtk::Widget) -> Option<gtk::ScrolledWindow> {
+        w.downcast_ref().cloned().or_else(|| std::iter::successors(w.first_child(), |c| c.next_sibling()).find_map(|c| scroller(&c)))
+    }
+    let Some(tv) = in_it.as_ref().ancestor(adw::ToolbarView::static_type()).and_downcast::<adw::ToolbarView>() else { return };
+    let at = tv.content().and_then(|c| scroller(&c)).map(|s| s.vadjustment().value());
+    wrap_title(child.upcast_ref());
+    whole_words(child);
+    tv.set_content(Some(child));
+    if let (Some(at), Some(s)) = (at, scroller(child.upcast_ref())) {
+        glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || s.vadjustment().set_value(at));
+    }
+}
+
+/// What a number field's text stands for: a text that is no number in its range leaves the value as it is (GTK makes the
+/// lowest number of it).
+pub fn typed(text: &str, now: &gtk::Adjustment) -> Option<Result<f64, ()>> {
+    let v = text.trim().replace(',', ".").parse::<f64>().ok().map(f64::round).filter(|v| (now.lower()..=now.upper()).contains(v));
+    Some(Ok(v.unwrap_or(now.value())))
+}
+
 /// A light haptic tick through feedbackd (the system switches' and tab bar's tick on Android).
 pub fn haptic(event: &'static str) {
     crate::haptic::haptic(crate::app_id(), event);

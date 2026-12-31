@@ -324,6 +324,8 @@
 "The server's answer wasn't understood. Check the server's address.": "La réponse du serveur n'a pas été comprise. Vérifiez l'adresse du serveur.",
 "The keyring isn't available, so your sign-in can't be saved": "Le trousseau n'est pas disponible, votre connexion ne peut donc pas être enregistrée",
 "The video couldn't be read": "La vidéo n'a pas pu être lue",
+"This video's sound can't be put into an MP4, so the video can't be trimmed here. Nothing was saved.": "Le son de cette vidéo ne peut pas être mis dans un MP4, elle ne peut donc pas être découpée ici. Rien n'a été enregistré.",
+"Videos of this kind can't be trimmed here. Nothing was saved.": "Les vidéos de ce type ne peuvent pas être découpées ici. Rien n'a été enregistré.",
 "The video couldn't be trimmed. Nothing was saved.": "La vidéo n'a pas pu être découpée. Rien n'a été enregistré.",
 "The trimmed video wasn't saved: {a0}": "La vidéo découpée n'a pas été enregistrée : {a0}",
 "The photos couldn't be loaded": "Impossible de charger les photos",

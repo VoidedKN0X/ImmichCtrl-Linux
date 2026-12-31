@@ -6,6 +6,7 @@
 use crate::api::Said;
 use anyhow::{Result, bail};
 use gst::prelude::*;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -20,6 +21,10 @@ const STALL: Duration = Duration::from_secs(60);
 
 /// How far past the end it is read, in seconds: pictures aren't stored in the order they are shown in.
 const AHEAD: f64 = 2.0;
+
+/// Why a video can't be cut at all.
+const SOUND: &str = "This video's sound can't be put into an MP4, so the video can't be trimmed here. Nothing was saved.";
+const KIND: &str = "Videos of this kind can't be trimmed here. Nothing was saved.";
 
 /// A file or folder that goes when this does.
 pub struct Passing(PathBuf);
@@ -219,15 +224,25 @@ fn remux(src: &Path, out: &Path, faststart: &Path, start: f64, end: f64) -> Resu
     if !lead.pad.send_event(jump) {
         bail!(failed("can't seek"));
     }
+    let decoded = decoding_times(src, from, at(end + AHEAD), at(end))?;
     let first = Arc::new(Mutex::new(None));
     let moved = Arc::new(AtomicU64::new(0));
+    // A picture that doesn't say when it is shown (AVI): the muxer stops at it.
+    let unmarked = Arc::new(AtomicBool::new(false));
     for s in &streams {
         let (first, moved, is_lead) = (first.clone(), moved.clone(), s.pad == lead.pad);
         let (mut piece, picture, end) = (Piece::default(), kind(&s.pad).starts_with("video/"), at(end));
         let piece = Mutex::new(move |t| piece.takes(t, picture, end));
+        let (decoded, unmarked) = (if is_lead { decoded.clone() } else { None }, unmarked.clone());
         s.pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
-            let Some(b) = info.buffer() else { return gst::PadProbeReturn::Ok };
+            let Some(b) = info.buffer_mut() else { return gst::PadProbeReturn::Ok };
             moved.fetch_add(1, Ordering::Relaxed);
+            if picture && b.pts().is_none() {
+                unmarked.store(true, Ordering::Relaxed);
+            }
+            if let (Some(all), Some(t)) = (&decoded, b.pts()) {
+                b.make_mut().set_dts(all.get(&t).copied());
+            }
             if let Some(t) = b.pts().map(|t| shown(pad, t)) {
                 if !(piece.lock().unwrap_or_else(|e| e.into_inner()))(t) {
                     return gst::PadProbeReturn::Drop;
@@ -249,16 +264,23 @@ fn remux(src: &Path, out: &Path, faststart: &Path, start: f64, end: f64) -> Resu
             from = last;
         }
         // (A sound the new file can't hold isn't left out in silence.)
-        let template = if kind(&s.pad).starts_with("video/") { "video_%u" } else { "audio_%u" };
+        let (template, why) = if kind(&s.pad).starts_with("video/") { ("video_%u", KIND) } else { ("audio_%u", SOUND) };
         let to = mux.request_pad_simple(template).ok_or_else(|| failed("no pad"))?;
-        from.link(&to).map_err(|e| failed(&format!("{caps} {e}")))?;
+        from.link(&to).map_err(|e| {
+            tracing::warn!("trim: {caps} {e}");
+            Said::t(why)
+        })?;
     }
     for s in streams {
         s.pad.remove_probe(s.held);
     }
     let _ = pipeline.set_state(gst::State::Playing);
     let (mut last, mut since) = ((0, 0, 0), Instant::now());
-    while !look(500).map_err(|e| failed(&e))? {
+    let broke = |e: String| {
+        let said = failed(&e);
+        if unmarked.load(Ordering::Relaxed) { Said::t(KIND) } else { said }
+    };
+    while !look(500).map_err(broke)? {
         let size = |p: &Path| p.metadata().map_or(0, |m| m.len());
         let now = (moved.load(Ordering::Relaxed), size(out), size(faststart));
         if now != last {
@@ -275,6 +297,92 @@ fn remux(src: &Path, out: &Path, faststart: &Path, start: f64, end: f64) -> Resu
         Some(t) if out.metadata().is_ok_and(|m| m.len() > 0) => Ok(t.nseconds() as f64 / 1e9),
         _ => bail!(failed("empty")),
     }
+}
+
+/// An MKV only says when a picture is shown, not when it is decoded, and the muxer would then take the order of storing
+/// for the order in time: the piece ran for twice its length. This goes through the piece once before and gives the
+/// time to decode each picture by the time it is shown; None where the film says it itself.
+fn decoding_times(src: &Path, from: gst::ClockTime, to: gst::ClockTime, end: gst::ClockTime) -> Result<Option<Arc<HashMap<gst::ClockTime, gst::ClockTime>>>> {
+    let run = Running(gst::Pipeline::new());
+    let filesrc = gst::ElementFactory::make("filesrc").property("location", src.to_string_lossy().to_string()).build()?;
+    let parse = gst::ElementFactory::make("parsebin").build()?;
+    let sink = gst::ElementFactory::make("fakesink").property("sync", false).build()?;
+    run.0.add_many([&filesrc, &parse, &sink])?;
+    filesrc.link(&parse)?;
+    let Some(into) = sink.static_pad("sink") else { return Ok(None) };
+    let weak = into.downgrade();
+    parse.connect_pad_added(move |_, pad| {
+        let to = weak.upgrade().filter(|to| kind(pad).starts_with("video/") && !to.is_linked());
+        if to.is_none_or(|to| pad.link(&to).is_err()) {
+            pad.add_probe(gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST, |_, _| gst::PadProbeReturn::Drop);
+        }
+    });
+    let unread = |why: &str| {
+        tracing::warn!("trim: {why}");
+        Said::t("The video couldn't be read")
+    };
+    let _ = run.0.set_state(gst::State::Paused);
+    let first = match run.0.state(gst::ClockTime::from_seconds(20)).0 {
+        Ok(gst::StateChangeSuccess::Success) => sink.property::<Option<gst::Sample>>("last-sample"),
+        _ => bail!(unread("not opened for its times")),
+    };
+    match first.as_ref().and_then(|s| s.buffer()).map(|b| (b.pts(), b.dts())) {
+        Some((Some(_), None)) => {}
+        Some((None, _)) => bail!(Said::t(KIND)),
+        _ => return Ok(None),
+    }
+    let kept = Arc::new(Mutex::new((Piece::default(), vec![])));
+    let list = kept.clone();
+    into.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+        if let Some(t) = info.buffer().and_then(|b| b.pts()) {
+            let (piece, all) = &mut *list.lock().unwrap_or_else(|e| e.into_inner());
+            if piece.takes(shown(pad, t), true, end) {
+                all.push(t);
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+    if run.0.seek(1.0, gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::SeekType::Set, from, gst::SeekType::Set, to).is_err() {
+        bail!(unread("can't seek for its times"));
+    }
+    let _ = run.0.set_state(gst::State::Playing);
+    let Some(bus) = run.0.bus() else { return Ok(None) };
+    let (mut last, mut since) = (0, Instant::now());
+    loop {
+        match bus.timed_pop_filtered(gst::ClockTime::from_mseconds(200), &[gst::MessageType::Error, gst::MessageType::Eos]) {
+            Some(m) if m.type_() == gst::MessageType::Eos => break,
+            Some(_) => bail!(unread("its times can't be read")),
+            None => {}
+        }
+        let now = kept.lock().unwrap_or_else(|e| e.into_inner()).1.len();
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+        if QUIT.load(Ordering::SeqCst) || since.elapsed() > STALL {
+            bail!(unread("stopped"));
+        }
+    }
+    let all = std::mem::take(&mut kept.lock().unwrap_or_else(|e| e.into_inner()).1);
+    Ok(Some(Arc::new(in_time(&all))))
+}
+
+/// When to decode each picture, from when they are shown, in the order they are stored in: in even steps, always
+/// rising, and no picture later than it is shown.
+fn in_time(shown: &[gst::ClockTime]) -> HashMap<gst::ClockTime, gst::ClockTime> {
+    let mut sorted = shown.to_vec();
+    sorted.sort_unstable();
+    let ahead = sorted.iter().zip(shown).map(|(s, t)| s.saturating_sub(*t)).max().unwrap_or_default();
+    let mut last = None;
+    let one = |(s, t): (&gst::ClockTime, &gst::ClockTime)| {
+        let mut d = s.saturating_sub(ahead);
+        // (At the film's very beginning there is no room before the first picture.)
+        if let Some(l) = last.filter(|l| d <= *l) {
+            d = l + gst::ClockTime::MSECOND;
+        }
+        last = Some(d);
+        (*t, d.min(*t))
+    };
+    sorted.iter().zip(shown).map(one).collect()
 }
 
 /// When something with this mark is shown: a film may count from another number than 0.
@@ -448,6 +556,36 @@ mod tests {
         assert_eq!(kept(&[0, 30, 10, 20], 1000), [0, 30, 10, 20]);
         let mut sound = Piece::default();
         assert_eq!([0, 20, 40].map(|t| sound.takes(ms(t), false, ms(40))), [true, true, false]);
+    }
+
+    /// Stored 0 3 1 2 6 4 5 (in fortieths): each is decoded before it is shown, and one after the other.
+    #[test]
+    fn decoded_before_shown() {
+        let ms = |all: &[u64]| all.iter().map(|m| gst::ClockTime::from_mseconds(*m)).collect::<Vec<_>>();
+        let times = |all: &[u64]| {
+            let m = in_time(&ms(all));
+            ms(all).iter().map(|t| m[t].mseconds()).collect::<Vec<_>>()
+        };
+        assert_eq!(times(&[2000, 2120, 2040, 2080, 2240, 2160, 2200]), [1960, 2000, 2040, 2080, 2120, 2160, 2200]);
+        assert_eq!(times(&[0, 120, 40, 80, 240, 160, 200]), [0, 1, 40, 80, 120, 160, 200]);
+        assert_eq!(times(&[0, 40, 80]), [0, 40, 80]);
+    }
+
+    /// An MKV doesn't say when to decode a picture: the piece ran for twice its length.
+    #[test]
+    fn a_piece_of_an_mkv_lasts_as_long() {
+        let d = work("mkv");
+        if !has("x264enc") || !has("h264parse") {
+            return;
+        }
+        let src = d.join("film.mkv");
+        wait(&format!("videotestsrc num-buffers=180 ! video/x-raw,width=160,height=120,framerate=30/1 ! x264enc bframes=3 b-adapt=false key-int-max=30 ! h264parse ! matroskamux ! filesink location={}", src.display()));
+        for (from, long) in [(0.0, 3.0), (2.0, 2.0)] {
+            let (f, began) = cut(&src, &d.join("work"), &d, "film-trimmed.mp4", from, from + long, SystemTime::now()).unwrap();
+            let (n, v, _) = read(&f, false);
+            assert!((began - from).abs() < 0.1 && (v - long).abs() < 0.2, "{began} {n} {v}");
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

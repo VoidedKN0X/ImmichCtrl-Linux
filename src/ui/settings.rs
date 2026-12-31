@@ -128,6 +128,7 @@ fn spin(group: &adw::PreferencesGroup, title: &str, subtitle: &str, min: f64, ma
     let row = adw::SpinRow::with_range(min, max, step);
     row.set_title(title);
     row.set_subtitle(subtitle);
+    row.connect_input(|r| util::typed(&r.text(), &r.adjustment()));
     row.set_value(get(&prefs::load()) as f64);
     row.connect_value_notify(move |r| {
         let mut p = prefs::load();
@@ -138,6 +139,10 @@ fn spin(group: &adw::PreferencesGroup, title: &str, subtitle: &str, min: f64, ma
 }
 
 pub fn page(win: &Window) -> adw::NavigationPage {
+    util::toolbar_page(crate::i18n::t("Settings"), &crate::ui::util::back_bar(), &content(win))
+}
+
+fn content(win: &Window) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let admin = win.account().is_some();
 
@@ -310,11 +315,18 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     }
     {
         let w = win.clone();
-        import.connect_activated(move |_| crate::ui::account::import_settings(&w));
+        import.connect_activated(move |row| {
+            let (w2, row) = (w.clone(), row.downgrade());
+            // The page behind still shows the choices from before.
+            crate::ui::account::import_settings(&w, move || {
+                if let Some(row) = row.upgrade() {
+                    util::refill(&row, &content(&w2));
+                }
+            });
+        });
     }
     g.add(&export);
     g.add(&import);
     page.add(&g);
-    let _ = util::bytes;
-    util::toolbar_page(crate::i18n::t("Settings"), &crate::ui::util::back_bar(), &page)
+    page
 }

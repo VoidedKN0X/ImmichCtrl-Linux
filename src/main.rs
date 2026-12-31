@@ -183,6 +183,8 @@ fn main() -> gtk::glib::ExitCode {
                 }).collect();
                 rt::spawn_local(async move {
                     w.started().await;
+                    // A page that opens behind the lock would take the cursor out of the PIN field.
+                    w.unlocked().await;
                     match w.client() {
                         Some(c) => ui::viewer::open(&w, c, assets, 0, ui::actions::Place::Photos),
                         None => w.toast(crate::i18n::t("Sign in to upload to Immich")),

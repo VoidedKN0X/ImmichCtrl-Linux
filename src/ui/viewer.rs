@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 use serde_json::json;
 
 use crate::api::models::{Asset, AssetDto, Stack};
@@ -574,11 +574,30 @@ impl State {
         util::zoomable(&pic, &self.zoom, pinched).upcast()
     }
 
+    /// A video ends where the island (and the strip above it) starts: they took every tap on its controls.
+    fn above_island(&self, video: &gtk::Video) {
+        let (v, island) = (video.downgrade(), self.island.downgrade());
+        let place = move |strip: &gtk::ScrolledWindow| {
+            let (v, island, strip) = (v.clone(), island.clone(), strip.clone());
+            // (Both are filled after this.)
+            glib::idle_add_local_once(move || {
+                let (Some(v), Some(island)) = (v.upgrade(), island.upgrade()) else { return };
+                let tall = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).1;
+                v.set_margin_bottom(tall(island.upcast_ref()) + if strip.is_visible() { tall(strip.upcast_ref()) } else { 0 });
+            });
+        };
+        place(&self.strip_scroll);
+        self.strip_scroll.connect_visible_notify(place);
+    }
+
     fn video(self: &Rc<Self>, a: &Asset) -> gtk::Widget {
         if let Some(path) = &a.local {
-            let v = gtk::Video::for_file(Some(&gio::File::for_path(path)));
-            v.set_autoplay(crate::data::prefs::load().auto_play_videos);
+            let v = gtk::Video::new();
+            let p = crate::data::prefs::load();
+            crate::ui::hwgtk::show(&v, std::path::Path::new(path), p.loop_videos);
+            v.set_autoplay(p.auto_play_videos);
             crate::ui::quiet::video(&v);
+            self.above_island(&v);
             return v.upcast();
         }
         let stack = gtk::Stack::new();
@@ -603,7 +622,7 @@ impl State {
         let path = thumbs::video_path(&self.client.owner, &a.id, 0);
         let size = if actions::server().streams { crate::data::prefs::load().video_size } else { 0 };
         let small = (size > 0).then(|| (size, thumbs::video_path(&self.client.owner, &a.id, size)));
-        let (client, id, stack2, win, spin) = (self.client.clone(), a.id.clone(), stack.clone(), self.win.clone(), spin.clone());
+        let (client, id, stack2, win, spin, me) = (self.client.clone(), a.id.clone(), stack.clone(), self.win.clone(), spin.clone(), Rc::downgrade(self));
         rt::spawn_local(async move {
             let res = rt::run(async move {
                 let p = path;
@@ -634,11 +653,14 @@ impl State {
             .await;
             match res {
                 Ok(path) => {
-                    let video = gtk::Video::for_filename(Some(&path));
+                    let video = gtk::Video::new();
                     let p = crate::data::prefs::load();
+                    crate::ui::hwgtk::show(&video, &path, p.loop_videos);
                     video.set_autoplay(p.auto_play_videos);
-                    video.set_loop(p.loop_videos);
                     crate::ui::quiet::video(&video);
+                    if let Some(me) = me.upgrade() {
+                        me.above_island(&video);
+                    }
                     stack2.add_named(&video, Some("video"));
                     stack2.set_visible_child_name("video");
                 }

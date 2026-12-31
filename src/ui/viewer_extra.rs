@@ -428,8 +428,10 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     hour.set_value(now.hour() as f64);
     let minute = gtk::SpinButton::with_range(0.0, 59.0, 1.0);
     minute.set_value(now.minute() as f64);
-    no_wheel(&hour);
-    no_wheel(&minute);
+    for wheel in [&hour, &minute] {
+        wheel.connect_input(|w| super::util::typed(&w.text(), &w.adjustment()));
+        no_wheel(wheel);
+    }
     let time = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     time.set_halign(gtk::Align::Center);
     time.append(&hour);

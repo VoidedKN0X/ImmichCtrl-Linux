@@ -869,6 +869,8 @@
 "The trimmed video is in Immich, but the date and place of the original couldn't be set": "Das gekürzte Video ist in Immich, aber Datum und Ort des Originals konnten nicht gesetzt werden",
 "The trimmed video wasn't saved: {a0}": "Das gekürzte Video wurde nicht gespeichert: {a0}",
 "The video couldn't be read": "Das Video konnte nicht gelesen werden",
+"This video's sound can't be put into an MP4, so the video can't be trimmed here. Nothing was saved.": "Der Ton dieses Videos passt nicht in eine MP4-Datei, deshalb kann das Video hier nicht gekürzt werden. Es wurde nichts gespeichert.",
+"Videos of this kind can't be trimmed here. Nothing was saved.": "Videos dieser Art können hier nicht gekürzt werden. Es wurde nichts gespeichert.",
 "The video couldn't be trimmed. Nothing was saved.": "Das Video konnte nicht gekürzt werden. Es wurde nichts gespeichert.",
 "Their faces will belong to {a0}. This can't be undone.": "Ihre Gesichter gehören dann zu {a0}. Das kann nicht rückgängig gemacht werden.",
 "Theme": "Design",

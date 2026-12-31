@@ -324,6 +324,8 @@
 "The server's answer wasn't understood. Check the server's address.": "Het antwoord van de server was niet te begrijpen. Controleer het adres van de server.",
 "The keyring isn't available, so your sign-in can't be saved": "De sleutelbos is niet beschikbaar, dus je aanmelding kan niet bewaard worden",
 "The video couldn't be read": "De video kon niet gelezen worden",
+"This video's sound can't be put into an MP4, so the video can't be trimmed here. Nothing was saved.": "Het geluid van deze video past niet in een MP4, dus de video kan hier niet ingekort worden. Er is niets bewaard.",
+"Videos of this kind can't be trimmed here. Nothing was saved.": "Video's van dit soort kunnen hier niet ingekort worden. Er is niets bewaard.",
 "The video couldn't be trimmed. Nothing was saved.": "De video kon niet ingekort worden. Er is niets bewaard.",
 "The trimmed video wasn't saved: {a0}": "De ingekorte video is niet bewaard: {a0}",
 "The photos couldn't be loaded": "De foto's konden niet geladen worden",

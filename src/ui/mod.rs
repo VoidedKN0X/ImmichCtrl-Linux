@@ -20,6 +20,9 @@ pub mod inview;
 pub mod room;
 pub mod covered;
 pub mod quiet;
+pub mod hwgtk;
+#[allow(dead_code)]
+pub mod hwseek;
 pub mod lock;
 pub mod panel;
 pub mod local;

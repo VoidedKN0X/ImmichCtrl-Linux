@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 
 use crate::api::Client;
 use crate::ui::{util, window::Window};
@@ -91,7 +91,8 @@ fn view(win: &Window, files: Rc<Vec<PathBuf>>, start: usize) {
             let f = &files[i];
             zoom.set(1.0);
             let w: gtk::Widget = if is_video(f) {
-                let v = gtk::Video::for_file(Some(&gio::File::for_path(f)));
+                let v = gtk::Video::new();
+                crate::ui::hwgtk::show(&v, f, false);
                 v.set_autoplay(true);
                 crate::ui::quiet::video(&v);
                 v.upcast()
