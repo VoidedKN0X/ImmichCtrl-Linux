@@ -86,6 +86,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.40" date="2027-01-01">
+      <description>
+        <p>A wrong birthday keeps its window open. A date that isn't right, like 1990-4-2, closed the window and what you had typed was lost. Now it's marked in red, and Save waits until it's right.</p>
+      </description>
+      <url type="details">https://github.com/VoidedKN0X/ImmichCtrl-Linux/releases/tag/v1.0.40</url>
+    </release>
     <release version="1.0.39" date="2026-12-31">
       <description>
         <p>Videos no longer stop at a jump or at their end. On the phone's video chip some videos stuck there; those now play without it, and "Loop videos" works for all of them.</p>

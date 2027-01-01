@@ -4,6 +4,18 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.40 (2027-01-01)
+
+**Fixed:** **A wrong birthday keeps its window open.** A date that isn't right, like 1990-4-2, closed the window and what you had typed was lost. Now it's marked in red, and Save waits until it's right.
+
+- Before settings are read from a file, the question names them in the phone's language.
+- Partners without a name are shown with their e-mail address when you stop sharing.
+- The card on the folders page is only as high as its rows.
+- Long German words break where a syllable ends.
+
+
+Tested on a PC in the phone's system with a stand-in server (birthdays right, wrong, emptied and in the future, the settings question, partners, folders, a damaged and a missing lock file, all pages in German with larger text, a login that stays after the update). On a Fairphone 6: the update from 1.0.39 with a PIN, a wrong and the right one, locked again when covered. Not tried: a real server.
+
 ## v1.0.39 (2026-12-31)
 
 **Fixed:** **Videos no longer stop at a jump or at their end.** On the phone's video chip some videos stuck there; those now play without it, and "Loop videos" works for all of them.
