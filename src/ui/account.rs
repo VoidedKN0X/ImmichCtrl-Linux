@@ -603,6 +603,65 @@ fn shareable(p: &prefs::Prefs) -> serde_json::Value {
     v
 }
 
+/// What a setting is called on its page, for the question before a file is read.
+fn setting_name(key: &str) -> String {
+    use crate::i18n::t;
+    let part = |of: &str, name: &str| format!("{of}: {name}");
+    match key {
+        "theme" => t("Theme"),
+        "wallpaper_colour" => t("Colour from wallpaper"),
+        "reduce_transparency" => t("Reduce transparency"),
+        "columns" => t("Photos per row"),
+        "group_by" => t("Group by"),
+        "show_memories" => t("Memories"),
+        "with_partners" => t("Partners' photos in Photos"),
+        "show_local" => t("Show this phone's photos"),
+        "storage_indicator" => t("Backup indicator"),
+        "load_original" => t("Load originals when zooming"),
+        "auto_play_videos" => t("Play videos automatically"),
+        "loop_videos" => t("Loop videos"),
+        "video_size" => t("Video quality"),
+        "confirm_delete" => t("Ask before moving to the trash"),
+        "share_size" => return part(t("Sharing"), t("Size")),
+        "share_strip_location" => t("Remove location when sharing"),
+        "open_with" => t("Show in “Open with”"),
+        "cache_mb" => t("Image cache (MB)"),
+        "album_sort" => t("Sort albums"),
+        "album_grid" => return part(t("Albums"), t("Grid or list")),
+        "slide_seconds" => return part(t("Slideshow"), t("Seconds per photo")),
+        "slide_shuffle" => return part(t("Slideshow"), t("Shuffle")),
+        "slide_loop" => return part(t("Slideshow"), t("Loop")),
+        "show_maps" => t("Show maps"),
+        "mini_map" => t("Map in photo details"),
+        "admin_alerts" => t("Notify me about the server"),
+        "admin_disk_percent" => t("Warn when the disk is"),
+        "backup_folders" => return part(t("Backup"), t("Folders")),
+        "background" => t("Run in the background"),
+        "backup_parallel" => t("Uploads at the same time"),
+        "backup_max_video_mb" => t("Skip videos larger than (MB)"),
+        "backup_wifi_only" => t("Only on Wi-Fi"),
+        "backup_charging_only" => t("Only while charging"),
+        "backup_videos_wifi_only" => t("Videos only on Wi-Fi"),
+        "backup_since" => t("Only what was taken since"),
+        "album_sync" => t("Album sync"),
+        "stack_edited" => t("Stack edited photos"),
+        _ => return key.replace('_', " "),
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every setting in the file has the name it has on its page.
+    #[test]
+    fn every_setting_has_its_name() {
+        let all = super::shareable(&crate::data::prefs::Prefs::default());
+        for k in all.as_object().unwrap().keys() {
+            assert_ne!(super::setting_name(k), k.replace('_', " "), "{k}");
+        }
+    }
+}
+
 pub fn export_settings(win: &Window) {
     let w = win.clone();
     crate::data::away::expect_return();
@@ -635,7 +694,7 @@ pub fn import_settings(win: &Window, done: impl Fn() + Clone + 'static) {
             let (allowed, inc) = i;
             for (k, v) in inc {
                 if allowed.contains_key(&k) && m.get(&k) != Some(&v) {
-                    changes.push(k.replace('_', " "));
+                    changes.push(setting_name(&k));
                     m.insert(k, v);
                 }
             }

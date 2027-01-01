@@ -475,15 +475,13 @@ pub fn person_page(win: &Window, client: Client, id: String, name: String) {
                 };
                 let (w, change, p) = (win.clone(), change.clone(), p.clone());
                 v.push(item("x-office-calendar-symbolic", &label, move || {
-                    let (w2, change) = (w.clone(), change.clone());
+                    let change = change.clone();
                     let was = p.birth_date.as_deref().map(|b| b.chars().take(10).collect::<String>()).unwrap_or_default();
-                    sheet::ask_text(&w, t("Birthday"), t("YYYY-MM-DD (leave empty to clear)"), &was, t("Save"), true, move |s| {
+                    sheet::ask_text_if(&w, t("Birthday"), t("YYYY-MM-DD (leave empty to clear)"), &was, t("Save"), |s| s.is_empty() || s.len() == 10 && ymd(s).is_some(), move |s| {
                         if s.is_empty() {
                             change(json!({"birthDate": null}));
-                        } else if s.len() == 10 && ymd(&s).is_some() {
-                            change(json!({"birthDate": s}));
                         } else {
-                            w2.toast(t("Use the format YYYY-MM-DD, e.g. 1990-04-21"));
+                            change(json!({"birthDate": s}));
                         }
                     });
                 }));
@@ -895,8 +893,13 @@ pub fn partners(win: &Window, client: Client) {
                 }
                 let by = adw::PreferencesGroup::builder().title(t("You share with")).build();
                 let has: Vec<String> = ours.iter().map(|p| p.id.clone()).collect();
-                for p in ours {
-                    let row = adw::ActionRow::builder().title(glib::markup_escape_text(&p.name)).subtitle(glib::markup_escape_text(&p.email)).build();
+                for mut p in ours {
+                    // (No name yet: the e-mail address takes its place, as in the list above.)
+                    let mut mail = p.email.clone();
+                    if p.name.trim().is_empty() {
+                        p.name = std::mem::take(&mut mail);
+                    }
+                    let row = adw::ActionRow::builder().title(glib::markup_escape_text(&p.name)).subtitle(glib::markup_escape_text(&mail)).build();
                     row.add_prefix(&adw::Avatar::new(40, Some(&p.name), true));
                     let stop = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text(f("Stop sharing with {a0}", &[("a0", &p.name)])).css_classes(["flat", "circular"]).build();
                     row.add_suffix(&stop);
@@ -1091,6 +1094,7 @@ pub fn folders(win: &Window, client: Client, path: String) {
             lb.append(&row);
         }
         if !subs.is_empty() && assets.is_empty() {
+            lb.set_valign(gtk::Align::Start);
             col.append(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&lb).build());
             return w.push(&util::toolbar_page(&title, &crate::ui::util::back_bar(), &col));
         }

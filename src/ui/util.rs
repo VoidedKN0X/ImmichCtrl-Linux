@@ -102,6 +102,11 @@ pub fn bytes(n: i64) -> String {
             _ => s.to_string(),
         };
     }
+    decimal(&s)
+}
+
+/// A number with the phone's decimal mark ("1,5" in Dutch, French and German).
+pub fn decimal(s: &str) -> String {
     if crate::i18n::language() == "en" { s.to_string() } else { s.replace('.', ",") }
 }
 

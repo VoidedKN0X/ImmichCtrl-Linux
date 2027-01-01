@@ -31,7 +31,7 @@ fn camera_of(e: &Exif) -> Option<(String, String)> {
     }
     let bits: Vec<String> = [
         e.lens_model.clone(),
-        e.f_number.map(|v| format!("ƒ/{v:.1}")),
+        e.f_number.map(|v| util::decimal(&format!("ƒ/{v:.1}"))),
         e.exposure_time.as_ref().map(|v| format!("{v}s")),
         e.focal_length.map(|v| format!("{v:.0} mm")),
         e.iso.map(|v| f("ISO {iso}", &[("iso", &v)])),
@@ -49,7 +49,7 @@ fn file_of(e: &Exif) -> String {
     }
     if let (Some(w), Some(h)) = (e.exif_image_width, e.exif_image_height) {
         bits.push(format!("{w} × {h}"));
-        bits.push(format!("{:.1} MP", (w * h) as f64 / 1e6));
+        bits.push(util::decimal(&format!("{:.1} MP", (w * h) as f64 / 1e6)));
     }
     bits.join("  ·  ")
 }

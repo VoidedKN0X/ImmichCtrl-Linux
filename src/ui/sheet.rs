@@ -142,6 +142,11 @@ pub fn confirm(win: &Window, title: &str, body: &str, ok: &str, danger: bool, th
 
 /// Asks for a text, with what there is now filled in. `empty`: nothing is an answer too.
 pub fn ask_text(win: &Window, title: &str, hint: &str, now: &str, ok: &str, empty: bool, then: impl Fn(String) + 'static) {
+    ask_text_if(win, title, hint, now, ok, move |s| empty || !s.is_empty(), then);
+}
+
+/// [ask_text] that only goes on with a text that's `right`; another one is marked and keeps the window open.
+pub fn ask_text_if(win: &Window, title: &str, hint: &str, now: &str, ok: &str, right: impl Fn(&str) -> bool + 'static, then: impl Fn(String) + 'static) {
     // A hint too long for the field goes over it.
     let long = hint.chars().count() > 26;
     let entry = gtk::Entry::builder().placeholder_text(if long { "" } else { hint }).text(now).activates_default(true).build();
@@ -153,18 +158,25 @@ pub fn ask_text(win: &Window, title: &str, hint: &str, now: &str, ok: &str, empt
     d.add_responses(&[("cancel", t("Cancel")), ("ok", ok)]);
     d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("ok"));
-    if !empty {
-        d.set_response_enabled("ok", !now.trim().is_empty());
-        let weak = d.downgrade();
-        entry.connect_changed(move |e| {
-            if let Some(d) = weak.upgrade() {
-                d.set_response_enabled("ok", !e.text().trim().is_empty());
-            }
-        });
-    }
+    let right = std::rc::Rc::new(right);
+    d.set_response_enabled("ok", right(now.trim()));
+    let (weak, good) = (d.downgrade(), right.clone());
+    entry.connect_changed(move |e| {
+        let (text, good) = (e.text(), good(e.text().trim()));
+        if let Some(d) = weak.upgrade() {
+            d.set_response_enabled("ok", good);
+        }
+        let fine = good || text.trim().is_empty();
+        if fine {
+            e.remove_css_class("error");
+        } else {
+            e.add_css_class("error");
+        }
+        e.update_state(&[gtk::accessible::State::Invalid(if fine { gtk::AccessibleInvalidState::False } else { gtk::AccessibleInvalidState::True })]);
+    });
     d.connect_response(None, move |_, r| {
         let text = entry.text().trim().to_string();
-        if r == "ok" && (empty || !text.is_empty()) {
+        if r == "ok" && right(&text) {
             then(text);
         }
     });
