@@ -4,6 +4,18 @@ What changed in each release of ImmichCtrl for Linux, newest first. Every releas
 
 This file follows the release list in the app's AppStream metadata (`data/com.vknxworks.ImmichCtrl.metainfo.xml`), which is what GNOME Software shows.
 
+## v1.0.41 (2027-01-02)
+
+**Fixed**
+
+- With the phone on its side and the keyboard open there is only a low strip left for the app. The field you type in now stays in sight there in more cases, also with very large text
+- Settings, backup and the date of a photo: a number that can't be is now marked, and the app says what it can be. Before, the old number was kept without a word
+- A number you typed is also saved when you close the page right after
+- A finger that goes up or down over a number field scrolls the page and leaves the number alone. A tap on the field opens the on-screen keyboard
+- A newer library for the connection with the phone's keyring, where the app keeps its keys
+
+Tested on a PC with the phone's system and a made-up server: videos trimmed, saved on the phone and as new videos on the server, right and wrong numbers in Settings; 400 starts with and without a PIN. On a Fairphone 6: the update from 1.0.40 with a PIN, a wrong and the right PIN, five starts while locked. Not tried: a real Immich server.
+
 ## v1.0.40 (2027-01-01)
 
 **Fixed:** **A wrong birthday keeps its window open.** A date that isn't right, like 1990-4-2, closed the window and what you had typed was lost. Now it's marked in red, and Save waits until it's right.
