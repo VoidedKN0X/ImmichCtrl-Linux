@@ -1,4 +1,6 @@
 {
+"There is no time {time}.": "De tijd {time} bestaat niet.",
+"A number from {lowest} to {highest}": "Een getal van {lowest} tot {highest}",
 "For example CF-Access-Client-Id": "Bijvoorbeeld CF-Access-Client-Id",
 "Header name": "Naam van de header",
 "YYYY-MM-DD": "JJJJ-MM-DD",

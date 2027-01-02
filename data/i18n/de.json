@@ -1,4 +1,6 @@
 {
+"There is no time {time}.": "Die Uhrzeit {time} gibt es nicht.",
+"A number from {lowest} to {highest}": "Eine Zahl von {lowest} bis {highest}",
 "For example CF-Access-Client-Id": "Zum Beispiel CF-Access-Client-Id",
 "Header name": "Header-Name",
 "YYYY-MM-DD": "JJJJ-MM-TT",

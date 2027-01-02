@@ -15,63 +15,7 @@ use crate::api::Client;
 use crate::data::{prefs, thumbs};
 use crate::i18n::t;
 use crate::rt;
-use crate::ui::{sheet, util, window::Window};
-
-/// The wheel and a finger that goes up or down scroll the panel `w` is in, and don't change its value on the way past.
-fn no_wheel(w: &impl IsA<gtk::Widget>) {
-    for c in w.as_ref().observe_controllers().iter::<glib::Object>().flatten() {
-        // (A number field's text has its own swipe up and down.)
-        if c.is::<gtk::EventControllerScroll>() || c.is::<gtk::GestureSwipe>() {
-            let _ = c.downcast::<gtk::EventController>().map(|c| c.set_propagation_phase(gtk::PropagationPhase::None));
-        }
-    }
-    let mut child = w.as_ref().first_child();
-    while let Some(c) = child {
-        if c.is::<gtk::Text>() {
-            no_wheel(&c);
-        }
-        child = c.next_sibling();
-    }
-}
-
-/// The same for a slider. It takes its new value at the touch already and keeps the finger to itself: a finger that then
-/// goes up or down gives the old value back, and scrolls the panel from here.
-fn slider_stays(scale: &gtk::Scale) {
-    use gtk::gdk::EventType;
-    no_wheel(scale);
-    let touch = gtk::EventControllerLegacy::new();
-    touch.set_propagation_phase(gtk::PropagationPhase::Capture);
-    // Where the finger came down and the value then; the list and where it stood, once the finger goes up or down.
-    let from = std::cell::Cell::new(None::<(f64, f64, f64)>);
-    let list = std::cell::RefCell::new(None::<(gtk::Adjustment, f64)>);
-    let scale2 = scale.clone();
-    touch.connect_event(move |_, e| {
-        let (kind, at) = (e.event_type(), e.position());
-        if kind == EventType::TouchBegin {
-            from.set(at.map(|(x, y)| (x, y, scale2.value())));
-            list.take();
-        }
-        let (EventType::TouchUpdate, Some((x, y)), Some((x0, y0, was))) = (kind, at, from.get()) else { return glib::Propagation::Proceed };
-        if list.borrow().is_none() {
-            let (dx, dy) = ((x - x0).abs(), (y - y0).abs());
-            if dx.max(dy) < 8.0 {
-                return glib::Propagation::Proceed;
-            }
-            if dx >= dy {
-                from.set(None);
-                return glib::Propagation::Proceed;
-            }
-            scale2.set_value(was);
-            let sc = scale2.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
-            list.replace(sc.map(|sc| (sc.vadjustment(), sc.vadjustment().value())));
-        }
-        if let Some((a, top)) = &*list.borrow() {
-            a.set_value(top + y0 - y);
-        }
-        glib::Propagation::Stop
-    });
-    scale.add_controller(touch);
-}
+use crate::ui::{number, passing, sheet, slider, util, window::Window};
 
 /// `height` 0: as high as what is in it, and it scrolls when that is higher than the screen.
 fn dialog(win: &Window, title: &str, child: &impl IsA<gtk::Widget>, height: i32) -> adw::Dialog {
@@ -425,13 +369,12 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     use crate::i18n::t;
     let cal = super::month::Month::new(&now, crate::i18n::format_date, [t("Previous year"), t("Previous month"), t("Next month"), t("Next year")], t("Today"));
     let hour = gtk::SpinButton::with_range(0.0, 23.0, 1.0);
+    let h = number::guard(&hour, 2);
     hour.set_value(now.hour() as f64);
     let minute = gtk::SpinButton::with_range(0.0, 59.0, 1.0);
+    let m = number::guard(&minute, 2);
     minute.set_value(now.minute() as f64);
-    for wheel in [&hour, &minute] {
-        wheel.connect_input(|w| super::util::typed(&w.text(), &w.adjustment()));
-        no_wheel(wheel);
-    }
+    [&hour, &minute].into_iter().for_each(passing::by);
     let time = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     time.set_halign(gtk::Align::Center);
     time.append(&hour);
@@ -444,12 +387,19 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
     col.set_margin_bottom(12);
     col.append(cal.widget());
     col.append(&time);
+    let s = save.downgrade();
+    col.append(&says_time(&h, &m, move |ok| {
+        if let Some(s) = s.upgrade() {
+            s.set_sensitive(ok)
+        }
+    }));
     col.append(&save);
     let d = dialog(win, crate::i18n::t("Date and time"), &col, 0);
     let (w, done) = (win.clone(), Rc::new(done));
     save.connect_clicked(move |_| {
         let day = cal.date();
-        let Ok(local) = glib::DateTime::new(&glib::TimeZone::local(), day.year(), day.month(), day.day_of_month(), hour.value() as i32, minute.value() as i32, 0.0) else { return };
+        let Ok((hour, minute)) = number::time(&h, &m) else { return };
+        let Ok(local) = glib::DateTime::new(&glib::TimeZone::local(), day.year(), day.month(), day.day_of_month(), hour as i32, minute as i32, 0.0) else { return };
         let iso = local.format_iso8601().map(|s| s.to_string()).unwrap_or_default();
         d.close();
         let (c, ids, done, w2) = (client.clone(), ids.clone(), done.clone(), w.clone());
@@ -458,6 +408,24 @@ pub fn change_date(win: &Window, client: Client, ids: Vec<String>, current_iso: 
             done();
         });
     });
+}
+
+/// Below the hour and the minute: why what stands there is no time. `ok` hears whether it is one.
+fn says_time(hour: &number::Field<gtk::SpinButton>, minute: &number::Field<gtk::SpinButton>, ok: impl Fn(bool) + 'static) -> gtk::Label {
+    let below = gtk::Label::builder().css_classes(["error"]).wrap(true).justify(gtk::Justification::Center).build();
+    let (h, m, l) = (hour.clone(), minute.clone(), below.clone());
+    let look = std::rc::Rc::new(move || {
+        let wrong = number::time(&h, &m).err();
+        l.set_visible(wrong.is_some());
+        l.set_label(&wrong.as_ref().map(|typed| crate::i18n::f("There is no time {time}.", &[("time", typed)])).unwrap_or_default());
+        ok(wrong.is_none());
+    });
+    look();
+    for field in [hour, minute] {
+        let look = look.clone();
+        field.on_change(move || look());
+    }
+    below
 }
 
 /// Change the location of one photo or many: search a place, or type coordinates.
@@ -797,8 +765,8 @@ pub fn trim(win: &Window, client: Client, asset: Asset, duration_s: f64) {
     end.set_value(duration_s);
     start.set_draw_value(true);
     end.set_draw_value(true);
-    slider_stays(&start);
-    slider_stays(&end);
+    slider::stays(&start);
+    slider::stays(&end);
     let save_server = gtk::Button::builder().label(crate::i18n::t("Save as new video in Immich")).css_classes(["suggested-action", "pill"]).build();
     let save_phone = gtk::Button::builder().label(crate::i18n::t("Save on this phone")).css_classes(["pill"]).build();
     crate::ui::fit::button(&save_server);

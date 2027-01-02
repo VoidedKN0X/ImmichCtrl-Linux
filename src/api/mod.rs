@@ -48,6 +48,8 @@ impl Connection {
             );
         }
         let mut b = reqwest::Client::builder()
+            // (No Referer: after a redirect it would give the full address here to the other server.)
+            .referer(false)
             .user_agent(USER_AGENT)
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::custom(move |a| {

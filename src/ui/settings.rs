@@ -128,7 +128,7 @@ fn spin(group: &adw::PreferencesGroup, title: &str, subtitle: &str, min: f64, ma
     let row = adw::SpinRow::with_range(min, max, step);
     row.set_title(title);
     row.set_subtitle(subtitle);
-    row.connect_input(|r| util::typed(&r.text(), &r.adjustment()));
+    util::says_range(&row);
     row.set_value(get(&prefs::load()) as f64);
     row.connect_value_notify(move |r| {
         let mut p = prefs::load();

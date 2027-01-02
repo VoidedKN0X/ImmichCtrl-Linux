@@ -65,12 +65,12 @@ pub fn page(win: &Window) -> adw::NavigationPage {
     let bg = adw::SwitchRow::builder().title(crate::i18n::t("Run in the background")).subtitle(bg_sub(p.background)).active(p.background).build();
     let parallel = adw::SpinRow::with_range(1.0, 4.0, 1.0);
     parallel.set_title(crate::i18n::t("Uploads at the same time"));
-    parallel.connect_input(|r| super::util::typed(&r.text(), &r.adjustment()));
+    super::util::says_range(&parallel);
     parallel.set_value(p.backup_parallel as f64);
     let maxv = adw::SpinRow::with_range(0.0, 10000.0, 50.0);
     maxv.set_title(crate::i18n::t("Skip videos larger than (MB)"));
     maxv.set_subtitle(crate::i18n::t("0 backs up every video"));
-    maxv.connect_input(|r| super::util::typed(&r.text(), &r.adjustment()));
+    super::util::says_range(&maxv);
     maxv.set_value(p.backup_max_video_mb as f64);
     let wifi = adw::SwitchRow::builder().title(crate::i18n::t("Only on Wi-Fi")).subtitle(crate::i18n::t("Not on mobile data")).active(p.backup_wifi_only).build();
     let charge = adw::SwitchRow::builder().title(crate::i18n::t("Only while charging")).active(p.backup_charging_only).build();

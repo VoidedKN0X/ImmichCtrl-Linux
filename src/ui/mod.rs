@@ -17,7 +17,11 @@ pub mod library;
 pub mod cover;
 pub mod calm;
 pub mod inview;
+#[allow(dead_code)] // (shared: not every app has a clock in it)
+pub mod number;
+pub mod passing;
 pub mod room;
+pub mod slider;
 pub mod covered;
 pub mod quiet;
 pub mod hwgtk;
